@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,14 +20,13 @@ jobs:
 
       - name: Install ARM GCC toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi make
+          brew install --cask gcc-arm-embedded
           arm-none-eabi-gcc --version
 
       - name: Build firmware
         run: |
           make clean
-          make -j
+          make -j"$(sysctl -n hw.ncpu)"
 
       - name: Record firmware size summary
         run: |
