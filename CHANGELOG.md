@@ -4,6 +4,28 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.1.18] - 2026-11-29
+
+详细发布说明见 [docs/releases/v0.1.18.md](./docs/releases/v0.1.18.md)。
+
+### Added
+- **免拔卡 SWD 照片导出与电脑直连模式（`SWD PC LINK` + `scripts/c3m1_swd.py`）**：
+  - 新增零外部依赖、零硬件改动的 SEGGER RTT over ST-Link SWD 传输层（`Core/Inc/c3m1_rtt.h` / `Core/Src/c3m1_rtt.c`，静态缓冲仅 `2,248 B` `.bss`）；
+  - 菜单倒数第二项（`EXIT MENU` 上方）新增独立模态界面 **`SWD PC LINK`**（实时显示时钟、电量、SD 状态与传输进度条，`ASA` 键随时退出，正常取景零开销，界面提醒 `NO 3.3V WIRE!`）；
+  - 配套零依赖主机 Python 3 工具 `scripts/c3m1_swd.py`，支持 `status` / `ls` / `get` / `pull`（`--range` / `-r` / `--match` / `--skip-existing` 批量拉取 + 逐文件 CRC-32 校验），实机实测持续拉取 `74.1–75.9 KB/s`、`10` 文件（`2.21 MB`）CRC-32 100% 通过。
+- **`DEBUG INFO` 新增单帧绘制耗时显示**：顶部调试窗同步展示 1 秒均值单帧绘制耗时（`xxF xxxms`），便于实机直观观测取景性能与 VSYNC 余量。
+
+### Changed
+- **取景器 `1X / 4X` 核心热路径大幅提速（`1X` 满载 `86 ms → 76 ms`，`4X` `103 ms → 94 ms`）**：
+  - `vf_apply_focus_peaking()` 引入 100% 比特精确的 **4 像素 SWAR 平缓区快跳**（利用 6-bit `G6 ∈ [0..63]` 高 2 位恒 0 的性质做无借位/进位单字 4 像素同时判平，边缘词由 `vf_peak_slow4()` 精确处理），实机 `DWT->CYCCNT` 实测 `1X` 峰值耗时从 `10.82 ms` 降至 **`4.84 ms`**（`-55%`）；
+  - 硬化低寄存器 Thumb-2 热循环：`fifo_read_r_320()`（APB2 写缓冲交错打包，`7.96 ms`）、`raw_demosaic_320_to_ring_vig_color()`（预乘 `7·g_q8` / `-3·g_q8` 零溢出 MLA 流水线）、`raw_demosaic_320_sampled()` 拆分 `vf_accumulate_row_stats()`（消除 `155` 次栈溢出）及 `vf_warp_row_1x()` 单行跨越 4 步二分与 Thumb-2 配对循环；
+  - 实机满载（`6mm F1.6` `-0.072 / +1.15` + `INCAM DISTORT=ON` + `ANTI-ALIASING=ON` + 峰值/直方图/网格全开）`1X` 降至 **`76 ms`**（`DWT` `75.73 ms`，距 `88.89 ms` 4-VSYNC 台阶留出 **`~13 ms`** 余量，稳锁 `9–10 fps`），`4X` 降至 **`94 ms`**（`8–9 fps`），`.bss` 零增长。
+- **GitHub Actions CI / Release 切换为 `macos-latest` Arm GNU Toolchain**：`.github/workflows/ci.yml` 与 `release.yml` 改用 `macos-latest` + `brew install --cask gcc-arm-embedded`（与本地实机测试一致的 Arm GNU Toolchain 15.3）及 `shasum -a 256`，消除 CI 与本地编译器的代码生成差异。
+- **实机验证与工程归档补齐**：记录 `v0.1.17` 过夜 `6.22 h` `500 kHz / 20 Hz` 深度休眠实测、户外 `CDI01268`–`01272`（`ISO 320..3200`）高 ISO 白平衡实拍验收，并归档 `docs/milestones/v0.1.x.md`。
+
+### Fixed
+- **校准 `1X / 4X` 峰值对焦阈值并优化线条精细度**：改用 64 B Flash 亚线性 6-bit `G6` 噪声补偿表（`1X: 11..18 / 15..22`，`4X: 6..11 / 7..12`），解决 `1X` 峰值过淡与 `4X` 几乎不可见的问题；在 `1X` 抗锯齿模式下仅对垂直边缘 NMS 命中镜像到 `y1`，保持竖向发丝连贯而水平边缘维持锐利 1 px 细线。
+
 ## [v0.1.17] - 2026-11-29
 
 详细发布说明见 [docs/releases/v0.1.17.md](./docs/releases/v0.1.17.md)。
