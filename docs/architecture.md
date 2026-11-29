@@ -291,12 +291,12 @@
   3. 复用 `PA13/PA14` 为普通 GPIO 会禁用 SWJ-DP 调试口，一旦配置出错或死循环极易导致 ST-Link 无法直连，需要拆机短接 `BOOT0`。
 
 ### 5.2 最稳免改板方案：ST-Link V2 SWD + SEGGER RTT 双向主机桥
-复用现有 ST-Link V2 的 SWD 链路与 OpenOCD 0.12+ 原生 `rtt` 服务器，在不改动任何硬件、不占用串口引脚、不复位也不暂停取景器的前提下，实现电脑与运行中相机的双向通信与 SD 卡文件拉取：
+复用现有 ST-Link V2 的 SWD 链路与 OpenOCD 0.12+ 原生 `rtt` 服务器，在不改动任何硬件、不占用串口引脚、不复位芯片的前提下，通过独立菜单界面实现电脑与相机的双向通信与 SD 卡文件拉取：
 - **底层传输（`Core/Inc/c3m1_rtt.h`、`Core/Src/c3m1_rtt.c`）**：
-  - 零外部库依赖实现标准 72 字节 `_SEGGER_RTT` 控制块（`_Static_assert` 锁定 ABI），`Up[0] = 2,048 B`（`NO_BLOCK_SKIP`，无电脑连接时零阻塞丢弃）、`Down[0] = 128 B`，总静态开销 `2,320 B` `.bss`（`data + bss ≈ 55.8 KB`，仍余 `~9.7 KB` 供栈使用，远大于 `6,144 B` `_Min_Stack_Size`）。
+  - 零外部库依赖实现标准 72 字节 `_SEGGER_RTT` 控制块（`_Static_assert` 锁定 ABI），`Up[0] = 2,048 B`（`NO_BLOCK_SKIP`，无电脑连接时零阻塞丢弃）、`Down[0] = 128 B`，总静态开销 `2,248 B` `.bss`（`data + bss = 55,692 B`，仍余 `9,844 B` 供栈使用，远大于 `6,144 B` `_Min_Stack_Size`）。
   - `c3m1_rtt_init()` 分字节写入 `"SEGGER RTT"` 魔数并加 `__DMB()` 内存屏障，保证 Flash `.rodata/.data` 中不存在重复魔数字符串，OpenOCD 扫描 `0x20000000..0x20010000` 唯一精准命中 `_SEGGER_RTT`。
 - **独立菜单项与专有联机界面（`menu.c` + `main.c`：`MITEM_SWD_LINK` / `swd_link_run_modal()`）**：
   - 位于菜单倒数第二项（`SYSTEM INFO` 下方、`EXIT MENU` 正上方），标签 `SWD PC LINK`；按 `SHOT` 进入独立全屏联机界面，按 **`ASA`** 随时中断传输并安全退出返回菜单（退出前等待按键松手并重置按键状态，避免连带退出主菜单）。
   - **彻底隔离取景器与 1 ms 低延迟响应**：进入菜单时 AL422B FIFO 已锁停（`WEN=0`），取景主循环零额外代码且与 SDIO/RTT 完全解耦；联机界面以 `1 ms` 周期轮询 RTT 并实时在屏幕渲染 3 线安全提示、连接状态、最近命令、SD 容量、1 Hz 实时时钟/电量与文件传输进度条；同步支持 SD 卡热拔检测、活跃传输期间防自动休眠与低电保护。
   - **支持命令**：`ping`、`help`、`status`（固件版本/哈希、电池电压与百分比、取景统计、快门数、增益、WB、4 通道黑电平、SDIO 频率与剩余空间）、`time`、`sync YYYY-MM-DD HH:MM:SS`（同步时钟并立即落盘至 `c3m1.cfg`）、`log 0|1`（1 Hz 状态遥测流）、`ls [path]`（借用 `s_sd_io_buf` 放 `FILINFO` 零栈膨胀）、`get <path>`（1 KB 分块读取、流式计算 IEEE 802.3 `CRC32`、屏幕进度条 + LED1 闪烁，支持按 `ASA` 即时中止并安全关文件）。
-- **零依赖电脑端 CLI（`scripts/c3m1_swd.py`）**：纯 Python 标准库封装 `openocd` 原生 `rtt setup/start/server`（不发 `reset`/`halt`），提供 `ping / status / time / sync-time / ls / get / log / shell` 一键子命令，详细用法见 [BUILD.md](../BUILD.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)。
+- **零依赖电脑端 CLI 与实机吞吐（`scripts/c3m1_swd.py`）**：纯 Python 标准库封装 `openocd` 原生 `rtt setup/start/server`（不发 `reset`/`halt`，默认 `1800 kHz` SWD 以兼容板载 `R11/R12 = 100Ω` 串阻），提供 `ping / status / time / sync-time / ls / get / pull / log / shell` 一键子命令（`pull` 支持单次连接批量拉取与 `--range` / `-r` / `--match` / `--skip-existing`）。ST-Link V2（`V2J31S7`）实机验收：单张 `368,768 B` DNG 拉取速率 **`75.9 KB/s`（~4.7 s）**、`54–97 KB` JPEG 速率 **`76–84 KB/s`**、10 文件 `2,213,812 B`（5×DNG + 5×JPG）批量连续拉取均速 **`74.1 KB/s`**，逐文件 IEEE CRC-32 校验 100% 通过，`ASA` 退出与菜单返回正常；详细用法见 [BUILD.md](../BUILD.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)。
