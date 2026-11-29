@@ -2284,6 +2284,7 @@ static void vf_hist_finalize(const uint16_t *bins, uint32_t clip_cnt, uint32_t s
 }
 
 static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line,
+                                                                   uint8_t *line1,
                                                                    const uint8_t *cur_g,
                                                                    const uint8_t *prev_g,
                                                                    uint8_t has_prev,
@@ -2292,22 +2293,36 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
                                                                    uint16_t peak_col)
 {
     /*
-     * Zero-copy single-pass 1px Sony-style focus peaking (4x unrolled, fall-through fast path):
-     *  - cur_g/prev_g populated inline during demosaic via s_lut_g6 (no unpack, no memcpy)
-     *  - 1px horizontal NMS hairline + exact symmetric unsigned-range vertical check (|dy| >= thresh_y)
-     *  - Compensate post-tone-curve G6 gain when warped 1X runs in B&W HI / heavy vignette (L4)
+     * Zero-copy single-pass Sony-style focus peaking (4x unrolled, fall-through fast path):
+     *  - cur_g/prev_g hold 6-bit sRGB G6 (0..63), populated inline during demosaic
+     *  - Sublinear sqrt-like ISO noise bump keeps flat areas clean through ISO 3200 without
+     *    killing real in-focus edges (4X uses lower base because 1x1 sliding G-avg halves |dx|/|dy|)
+     *  - In 1X AA mode (line1 != NULL), hit pixels are mirrored onto y1 inside the rare hit branch
+     *    (zero hot-path overhead) so vertical peaking stays solid instead of 50% dashed
      */
-    int32_t thresh_x = (int32_t)((is_4x ? 19U : 23U) + g_lut_last_gain_x);
+    static const uint8_t s_peak_bump_1x[32] = {
+        0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5,
+        5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7,
+    };
+    static const uint8_t s_peak_bump_4x[32] = {
+        0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3,
+        3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5,
+    };
+
+    uint8_t gx_idx   = (g_lut_last_gain_x <= 31U) ? g_lut_last_gain_x : 31U;
+    int32_t thresh_x = is_4x ? (int32_t)(5U + s_peak_bump_4x[gx_idx])
+                             : (int32_t)(9U + s_peak_bump_1x[gx_idx]);
     if (is_warped)
     {
-        if (g_cfg.color_mode == C3M1_COLOR_BW_HI) thresh_x += 5;
-        if (g_cfg.lens_vignette >= 15U)           thresh_x += 2;
+        if (g_cfg.color_mode == C3M1_COLOR_BW_HI) thresh_x += 2;
+        if (g_cfg.lens_vignette >= 15U)           thresh_x += 1;
     }
-    int32_t thresh_y = is_4x ? thresh_x : (thresh_x + 7);
-    if (thresh_x > 46) thresh_x = 46;
-    if (thresh_y > 52) thresh_y = 52;
+    int32_t thresh_y = is_4x ? thresh_x : (thresh_x + 3);
+    if (thresh_x > 24) thresh_x = 24;
+    if (thresh_y > 28) thresh_y = 28;
 
     const uint16_t peak_be = (uint16_t)__REV16((uint32_t)peak_col);
+    const intptr_t d1      = (line1 != NULL) ? ((intptr_t)line1 - (intptr_t)line) : 0;
 
     const uint8_t *cg   = cur_g + 1;
     uint16_t      *lp16 = (uint16_t *)line + 1;
@@ -2327,6 +2342,7 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
             if (__builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= gx_next, 0))
             {
                 *lp16 = peak_be;
+                *(uint16_t *)((uint8_t *)lp16 + d1) = peak_be;
             }
             lp16++;
             g_cur   = g_next;
@@ -2349,6 +2365,7 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
             __builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= _gxn, 0)) \
         { \
             lp16[idx] = peak_be; \
+            *(uint16_t *)((uint8_t *)&lp16[idx] + d1) = peak_be; \
         } \
         g_cur   = _gn; \
         gx_prev = gx_cur; \
@@ -3153,7 +3170,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
         /* Overlay y0 IN-PLACE on cur_clean (ZERO memcpy!) and launch y0 DMA directly from cur_clean */
         if (y0 < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_clean, peak_g[g_cur], peak_g[g_prev], (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            vf_apply_focus_peaking(cur_clean, line1, peak_g[g_cur], peak_g[g_prev], (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
             if (grid_en)       vf_overlay_grid_v(cur_clean);
             if (center_weight) vf_overlay_center_v(cur_clean, y0);
             if (in_top_hud)    vf_overlay_top_hud_row(cur_clean, y0);
@@ -3317,7 +3334,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
 
         if (y0 < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_line, cur_g, prev_g, (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
             if (grid_en)       vf_overlay_grid_v(cur_line);
             if (center_weight) vf_overlay_center_v(cur_line, y0);
         }
@@ -3545,7 +3562,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
         }
         if (y < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_line, cur_g, prev_g, (y > 0U) ? 1U : 0U, 1U, 0U, peak_col);
+            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, (y > 0U) ? 1U : 0U, 1U, 0U, peak_col);
             if (center_weight)
             {
                 vf_overlay_center_v(cur_line, y);
