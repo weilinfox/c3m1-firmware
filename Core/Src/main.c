@@ -18,6 +18,7 @@
 #include "c3m1_dng.h"
 #include "c3m1_jpeg.h"
 #include "c3m1_log.h"
+#include "c3m1_rtt.h"
 #include "fatfs.h"
 #include "fw_version.h"
 #include "menu.h"
@@ -116,6 +117,7 @@ static uint32_t g_vf_fps_tick          = 0U;
 static uint32_t g_vf_paint_ms_sum      = 0U;
 static uint16_t g_vf_paint_ms_avg      = 0U;
 static uint16_t g_vf_last_paint_ms     = 0U;
+static uint8_t  g_rtt_log_en           = 0U;   /* 1 = stream 1Hz viewfinder telemetry over ST-Link RTT */
 
 /* Filmic S-curve sRGB OETF table (256 B Flash): linear 0..255 -> sRGB 0..255 with crisp IPS contrast */
 static const uint8_t s_srgb_lut[256] = {
@@ -3752,6 +3754,15 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
         g_vf_fps_tick     = now_tick;
         g_vf_fps          = new_fps;
         g_vf_paint_ms_avg = (uint16_t)avg_ms;
+        if (g_rtt_log_en != 0U)
+        {
+            c3m1_rtt_printf_nonblock("LOG VF %uF %ums aec=%u gx=%u wb=%u/%u(%uK) bat=%umV\n",
+                                     (unsigned int)g_vf_fps, (unsigned int)g_vf_paint_ms_avg,
+                                     (unsigned int)g_auto_aec, (unsigned int)g_lut_last_gain_x,
+                                     (unsigned int)g_wb_r_q8, (unsigned int)g_wb_b_q8,
+                                     (unsigned int)c3m1_wb_gains_to_kelvin(g_wb_r_q8, g_wb_b_q8),
+                                     (unsigned int)g_bat_mv);
+        }
 #ifdef C3M1_VF_UART_LOG
         C3M1_LOG("VF:%ufps paint:%ums aec:%u wb:%u/%u\r\n",
                (unsigned int)g_vf_fps, (unsigned int)g_vf_paint_ms_avg,
@@ -7743,6 +7754,317 @@ uint8_t c3m1_power_service_modal(uint32_t *last_act_tick)
     return 0U;
 }
 
+/* ======================== ST-Link SWD RTT Host Bridge ======================== */
+static uint32_t swd_crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len)
+{
+    for (uint32_t i = 0UL; i < len; i++)
+    {
+        crc ^= (uint32_t)buf[i];
+        for (uint8_t b = 0U; b < 8U; b++)
+        {
+            crc = (crc & 1UL) ? ((crc >> 1) ^ 0xEDB88320UL) : (crc >> 1);
+        }
+    }
+    return crc;
+}
+
+static uint8_t swd_parse_u16_n(const char *s, uint8_t n, uint16_t *out)
+{
+    uint16_t v = 0U;
+    for (uint8_t i = 0U; i < n; i++)
+    {
+        char c = s[i];
+        if (c < '0' || c > '9') return 0U;
+        v = (uint16_t)(v * 10U + (uint16_t)(c - '0'));
+    }
+    *out = v;
+    return 1U;
+}
+
+static uint8_t swd_build_sd_path(const char *arg, char *dst, uint16_t dst_sz)
+{
+    if (arg == NULL || arg[0] == '\0')
+    {
+        snprintf(dst, dst_sz, "%s", C3M1_PHOTO_DIR);
+        return 1U;
+    }
+    if (strstr(arg, "..") != NULL)
+    {
+        return 0U;
+    }
+    size_t alen = strlen(arg);
+    if (alen == 0U || alen + 4U > dst_sz)
+    {
+        return 0U;
+    }
+    if (arg[0] == '0' && arg[1] == ':')
+    {
+        snprintf(dst, dst_sz, "%s", arg);
+    }
+    else if (arg[0] == '/')
+    {
+        snprintf(dst, dst_sz, "0:%s", arg);
+    }
+    else
+    {
+        snprintf(dst, dst_sz, "0:/%s", arg);
+    }
+    return 1U;
+}
+
+static void __attribute__((noinline)) swd_link_exec(const char *cmd)
+{
+    g_last_activity_tick = HAL_GetTick();
+
+    if (strcmp(cmd, "ping") == 0)
+    {
+        c3m1_rtt_printf_blocking(500U, "OK PONG\n");
+        return;
+    }
+    if (strcmp(cmd, "help") == 0)
+    {
+        c3m1_rtt_printf_blocking(500U, "OK CMDS: ping status time sync ls get log\n");
+        return;
+    }
+    if (strcmp(cmd, "status") == 0)
+    {
+        uint32_t div    = sdio_get_active_clkdiv();
+        uint32_t mhz_x10 = (g_sd_ready != 0U) ? (480UL / (div + 2UL)) : 0UL;
+        uint16_t bl4[4];
+        c3m1_black_level_grbg12(g_lut_last_gain_x, bl4);
+        c3m1_rtt_printf_blocking(
+            500U,
+            "OK FW=%s(%s) BAT=%umV(%u%%) VF=%uF/%ums SHT=%u GX=%u WB=%u/%u(%uK) BL=%u,%u,%u,%u SD=%u BUS=%lu.%luMHz FREE=%luKB\n",
+            FW_VERSION_STR, FW_GIT_HASH_STR,
+            (unsigned int)g_bat_mv, (unsigned int)adc_mv_to_percent(g_bat_mv),
+            (unsigned int)g_vf_fps, (unsigned int)g_vf_paint_ms_avg,
+            (unsigned int)ShutterCount, (unsigned int)g_lut_last_gain_x,
+            (unsigned int)g_wb_r_q8, (unsigned int)g_wb_b_q8,
+            (unsigned int)c3m1_wb_gains_to_kelvin(g_wb_r_q8, g_wb_b_q8),
+            (unsigned int)bl4[0], (unsigned int)bl4[1], (unsigned int)bl4[2], (unsigned int)bl4[3],
+            (unsigned int)g_sd_ready,
+            (unsigned long)(mhz_x10 / 10UL), (unsigned long)(mhz_x10 % 10UL),
+            (unsigned long)g_sd_free_kb);
+        return;
+    }
+    if (strcmp(cmd, "time") == 0)
+    {
+        c3m1_datetime_t dt;
+        c3m1_clock_get_datetime(&dt);
+        c3m1_rtt_printf_blocking(500U, "OK TIME=%04u-%02u-%02u %02u:%02u:%02u\n",
+                                 (unsigned int)dt.year, (unsigned int)dt.month, (unsigned int)dt.day,
+                                 (unsigned int)dt.hour, (unsigned int)dt.min, (unsigned int)dt.sec);
+        return;
+    }
+    if (strncmp(cmd, "sync ", 5U) == 0)
+    {
+        /* Format: sync YYYY-MM-DD HH:MM:SS (19 chars after "sync ") */
+        const char *p = cmd + 5;
+        uint16_t yr, mo, dy, hr, mn, sc;
+        if (strlen(p) != 19U || p[4] != '-' || p[7] != '-' || p[10] != ' ' || p[13] != ':' || p[16] != ':' ||
+            !swd_parse_u16_n(p + 0, 4U, &yr) || !swd_parse_u16_n(p + 5, 2U, &mo) ||
+            !swd_parse_u16_n(p + 8, 2U, &dy) || !swd_parse_u16_n(p + 11, 2U, &hr) ||
+            !swd_parse_u16_n(p + 14, 2U, &mn) || !swd_parse_u16_n(p + 17, 2U, &sc) ||
+            yr < C3M1_CLOCK_YEAR_MIN || yr > C3M1_CLOCK_YEAR_MAX ||
+            mo < 1U || mo > 12U || dy < 1U || dy > c3m1_clock_days_in_month(yr, (uint8_t)mo) ||
+            hr > 23U || mn > 59U || sc > 59U)
+        {
+            c3m1_rtt_printf_blocking(500U, "ERR BAD_TIME\n");
+            return;
+        }
+        c3m1_datetime_t dt = { yr, (uint8_t)mo, (uint8_t)dy, (uint8_t)hr, (uint8_t)mn, (uint8_t)sc };
+        c3m1_clock_set_datetime(&dt);
+        if (g_sd_ready != 0U)
+        {
+            uint32_t due = HAL_GetTick() + 200UL;
+            g_cfg_save_due = (due == 0UL) ? 1UL : due;
+        }
+        c3m1_rtt_printf_blocking(500U, "OK SYNC %04u-%02u-%02u %02u:%02u:%02u\n",
+                                 (unsigned int)dt.year, (unsigned int)dt.month, (unsigned int)dt.day,
+                                 (unsigned int)dt.hour, (unsigned int)dt.min, (unsigned int)dt.sec);
+        return;
+    }
+    if (strcmp(cmd, "log 1") == 0)
+    {
+        g_rtt_log_en = 1U;
+        c3m1_rtt_printf_blocking(500U, "OK LOG=1\n");
+        return;
+    }
+    if (strcmp(cmd, "log 0") == 0)
+    {
+        g_rtt_log_en = 0U;
+        c3m1_rtt_printf_blocking(500U, "OK LOG=0\n");
+        return;
+    }
+    if (strcmp(cmd, "ls") == 0 || strncmp(cmd, "ls ", 3U) == 0)
+    {
+        if (!g_sd_ready || !sd_card_is_present())
+        {
+            c3m1_rtt_printf_blocking(500U, "ERR NO_SD\n");
+            return;
+        }
+        char path[88];
+        const char *arg = (cmd[2] == ' ') ? (cmd + 3) : NULL;
+        if (!swd_build_sd_path(arg, path, sizeof(path)))
+        {
+            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
+            return;
+        }
+        /* Freeze AL422B FIFO cleanly while reading SD directory */
+        __disable_irq();
+        OV7725_WEN(0);
+        g_vsync_state = 2;
+        __enable_irq();
+
+        DIR dir;
+        FILINFO *fno = (FILINFO *)s_sd_io_buf; /* Borrow s_sd_io_buf (4096 B, 4B aligned) to keep stack tiny */
+        FRESULT fr   = f_opendir(&dir, path);
+        if (fr != FR_OK)
+        {
+            vsync_reset_idle();
+            c3m1_rtt_printf_blocking(500U, "ERR OPENDIR %d\n", (int)fr);
+            return;
+        }
+        uint8_t ok = c3m1_rtt_printf_blocking(500U, "OK LS %s\n", path);
+        while (ok)
+        {
+            fr = f_readdir(&dir, fno);
+            if (fr != FR_OK || fno->fname[0] == '\0')
+            {
+                break;
+            }
+            if (fno->fattrib & AM_DIR)
+            {
+                ok = c3m1_rtt_printf_blocking(800U, "D %s\n", fno->fname);
+            }
+            else
+            {
+                ok = c3m1_rtt_printf_blocking(800U, "F %lu %s\n", (unsigned long)fno->fsize, fno->fname);
+            }
+        }
+        f_closedir(&dir);
+        vsync_reset_idle();
+        if (ok)
+        {
+            c3m1_rtt_printf_blocking(500U, "END\n");
+        }
+        return;
+    }
+    if (strncmp(cmd, "get ", 4U) == 0)
+    {
+        if (!g_sd_ready || !sd_card_is_present())
+        {
+            c3m1_rtt_printf_blocking(500U, "ERR NO_SD\n");
+            return;
+        }
+        char path[88];
+        if (!swd_build_sd_path(cmd + 4, path, sizeof(path)))
+        {
+            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
+            return;
+        }
+        /* Freeze AL422B FIFO cleanly while streaming file from SD card */
+        __disable_irq();
+        OV7725_WEN(0);
+        g_vsync_state = 2;
+        __enable_irq();
+
+        FRESULT fr = f_open(&file, path, FA_READ);
+        if (fr != FR_OK)
+        {
+            vsync_reset_idle();
+            c3m1_rtt_printf_blocking(500U, "ERR OPEN %d\n", (int)fr);
+            return;
+        }
+        uint32_t total_sz = (uint32_t)f_size(&file);
+        uint32_t rem      = total_sz;
+        uint32_t crc      = 0xFFFFFFFFUL;
+        uint32_t led_tick = HAL_GetTick();
+        osd_draw_center_box("SWD TRANSFER...", CYAN);
+        uint8_t  ok       = c3m1_rtt_printf_blocking(1000U, "OK SIZE=%lu\n", (unsigned long)total_sz);
+
+        while (ok && rem > 0UL)
+        {
+            if (!sd_card_is_present())
+            {
+                ok = 0U;
+                break;
+            }
+            UINT chunk = (rem > 1024UL) ? 1024U : (UINT)rem;
+            UINT br    = 0U;
+            fr = f_read(&file, s_sd_io_buf, chunk, &br);
+            if (fr != FR_OK || br != chunk)
+            {
+                ok = 0U;
+                break;
+            }
+            crc = swd_crc32_update(crc, s_sd_io_buf, br);
+            ok  = c3m1_rtt_write_blocking(s_sd_io_buf, br, 1500U);
+            rem -= br;
+            uint32_t now_t = HAL_GetTick();
+            if ((now_t - led_tick) >= 80UL)
+            {
+                LED1_TOGGLE();
+                led_tick = now_t;
+            }
+        }
+        f_close(&file);
+        LED1(1);
+        vsync_reset_idle();
+        g_osd_dirty = 1;
+        g_last_activity_tick = HAL_GetTick();
+        if (ok)
+        {
+            c3m1_rtt_printf_blocking(1000U, "CRC32=%08lX\n", (unsigned long)(crc ^ 0xFFFFFFFFUL));
+        }
+        return;
+    }
+
+    c3m1_rtt_printf_blocking(500U, "ERR UNKNOWN\n");
+}
+
+static void __attribute__((noinline)) swd_link_poll(void)
+{
+    static char    s_cmd[96];
+    static uint8_t s_len   = 0U;
+    static uint8_t s_ovf   = 0U;
+
+    if (!c3m1_rtt_has_data())
+    {
+        return;
+    }
+
+    char rx[32];
+    uint32_t n = c3m1_rtt_read(rx, sizeof(rx));
+    for (uint32_t i = 0UL; i < n; i++)
+    {
+        char ch = rx[i];
+        if (ch == '\r' || ch == '\n')
+        {
+            if (s_ovf != 0U)
+            {
+                s_len = 0U;
+                s_ovf = 0U;
+                c3m1_rtt_printf_blocking(500U, "ERR TOO_LONG\n");
+            }
+            else if (s_len > 0U)
+            {
+                s_cmd[s_len] = '\0';
+                s_len        = 0U;
+                swd_link_exec(s_cmd);
+            }
+        }
+        else if (s_len < (uint8_t)(sizeof(s_cmd) - 1U))
+        {
+            s_cmd[s_len++] = ch;
+        }
+        else
+        {
+            s_ovf = 1U;
+        }
+    }
+}
+
 /* ======================== Main Entry ======================== */
 int main(void)
 {
@@ -7753,6 +8075,7 @@ int main(void)
     HAL_Init();
     SystemClock_Config();
     delay_init(72);
+    c3m1_rtt_init();
 
     MX_GPIO_Init();
     MX_FSMC_Init();
@@ -7971,6 +8294,9 @@ int main(void)
                 c3m1_cfg_save(&g_cfg);
             }
         }
+
+        /* 4c. Poll non-blocking ST-Link SWD RTT bridge (~5 cycles when idle) */
+        swd_link_poll();
 
         /* 5. Periodic SD card hot-plug detection (clean DeInit on removal, debounced remount on insert) */
         if ((now - last_sd_tick) >= SD_POLL_INTERVAL_MS)

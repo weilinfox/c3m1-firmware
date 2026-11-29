@@ -122,10 +122,38 @@ make flash
 
 ---
 
-## 5. 串口调试日志（可选，默认关闭）
+## 5. 通过 ST-Link 实时连接电脑（SWD RTT 命令行与导图）
+
+原厂主板 `PA11/PA12`（硬件 USB FS）与 `PA9/PA10`（USART1）均未引出，`USB1` MicroUSB 口实际连接 `PA13/PA14 (SWD)`。固件内置了基于 **SEGGER RTT over SWD** 的无感被动通信桥（无需进入菜单、无需改板、不复位也不暂停取景器），配合仓库自带的零依赖 Python 工具 `scripts/c3m1_swd.py` 与 OpenOCD 0.12+ 即可通过现有 ST-Link V2 直接与开机中的相机交互：
+
+> **接线安全提醒**：在线连接开机中的相机时（机身开关 `SW4` 为 **ON**），请按第 4 节要求**仅接 3 线（`SWDIO`、`SWCLK`、`GND`），务必断开普通 ST-Link V2 的 `3.3V` 红线**，避免双 3.3V LDO 并联反灌；连接前确认相机处于亮屏取景界面（若已休眠请先短按 `ASA` 唤醒）。
+
+常用命令（在 `c3m1-firmware/` 目录下运行）：
+```bash
+# 查看相机实时状态（固件版本/哈希、电量、实时 FPS/绘制耗时、增益、WB、黑电平、SD 剩余空间）
+python3 scripts/c3m1_swd.py status
+
+# 一键将电脑当前时间同步给相机（自动写入 SD 卡配置）
+python3 scripts/c3m1_swd.py sync-time
+
+# 列出 SD 卡相册目录（默认 /CAYE_CAM，也可指定 / 或 /CAYE_CFG）
+python3 scripts/c3m1_swd.py ls
+python3 scripts/c3m1_swd.py ls /CAYE_CFG
+
+# 从相机 SD 卡拉取单张 DNG / JPEG 或配置文件（自动校验 IEEE CRC-32）
+python3 scripts/c3m1_swd.py get /CAYE_CAM/CDI00001.DNG
+python3 scripts/c3m1_swd.py get /CAYE_CFG/c3m1.cfg
+
+# 实时订阅 1 Hz 取景遥测日志（Ctrl-C 停止并自动关闭输出）
+python3 scripts/c3m1_swd.py log
+
+# 进入交互式命令行（ping / status / time / ls / get / help）
+python3 scripts/c3m1_swd.py shell
+```
+
+---
+
+## 6. 串口调试日志（仅限自行飞线，默认关闭）
+- **注意**：C3M1 原厂主板未引出 `USART1`（`PA9/PA10` 悬空），日常调试与实时遥测请直接使用第 5 节的 **ST-Link SWD RTT** 或菜单 `DEBUG INFO`。
 - 生产构建默认 `DEBUG_LOG=0`（编译宏 `C3M1_DEBUG_LOG=0`），完全裁剪 `USART1` 初始化与 `printf`（节省 Flash 与运行期阻塞耗时）。
-- 需要查看串口调试日志时，使用以下命令重新编译烧录：
-  ```bash
-  make clean && make DEBUG_LOG=1 -j
-  ```
-- 引脚：`USART1`（`PA9=TX`、`PA10=RX`），波特率 `115200 8N1`。开启后打印固件版本号与哈希、电池电压、SDIO 速率与挂载状态、`CAYE_CFG/c3m1.cfg` 校验结果及写卡耗时。
+- 仅在自行飞线引出 `PA9=TX`、`PA10=RX`（`115200 8N1`）时，才使用 `make clean && make DEBUG_LOG=1 -j` 开启串口日志。

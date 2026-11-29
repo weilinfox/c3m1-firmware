@@ -276,3 +276,26 @@
 - **全链路黑白胶片模式（`COLOR MODE`，schema v19 默认 `COLOR`，0 新增 `.bss`）**：
   - **色彩科学**：跳过 OV7725 彩色 CCM（避免负权重矩阵带来约 `1.55×` 噪声放大），在线性光域以正权重混色（`B&W` / `B&W HI`：`(64R + 174G + 18B + 128) >> 8`；`B&W RED` `#25A`：`(168R + 80G + 8B + 128) >> 8`），再经 Flash `.rodata` 三张 256 级单调 S 曲线查表输出影调；
   - **四链路贯通**：取景器采用 64 级严格中性 RGB565 查表（`R5 == G6/2 == B5` 零偏绿、保留彩色峰值与后台 AWB/AE，左上角叠加 `BW/BW+/BWR`）；直出 JPEG 编码真单通道灰度 Baseline JPEG（`SOF0 Nf=1`，S 曲线前执行保颗粒柔和亮度 NR 并跳过色度 NR）；DNG 保持 100% 无损彩色 Bayer RAW 并写 IFD0 `0x010E`（`"C3M1 B&W"` / `"C3M1 B&W HI"` / `"C3M1 B&W RED"`）与黑白嵌入缩略图；回看解析单文件 `0x010E` 还原对应黑白影调与单通道高感降噪，且 `c3m1_jdec` 原生支持 `Nf=1` 灰度 JPEG 1X / 4X / CLIP / INFO（标注 `JPEG GRAY`）。
+
+---
+
+## 5. MicroUSB 调试口硬件分析与 ST-Link SWD RTT 电脑直连
+
+### 5.1 为什么 MicroUSB 调试口（`USB1`）不能直接作为 USB 设备连电脑？
+经核对原厂《主板电路图.pdf》，即使物理断开 `VBUS`（避免 5V 灌入 `VCC3.3` 烧毁主板），`USB1` 也**无法**在不飞线改板的前提下作为标准 USB 设备连接电脑：
+- **`USB1` 实际引脚连接**：`Pin1 (VBUS) = VCC3.3`、`Pin2 (D-)` 经 `R11 (100Ω)` 接 `PA13 (SWDIO)`、`Pin3 (D+)` 经 `R12 (100Ω)` 接 `PA14 (SWCLK)`、`Pin4 (ID) = NRST`、`Pin5 = GND`。
+- **硬件 USB FS 不可复用**：STM32F103ZET6 唯一片上 USB FS 控制器硬连在 **`PA11 (USB_DM)` / `PA12 (USB_DP)`**（不支持 AFIO 重映射），且主板原理图中 `PA11 / PA12` 与 `PA9 / PA10 (USART1)` 均**完全悬空未引出**；侧面 Type-C 充电口 `USB3` 为 6-pin 纯充电座（仅电源与 CC 下拉电阻，无 `D+/D-`）。
+- **软件 Bit-Bang Low-Speed USB 亦不可行**：
+  1. 缺少外部 `1.5 kΩ` 上拉电阻（USB 主机通过 `D-` 经 `1.5 kΩ` 上拉至 `3.3V` 识别低速设备；STM32 内部弱上拉约 `40 kΩ`，与主机 `15 kΩ` 下拉分压仅约 `0.9 V < 2.0 V` 门限，且线上串联 `R11/R12 = 100Ω` 超出 USB 规范）；
+  2. USB 1.1 Low-Speed 协议禁止 Bulk 端点，既不能枚举为标准 U 盘（MSC）也不能作串口（CDC），仅能靠 HID 控制/中断传输跑几 KB/s；
+  3. 复用 `PA13/PA14` 为普通 GPIO 会禁用 SWJ-DP 调试口，一旦配置出错或死循环极易导致 ST-Link 无法直连，需要拆机短接 `BOOT0`。
+
+### 5.2 最稳免改板方案：ST-Link V2 SWD + SEGGER RTT 双向主机桥
+复用现有 ST-Link V2 的 SWD 链路与 OpenOCD 0.12+ 原生 `rtt` 服务器，在不改动任何硬件、不占用串口引脚、不复位也不暂停取景器的前提下，实现电脑与运行中相机的双向通信与 SD 卡文件拉取：
+- **底层传输（`Core/Inc/c3m1_rtt.h`、`Core/Src/c3m1_rtt.c`）**：
+  - 零外部库依赖实现标准 72 字节 `_SEGGER_RTT` 控制块（`_Static_assert` 锁定 ABI），`Up[0] = 2,048 B`（`NO_BLOCK_SKIP`，无电脑连接时零阻塞丢弃）、`Down[0] = 128 B`，总静态开销 `2,320 B` `.bss`（`data + bss ≈ 55.8 KB`，仍余 `~9.7 KB` 供栈使用，远大于 `6,144 B` `_Min_Stack_Size`）。
+  - `c3m1_rtt_init()` 分字节写入 `"SEGGER RTT"` 魔数并加 `__DMB()` 内存屏障，保证 Flash `.rodata/.data` 中不存在重复魔数字符串，OpenOCD 扫描 `0x20000000..0x20010000` 唯一精准命中 `_SEGGER_RTT`。
+- **主机命令桥（`Core/Src/main.c`：`swd_link_poll()` / `swd_link_exec()`）**：
+  - **常驻被动就绪、无需新增菜单项**：主循环步骤 4c 每帧仅执行一次 `WrOff != RdOff` 内存比对（空闲约 5 个 CPU 周期，无电脑时不产生任何耗时或功耗开销）；且仅在正常取景主循环响应，天然避开回看 / 菜单对共享 `s_sd_io_buf` 与全局 `FIL` 的资源竞争。
+  - **支持命令**：`ping`、`help`、`status`（固件版本/哈希、电池电压与百分比、实时取景 FPS/绘制耗时、快门数、增益、WB、4 通道黑电平、SDIO 频率与剩余空间）、`time`、`sync YYYY-MM-DD HH:MM:SS`（同步时钟并延迟 200 ms 持久化至 `c3m1.cfg`）、`log 0|1`（1 Hz 取景遥测流）、`ls [path]`（借用 `s_sd_io_buf` 放 `FILINFO` 零栈膨胀）、`get <path>`（写前与拍照路径一致严格锁停 AL422B `WEN=0`，屏幕弹出 `"SWD TRANSFER..."` 提示框，1 KB 分块读取并流式计算 IEEE 802.3 `CRC32` 校验，主机断连超时或拔卡时安全关文件并恢复取景）。
+- **零依赖电脑端 CLI（`scripts/c3m1_swd.py`）**：纯 Python 标准库封装 `openocd` 原生 `rtt setup/start/server`（不发 `reset`/`halt`），提供 `ping / status / time / sync-time / ls / get / log / shell` 一键子命令，详细用法见 [BUILD.md](../BUILD.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)。
