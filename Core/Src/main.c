@@ -113,6 +113,8 @@ static int8_t   g_meter_ev_x10         = 0;    /* Live exposure meter in 0.1 EV 
 static uint8_t  g_vf_fps               = 0U;
 static uint16_t g_vf_frame_cnt         = 0U;
 static uint32_t g_vf_fps_tick          = 0U;
+static uint32_t g_vf_paint_ms_sum      = 0U;
+static uint16_t g_vf_paint_ms_avg      = 0U;
 static uint16_t g_vf_last_paint_ms     = 0U;
 
 /* Filmic S-curve sRGB OETF table (256 B Flash): linear 0..255 -> sRGB 0..255 with crisp IPS contrast */
@@ -2211,6 +2213,7 @@ static void lcd_send_wind_strips(const uint8_t *line_rgb, uint16_t y)
 
 static uint64_t s_dbg_mask[DBG_INNER_H];
 static uint8_t  s_dbg_mask_fps = 0xFFU;
+static uint16_t s_dbg_mask_ms  = 0xFFFFU;
 static uint16_t s_dbg_mask_cnt = 0xFFFFU;
 
 static uint8_t  s_peak_g[2][320] __attribute__((aligned(4))); /* Ping-pong G6 rows: zero memcpy */
@@ -2493,17 +2496,18 @@ static void vf_dbg_draw_mask_line(const char *txt, uint8_t row_off, uint8_t col_
     }
 }
 
-static void vf_dbg_rebuild_mask(uint8_t fps, uint16_t disp_cnt)
+static void vf_dbg_rebuild_mask(uint8_t fps, uint16_t paint_ms, uint16_t disp_cnt)
 {
     char line0[12];
     char line1[12];
+    uint16_t ms = (paint_ms > 999U) ? 999U : paint_ms;
     if (fps == 0U)
     {
-        snprintf(line0, sizeof(line0), "FPS:    --");
+        snprintf(line0, sizeof(line0), "--F  %3ums", (unsigned int)ms);
     }
     else
     {
-        snprintf(line0, sizeof(line0), "FPS:    %2u", (unsigned int)fps);
+        snprintf(line0, sizeof(line0), "%2uF  %3ums", (unsigned int)fps, (unsigned int)ms);
     }
     snprintf(line1, sizeof(line1), "SHT: %05u", (unsigned int)disp_cnt);
 
@@ -2512,6 +2516,7 @@ static void vf_dbg_rebuild_mask(uint8_t fps, uint16_t disp_cnt)
     vf_dbg_draw_mask_line(line0, 0U,  2U);
     vf_dbg_draw_mask_line(line1, 14U, 2U);
     s_dbg_mask_fps = fps;
+    s_dbg_mask_ms  = paint_ms;
     s_dbg_mask_cnt = disp_cnt;
 }
 
@@ -3617,9 +3622,9 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
     if (ctx.dbg_en)
     {
         uint16_t dbg_cnt = g_shutter_cocked ? shutter_count_add(ShutterCount, 1U) : ShutterCount;
-        if (s_dbg_mask_fps != g_vf_fps || s_dbg_mask_cnt != dbg_cnt)
+        if (s_dbg_mask_fps != g_vf_fps || s_dbg_mask_ms != g_vf_paint_ms_avg || s_dbg_mask_cnt != dbg_cnt)
         {
-            vf_dbg_rebuild_mask(g_vf_fps, dbg_cnt);
+            vf_dbg_rebuild_mask(g_vf_fps, g_vf_paint_ms_avg, dbg_cnt);
         }
     }
 
@@ -3705,35 +3710,36 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
                               ctx.ae_sum_g, ctx.ae_cnt, ctx.hi_cnt, ctx.lin_bins, ctx.lin_total);
 
     vsync_reset_idle();
-    g_vf_last_paint_ms = (uint16_t)(HAL_GetTick() - t_paint_start);
+    uint32_t now_tick = HAL_GetTick();
+    g_vf_last_paint_ms = (uint16_t)(now_tick - t_paint_start);
 
     if (g_exposure_dirty_frames > 0U)
     {
         g_exposure_dirty_frames--;
     }
 
-    /* Measure real live viewfinder FPS once per second */
+    /* Measure real live viewfinder FPS and 1s average paint time once per second */
     g_vf_frame_cnt++;
-    uint32_t now_tick = HAL_GetTick();
+    g_vf_paint_ms_sum += g_vf_last_paint_ms;
     if (g_vf_fps_tick == 0U)
     {
-        g_vf_fps_tick = now_tick;
+        g_vf_fps_tick     = now_tick;
+        g_vf_paint_ms_avg = g_vf_last_paint_ms;
     }
     else if ((now_tick - g_vf_fps_tick) >= 1000U)
     {
-        uint8_t new_fps = (g_vf_frame_cnt > 99U) ? 99U : (uint8_t)g_vf_frame_cnt;
-        g_vf_frame_cnt = 0U;
-        g_vf_fps_tick  = now_tick;
-        if (new_fps != g_vf_fps)
-        {
-            g_vf_fps = new_fps;
-        }
+        uint8_t  new_fps = (g_vf_frame_cnt > 99U) ? 99U : (uint8_t)g_vf_frame_cnt;
+        uint32_t avg_ms  = (g_vf_paint_ms_sum + (uint32_t)(g_vf_frame_cnt >> 1)) / (uint32_t)g_vf_frame_cnt;
+        if (avg_ms > 999UL) avg_ms = 999UL;
+        g_vf_frame_cnt    = 0U;
+        g_vf_paint_ms_sum = 0UL;
+        g_vf_fps_tick     = now_tick;
+        g_vf_fps          = new_fps;
+        g_vf_paint_ms_avg = (uint16_t)avg_ms;
 #ifdef C3M1_VF_UART_LOG
         C3M1_LOG("VF:%ufps paint:%ums aec:%u wb:%u/%u\r\n",
-               (unsigned int)g_vf_fps, (unsigned int)g_vf_last_paint_ms,
+               (unsigned int)g_vf_fps, (unsigned int)g_vf_paint_ms_avg,
                (unsigned int)g_auto_aec, (unsigned int)g_wb_r_q8, (unsigned int)g_wb_b_q8);
-#else
-        (void)g_vf_last_paint_ms;
 #endif
     }
 }
