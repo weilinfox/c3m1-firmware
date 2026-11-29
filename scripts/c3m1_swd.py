@@ -190,6 +190,13 @@ class RttConn:
         finally:
             self.sock.setblocking(False)
 
+    def send_raw(self, data: bytes) -> None:
+        self.sock.setblocking(True)
+        try:
+            self.sock.sendall(data)
+        finally:
+            self.sock.setblocking(False)
+
     def read_line(self, timeout: float = 3.0) -> str:
         deadline = time.monotonic() + timeout
         while True:
@@ -478,6 +485,64 @@ def cmd_log(conn: RttConn, duration: float) -> int:
     return 0
 
 
+def cmd_put(conn: RttConn, local_path: str, remote_path: str) -> int:
+    if not os.path.isfile(local_path):
+        raise RttError(f"Local file not found: {local_path}")
+    with open(local_path, "rb") as f:
+        data = f.read()
+    total = len(data)
+    if total == 0:
+        raise RttError("Refusing to upload empty file.")
+    exp_crc = zlib.crc32(data) & 0xFFFFFFFF
+
+    conn.drain()
+    t0 = time.monotonic()
+    conn.send_cmd(f"put {total} {exp_crc:08X} {remote_path}")
+    reply = conn.read_reply_line(timeout=5.0)
+    if not reply.startswith("OK READY "):
+        raise RttError(f"Camera error: {reply}")
+    try:
+        chunk_max = int(reply.split()[2])
+    except (IndexError, ValueError) as exc:
+        raise RttError(f"Unexpected READY reply: {reply}") from exc
+    if chunk_max <= 0:
+        raise RttError(f"Invalid chunk size: {chunk_max}")
+
+    sent = 0
+    last_print = 0.0
+    while sent < total:
+        end = min(total, sent + chunk_max)
+        conn.send_raw(data[sent:end])
+        sent = end
+        if sent < total:
+            ack = conn.read_reply_line(timeout=5.0)
+            if ack != "OK":
+                raise RttError(f"Upload aborted at {sent}/{total}: {ack}")
+        now = time.monotonic()
+        if now - last_print >= 0.15 or sent == total:
+            pct = (sent * 100.0) / total
+            rate = (sent / 1024.0) / max(0.001, now - t0)
+            print(
+                f"\rUploading {os.path.basename(local_path)} -> {remote_path}: "
+                f"{sent}/{total} B ({pct:5.1f}%, {rate:5.1f} KB/s)",
+                end="",
+                flush=True,
+                file=sys.stderr,
+            )
+            last_print = now
+
+    final = conn.read_reply_line(timeout=5.0)
+    print(file=sys.stderr)
+    if not final.startswith("OK PUT CRC32="):
+        raise RttError(f"Upload verification failed: {final}")
+    got_crc = int(final.split("=", 1)[1].strip(), 16)
+    if got_crc != exp_crc:
+        raise RttError(f"CRC32 mismatch! local={exp_crc:08X} camera={got_crc:08X}")
+    dt = max(0.001, time.monotonic() - t0)
+    print(f"Uploaded {remote_path} ({total} B, CRC32={got_crc:08X}, {(total / 1024.0) / dt:.1f} KB/s)")
+    return 0
+
+
 def cmd_shell(conn: RttConn) -> int:
     print("C3M1 SWD RTT shell (type 'help', 'status', 'time', 'ls', or 'quit').")
     conn.drain()
@@ -495,6 +560,16 @@ def cmd_shell(conn: RttConn) -> int:
             parts = line.split(None, 2)
             try:
                 cmd_get(conn, parts[1], parts[2] if len(parts) > 2 else None)
+            except RttError as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+            continue
+        if line.startswith("put "):
+            parts = line.split(None, 2)
+            if len(parts) < 3:
+                print("Usage: put <local_file> <remote_path>", file=sys.stderr)
+                continue
+            try:
+                cmd_put(conn, parts[1], parts[2])
             except RttError as exc:
                 print(f"ERROR: {exc}", file=sys.stderr)
             continue
@@ -535,6 +610,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_get = sub.add_parser("get", help="Download a file from camera SD card with CRC-32 verification")
     p_get.add_argument("remote_path", help="Remote path, e.g. /CAYE_CAM/CDI00001.DNG or /CAYE_CFG/c3m1.cfg")
     p_get.add_argument("local_out", nargs="?", default=None, help="Optional local destination path")
+    p_put = sub.add_parser("put", help="Upload a local file to camera SD card with CRC-32 verification")
+    p_put.add_argument("local_path", help="Local source file path")
+    p_put.add_argument("remote_path", help="Remote path on SD card, e.g. /CAYE_FW/c3m1_app.c3fw")
+    p_push = sub.add_parser("push-fw", help="Upload a .c3fw firmware package to /CAYE_FW/c3m1_app.c3fw")
+    p_push.add_argument("local_c3fw", nargs="?", default="build/c3m1_app.c3fw", help="Path to .c3fw file")
     p_pull = sub.add_parser("pull", help="Batch-download files from a remote directory in one SWD session")
     p_pull.add_argument("remote_dir", help="Remote directory, e.g. /CAYE_CAM/20261129")
     p_pull.add_argument("local_dir", nargs="?", default=".", help="Local destination directory (default: .)")
@@ -577,6 +657,10 @@ def main() -> int:
             return cmd_ls(conn, args.path)
         if args.command == "get":
             return cmd_get(conn, args.remote_path, args.local_out)
+        if args.command == "put":
+            return cmd_put(conn, args.local_path, args.remote_path)
+        if args.command == "push-fw":
+            return cmd_put(conn, args.local_c3fw, "/CAYE_FW/c3m1_app.c3fw")
         if args.command == "pull":
             return cmd_pull(
                 conn,

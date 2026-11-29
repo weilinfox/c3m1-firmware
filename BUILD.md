@@ -137,7 +137,8 @@ make flash
 > **实测传输速率（ST-Link V2，默认 `1800 kHz` SWD + `1 ms` RTT 轮询，全流程 IEEE CRC-32 校验）**：
 > - 单张 `360 KB`（`368,768 B`）DNG：**`75.9 KB/s`**（约 **`4.7 s`**）；
 > - 单张 `54–97 KB` 直出 JPEG：**`76–84 KB/s`**（约 **`0.6–1.3 s`**）；
-> - 单次连接批量 `pull` 10 个文件（5×DNG + 5×JPG，共 `2,213,812 B`）：均速 **`74.1 KB/s`**（约 **`29 s`**），零错码通过。
+> - 单次连接批量 `pull` 10 个文件（5×DNG + 5×JPG，共 `2,213,812 B`）：均速 **`74.1 KB/s`**（约 **`29 s`**），零错码通过；
+> - `put` / `push-fw` 上传 `181 KB` `.c3fw` 升级包至 SD 卡：**`37.9 KB/s`**（约 **`4.7 s`**，512 B 分块流控 + `_swd.tmp` 原子重命名 + IEEE CRC-32 校验）。
 
 常用命令（在 `c3m1-firmware/` 目录下运行）：
 ```bash
@@ -159,10 +160,14 @@ python3 scripts/c3m1_swd.py get /CAYE_CFG/c3m1.cfg
 python3 scripts/c3m1_swd.py pull /CAYE_CAM/20261129 ./photos --range 1268-1272
 python3 scripts/c3m1_swd.py pull -r /CAYE_CAM ./photos --skip-existing
 
+# 向相机 SD 卡上传文件，或一键推送 .c3fw 固件包供菜单 UPDATE FW 免读卡器升级
+python3 scripts/c3m1_swd.py put ./local_file.bin /CAYE_FW/local_file.bin
+python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw
+
 # 实时订阅 1 Hz 取景遥测日志（Ctrl-C 停止并自动关闭输出）
 python3 scripts/c3m1_swd.py log
 
-# 进入交互式命令行（ping / status / time / ls / get / help）
+# 进入交互式命令行（ping / status / time / ls / get / put / help）
 python3 scripts/c3m1_swd.py shell
 ```
 

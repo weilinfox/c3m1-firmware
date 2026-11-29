@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #define C3M1_RTT_UP_BUF_SIZE    2048U   /* Target -> Host ring buffer (2047 B usable) */
-#define C3M1_RTT_DOWN_BUF_SIZE   128U   /* Host -> Target command ring buffer (127 B usable) */
+#define C3M1_RTT_DOWN_BUF_SIZE  1024U   /* Host -> Target command & put chunk ring buffer (1023 B usable) */
 
 void     c3m1_rtt_init(void);
 uint8_t  c3m1_rtt_has_data(void);
