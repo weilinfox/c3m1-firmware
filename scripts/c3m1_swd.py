@@ -34,6 +34,10 @@ class RttError(RuntimeError):
     pass
 
 
+class RttTimeoutError(RttError):
+    pass
+
+
 class OpenOcdRttServer:
     """Manages a short-lived OpenOCD process hosting SEGGER RTT over TCP."""
 
@@ -196,7 +200,7 @@ class RttConn:
                 return raw.decode("utf-8", errors="replace").rstrip("\r")
             rem = deadline - time.monotonic()
             if rem <= 0:
-                raise RttError("Timed out waiting for camera response (open MENU -> SWD PC LINK on the camera).")
+                raise RttTimeoutError("Timed out waiting for camera response (open MENU -> SWD PC LINK on the camera).")
             self._fill(rem)
 
     def read_reply_line(self, timeout: float = 3.0) -> str:
@@ -205,7 +209,7 @@ class RttConn:
         while True:
             rem = deadline - time.monotonic()
             if rem <= 0:
-                raise RttError("Timed out waiting for camera reply.")
+                raise RttTimeoutError("Timed out waiting for camera reply.")
             line = self.read_line(timeout=rem)
             if line.startswith("LOG "):
                 continue
@@ -278,6 +282,8 @@ def list_remote_entries(conn: RttConn, path: Optional[str]) -> Tuple[str, List[T
         line = conn.read_reply_line(timeout=5.0)
         if line == "END":
             break
+        if line.startswith("ERR "):
+            raise RttError(f"Camera error: {line}")
         if line.startswith("D "):
             entries.append(("D", 0, line[2:]))
         elif line.startswith("F "):
@@ -324,20 +330,26 @@ def cmd_pull(
             c = "/" + c
         return c.rstrip("/")
 
-    queue: List[str] = [remote_dir]
-    selected: List[Tuple[str, int, str]] = []
+    def is_safe_entry_name(name: str) -> bool:
+        return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name and "\x00" not in name
+
+    queue: List[Tuple[str, str]] = [(remote_dir, "")]
+    selected: List[Tuple[str, str, int]] = []
     scanned_dirs: List[str] = []
     while queue:
-        cur = queue.pop(0)
+        cur, rel_dir = queue.pop(0)
         resolved_dir, entries = list_remote_entries(conn, cur)
         clean_dir = norm_dir(resolved_dir)
         scanned_dirs.append(resolved_dir)
         for kind, sz, name in entries:
             if name.startswith("._"):
                 continue
+            if not is_safe_entry_name(name):
+                raise RttError(f"Unsafe remote entry name rejected: {name!r}")
+            rel_path = os.path.join(rel_dir, name) if rel_dir else name
             if kind == "D":
                 if recursive:
-                    queue.append(f"{clean_dir}/{name}")
+                    queue.append((f"{clean_dir}/{name}", rel_path))
                 continue
             if patterns:
                 nl = name.lower()
@@ -347,21 +359,24 @@ def cmd_pull(
                 nums = [int(x) for x in re.findall(r"\d+", name)]
                 if not any(lo_hi[0] <= n <= lo_hi[1] for n in nums):
                     continue
-            selected.append((f"{clean_dir}/{name}", sz, name))
+            selected.append((f"{clean_dir}/{name}", rel_path if recursive else name, sz))
 
     if not selected:
         print(f"No matching files in {', '.join(scanned_dirs)}")
         return 0
 
-    os.makedirs(local_dir, exist_ok=True)
+    base_abs = os.path.abspath(local_dir)
+    os.makedirs(base_abs, exist_ok=True)
     pulled = 0
     skipped = 0
     total_bytes = 0
     t_start = time.monotonic()
-    for rpath, sz, name in selected:
-        dst = os.path.join(local_dir, name)
+    for rpath, rel_out, sz in selected:
+        dst = os.path.abspath(os.path.join(base_abs, rel_out))
+        if os.path.commonpath([base_abs, dst]) != base_abs:
+            raise RttError(f"Path traversal blocked for remote entry: {rel_out!r}")
         if skip_existing and os.path.exists(dst) and os.path.getsize(dst) == sz:
-            print(f"Skipping existing {name} ({sz:,d} B)")
+            print(f"Skipping existing {rel_out} ({sz:,d} B)")
             skipped += 1
             continue
         cmd_get(conn, rpath, dst)
@@ -448,7 +463,7 @@ def cmd_log(conn: RttConn, duration: float) -> int:
                 break
             try:
                 line = conn.read_line(timeout=0.5)
-            except RttError:
+            except RttTimeoutError:
                 continue
             ts = datetime.datetime.now().strftime("%H:%M:%S")
             print(f"[{ts}] {line}", flush=True)

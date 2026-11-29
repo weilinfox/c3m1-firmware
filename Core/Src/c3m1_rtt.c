@@ -231,14 +231,23 @@ void c3m1_rtt_printf_nonblock(const char *fmt, ...)
     va_end(ap);
     if (n > 0)
     {
-        uint32_t len = ((uint32_t)n >= sizeof(buf)) ? (uint32_t)(sizeof(buf) - 1U) : (uint32_t)n;
+        uint32_t len = (uint32_t)n;
+        if (len >= sizeof(buf))
+        {
+            len = (uint32_t)(sizeof(buf) - 1U);
+            size_t flen = strlen(fmt);
+            if (flen > 0U && fmt[flen - 1U] == '\n')
+            {
+                buf[len - 1U] = '\n';
+            }
+        }
         (void)c3m1_rtt_write_nonblock(buf, len);
     }
 }
 
 uint8_t c3m1_rtt_printf_blocking(uint32_t timeout_ms, const char *fmt, ...)
 {
-    char buf[160];
+    char buf[300];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
@@ -247,6 +256,15 @@ uint8_t c3m1_rtt_printf_blocking(uint32_t timeout_ms, const char *fmt, ...)
     {
         return 1U;
     }
-    uint32_t len = ((uint32_t)n >= sizeof(buf)) ? (uint32_t)(sizeof(buf) - 1U) : (uint32_t)n;
+    uint32_t len = (uint32_t)n;
+    if (len >= sizeof(buf))
+    {
+        len = (uint32_t)(sizeof(buf) - 1U);
+        size_t flen = strlen(fmt);
+        if (flen > 0U && fmt[flen - 1U] == '\n')
+        {
+            buf[len - 1U] = '\n';
+        }
+    }
     return c3m1_rtt_write_blocking(buf, len, timeout_ms);
 }

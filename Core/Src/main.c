@@ -7812,6 +7812,7 @@ static uint8_t swd_build_sd_path(const char *arg, char *dst, uint16_t dst_sz)
 typedef struct
 {
     uint32_t *last_act_tick;
+    uint8_t   had_sd;
     uint8_t   log_en;
     uint8_t   abort_exit;
 } swd_modal_state_t;
@@ -7904,13 +7905,13 @@ static void swd_ui_draw_static(void)
 
     lcd_fill(0U, 25U, 319U, 217U, BLACK);
     g_back_color = BLACK;
-    lcd_show_string(14U, 31U, 296U, 12U, 12U, "3-WIRE SWD ONLY (NO 3.3V RED WIRE!)", YELLOW);
+    lcd_show_string(14U, 31U, 296U, 12U, 12U, "3-WIRE SWD ONLY (NO 3.3V WIRE!)", YELLOW);
     lcd_show_string(14U, 47U, 296U, 12U, 12U, "SWDIO + SWCLK + GND -> c3m1_swd.py", SWD_COL_DIM);
     lcd_draw_hline(12U, 64U, 296U, SWD_COL_DIVIDER);
     swd_ui_draw_footer("ASA:EXIT", CYAN);
 }
 
-static void swd_ui_refresh_live(const c3m1_menu_ctx_t *ctx)
+static void swd_ui_refresh_live(const c3m1_menu_ctx_t *ctx, uint8_t had_sd)
 {
     char line[40];
 
@@ -7921,7 +7922,7 @@ static void swd_ui_refresh_live(const c3m1_menu_ctx_t *ctx)
     }
     else if (sd_card_is_present())
     {
-        swd_ui_draw_row(122U, "SD    : UNFORMATTED", ORANGE);
+        swd_ui_draw_row(122U, had_sd ? "SD    : UNFORMATTED" : "SD    : EXIT TO MOUNT", ORANGE);
     }
     else
     {
@@ -8014,13 +8015,14 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
         }
         c3m1_datetime_t dt = { yr, (uint8_t)mo, (uint8_t)dy, (uint8_t)hr, (uint8_t)mn, (uint8_t)sc };
         c3m1_clock_set_datetime(&dt);
+        g_clock_valid = 1U;
         if (ctx->sd_ready && sd_card_is_present() && !battery_is_cutoff_low())
         {
             (void)c3m1_cfg_save(&g_cfg);
         }
         swd_ui_set_cmd("sync-time OK", GREEN);
         swd_ui_set_state("CONNECTED", GREEN);
-        swd_ui_refresh_live(ctx);
+        swd_ui_refresh_live(ctx, st->had_sd);
         c3m1_rtt_printf_blocking(500U, "OK SYNC %04u-%02u-%02u %02u:%02u:%02u\n",
                                  (unsigned int)dt.year, (unsigned int)dt.month, (unsigned int)dt.day,
                                  (unsigned int)dt.hour, (unsigned int)dt.min, (unsigned int)dt.sec);
@@ -8071,16 +8073,25 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
             return;
         }
         uint8_t ok = c3m1_rtt_printf_blocking(500U, "OK LS %s\n", path);
+        uint8_t read_err = 0U;
         while (ok)
         {
             if (key_poll_events() & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
             {
                 st->abort_exit = 1U;
                 ok = 0U;
+                (void)c3m1_rtt_printf_blocking(200U, "ERR ABORTED\n");
                 break;
             }
             fr = f_readdir(&dir, fno);
-            if (fr != FR_OK || fno->fname[0] == '\0')
+            if (fr != FR_OK)
+            {
+                read_err = 1U;
+                ok = 0U;
+                (void)c3m1_rtt_printf_blocking(500U, "ERR READDIR %d\n", (int)fr);
+                break;
+            }
+            if (fno->fname[0] == '\0')
             {
                 break;
             }
@@ -8099,6 +8110,10 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
         {
             c3m1_rtt_printf_blocking(500U, "END\n");
             swd_ui_set_state("CONNECTED", GREEN);
+        }
+        else if (read_err)
+        {
+            swd_ui_set_state("READDIR ERR", RED);
         }
         else if (!st->abort_exit)
         {
@@ -8221,10 +8236,11 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
     swd_ui_set_state("READY", GREEN);
     swd_ui_set_cmd("WAITING HOST...", SWD_COL_DIM);
     swd_ui_draw_progress(0UL, 0UL, NULL);
-    swd_ui_refresh_live(ctx);
+    swd_ui_refresh_live(ctx, had_sd);
 
     swd_modal_state_t st = {
         .last_act_tick = last_act_tick,
+        .had_sd        = had_sd,
         .log_en        = 0U,
         .abort_exit    = 0U,
     };
@@ -8300,7 +8316,7 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
         if ((now - last_ui_tick) >= 1000UL)
         {
             last_ui_tick = now;
-            swd_ui_refresh_live(ctx);
+            swd_ui_refresh_live(ctx, had_sd);
             if (st.log_en != 0U)
             {
                 c3m1_datetime_t dt;
