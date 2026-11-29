@@ -144,8 +144,12 @@ python3 scripts/c3m1_swd.py ls
 python3 scripts/c3m1_swd.py ls /CAYE_CFG
 
 # 从相机 SD 卡拉取单张 DNG / JPEG 或配置文件（自动校验 IEEE CRC-32）
-python3 scripts/c3m1_swd.py get /CAYE_CAM/CDI00001.DNG
+python3 scripts/c3m1_swd.py get /CAYE_CAM/20261129/CDI01268.dng
 python3 scripts/c3m1_swd.py get /CAYE_CFG/c3m1.cfg
+
+# 单次连接批量拉取目录或编号区间（支持 -r 递归、--range、--match、--skip-existing）
+python3 scripts/c3m1_swd.py pull /CAYE_CAM/20261129 ./photos --range 1268-1272
+python3 scripts/c3m1_swd.py pull -r /CAYE_CAM ./photos --skip-existing
 
 # 实时订阅 1 Hz 取景遥测日志（Ctrl-C 停止并自动关闭输出）
 python3 scripts/c3m1_swd.py log

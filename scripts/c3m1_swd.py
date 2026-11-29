@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
 import os
+import re
 import select
 import socket
 import subprocess
@@ -264,13 +266,13 @@ def cmd_sync_time(conn: RttConn, custom: Optional[str]) -> int:
     return cmd_simple(conn, f"sync {ts}")
 
 
-def cmd_ls(conn: RttConn, path: Optional[str]) -> int:
+def list_remote_entries(conn: RttConn, path: Optional[str]) -> Tuple[str, List[Tuple[str, int, str]]]:
     conn.drain()
     conn.send_cmd(f"ls {path}" if path else "ls")
     head = conn.read_reply_line()
     if not head.startswith("OK LS "):
         raise RttError(f"Camera error: {head}")
-    print(head[3:])
+    remote_dir = head[6:].strip()
     entries: List[Tuple[str, int, str]] = []
     while True:
         line = conn.read_reply_line(timeout=5.0)
@@ -282,6 +284,12 @@ def cmd_ls(conn: RttConn, path: Optional[str]) -> int:
             parts = line.split(" ", 2)
             if len(parts) == 3:
                 entries.append(("F", int(parts[1]), parts[2]))
+    return remote_dir, entries
+
+
+def cmd_ls(conn: RttConn, path: Optional[str]) -> int:
+    remote_dir, entries = list_remote_entries(conn, path)
+    print(f"LS {remote_dir}")
     total_bytes = 0
     for kind, sz, name in entries:
         if kind == "D":
@@ -290,6 +298,80 @@ def cmd_ls(conn: RttConn, path: Optional[str]) -> int:
             total_bytes += sz
             print(f"  {sz:>10,d} B   {name}")
     print(f"Total: {len(entries)} entries, {total_bytes:,d} bytes")
+    return 0
+
+
+def cmd_pull(
+    conn: RttConn,
+    remote_dir: str,
+    local_dir: str,
+    patterns: Optional[List[str]],
+    num_range: Optional[str],
+    skip_existing: bool,
+    recursive: bool = False,
+) -> int:
+    lo_hi: Optional[Tuple[int, int]] = None
+    if num_range:
+        m = re.fullmatch(r"\s*(\d+)\s*[-:]\s*(\d+)\s*", num_range)
+        if not m:
+            raise RttError(f"Invalid --range '{num_range}', expected e.g. 1368-1372")
+        a, b = int(m.group(1)), int(m.group(2))
+        lo_hi = (min(a, b), max(a, b))
+
+    def norm_dir(d: str) -> str:
+        c = d[2:] if d.startswith("0:") else d
+        if not c.startswith("/"):
+            c = "/" + c
+        return c.rstrip("/")
+
+    queue: List[str] = [remote_dir]
+    selected: List[Tuple[str, int, str]] = []
+    scanned_dirs: List[str] = []
+    while queue:
+        cur = queue.pop(0)
+        resolved_dir, entries = list_remote_entries(conn, cur)
+        clean_dir = norm_dir(resolved_dir)
+        scanned_dirs.append(resolved_dir)
+        for kind, sz, name in entries:
+            if name.startswith("._"):
+                continue
+            if kind == "D":
+                if recursive:
+                    queue.append(f"{clean_dir}/{name}")
+                continue
+            if patterns:
+                nl = name.lower()
+                if not any(fnmatch.fnmatch(nl, pat.lower()) for pat in patterns):
+                    continue
+            if lo_hi is not None:
+                nums = [int(x) for x in re.findall(r"\d+", name)]
+                if not any(lo_hi[0] <= n <= lo_hi[1] for n in nums):
+                    continue
+            selected.append((f"{clean_dir}/{name}", sz, name))
+
+    if not selected:
+        print(f"No matching files in {', '.join(scanned_dirs)}")
+        return 0
+
+    os.makedirs(local_dir, exist_ok=True)
+    pulled = 0
+    skipped = 0
+    total_bytes = 0
+    t_start = time.monotonic()
+    for rpath, sz, name in selected:
+        dst = os.path.join(local_dir, name)
+        if skip_existing and os.path.exists(dst) and os.path.getsize(dst) == sz:
+            print(f"Skipping existing {name} ({sz:,d} B)")
+            skipped += 1
+            continue
+        cmd_get(conn, rpath, dst)
+        pulled += 1
+        total_bytes += sz
+    dt = max(1e-3, time.monotonic() - t_start)
+    print(
+        f"Pull complete: {pulled} downloaded ({total_bytes:,d} B, {(total_bytes / 1024.0) / dt:.1f} KB/s), "
+        f"{skipped} skipped -> {local_dir}"
+    )
     return 0
 
 
@@ -438,6 +520,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_get = sub.add_parser("get", help="Download a file from camera SD card with CRC-32 verification")
     p_get.add_argument("remote_path", help="Remote path, e.g. /CAYE_CAM/CDI00001.DNG or /CAYE_CFG/c3m1.cfg")
     p_get.add_argument("local_out", nargs="?", default=None, help="Optional local destination path")
+    p_pull = sub.add_parser("pull", help="Batch-download files from a remote directory in one SWD session")
+    p_pull.add_argument("remote_dir", help="Remote directory, e.g. /CAYE_CAM/20261129")
+    p_pull.add_argument("local_dir", nargs="?", default=".", help="Local destination directory (default: .)")
+    p_pull.add_argument("--match", action="append", default=None, help="Case-insensitive glob filter (repeatable)")
+    p_pull.add_argument("--range", dest="num_range", default=None, help="Numeric ID range filter, e.g. 1368-1372")
+    p_pull.add_argument("-r", "--recursive", action="store_true", help="Descend into subdirectories")
+    p_pull.add_argument("--skip-existing", action="store_true", help="Skip files already present with matching size")
     p_log = sub.add_parser("log", help="Stream live 1 Hz viewfinder telemetry")
     p_log.add_argument("--seconds", type=float, default=0.0, help="Stop automatically after N seconds (0 = infinite)")
     sub.add_parser("shell", help="Interactive RTT command shell")
@@ -473,6 +562,16 @@ def main() -> int:
             return cmd_ls(conn, args.path)
         if args.command == "get":
             return cmd_get(conn, args.remote_path, args.local_out)
+        if args.command == "pull":
+            return cmd_pull(
+                conn,
+                args.remote_dir,
+                args.local_dir,
+                args.match,
+                args.num_range,
+                args.skip_existing,
+                args.recursive,
+            )
         if args.command == "log":
             return cmd_log(conn, args.seconds)
         if args.command == "shell":
