@@ -194,7 +194,7 @@ class RttConn:
                 return raw.decode("utf-8", errors="replace").rstrip("\r")
             rem = deadline - time.monotonic()
             if rem <= 0:
-                raise RttError("Timed out waiting for camera response (is camera awake in viewfinder?).")
+                raise RttError("Timed out waiting for camera response (open MENU -> SWD PC LINK on the camera).")
             self._fill(rem)
 
     def read_reply_line(self, timeout: float = 3.0) -> str:

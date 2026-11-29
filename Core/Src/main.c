@@ -117,7 +117,6 @@ static uint32_t g_vf_fps_tick          = 0U;
 static uint32_t g_vf_paint_ms_sum      = 0U;
 static uint16_t g_vf_paint_ms_avg      = 0U;
 static uint16_t g_vf_last_paint_ms     = 0U;
-static uint8_t  g_rtt_log_en           = 0U;   /* 1 = stream 1Hz viewfinder telemetry over ST-Link RTT */
 
 /* Filmic S-curve sRGB OETF table (256 B Flash): linear 0..255 -> sRGB 0..255 with crisp IPS contrast */
 static const uint8_t s_srgb_lut[256] = {
@@ -3754,15 +3753,6 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
         g_vf_fps_tick     = now_tick;
         g_vf_fps          = new_fps;
         g_vf_paint_ms_avg = (uint16_t)avg_ms;
-        if (g_rtt_log_en != 0U)
-        {
-            c3m1_rtt_printf_nonblock("LOG VF %uF %ums aec=%u gx=%u wb=%u/%u(%uK) bat=%umV\n",
-                                     (unsigned int)g_vf_fps, (unsigned int)g_vf_paint_ms_avg,
-                                     (unsigned int)g_auto_aec, (unsigned int)g_lut_last_gain_x,
-                                     (unsigned int)g_wb_r_q8, (unsigned int)g_wb_b_q8,
-                                     (unsigned int)c3m1_wb_gains_to_kelvin(g_wb_r_q8, g_wb_b_q8),
-                                     (unsigned int)g_bat_mv);
-        }
 #ifdef C3M1_VF_UART_LOG
         C3M1_LOG("VF:%ufps paint:%ums aec:%u wb:%u/%u\r\n",
                (unsigned int)g_vf_fps, (unsigned int)g_vf_paint_ms_avg,
@@ -6633,6 +6623,8 @@ static void camera_take_photo(void)
     g_osd_dirty = 1;
 }
 
+static void swd_link_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+
 static void camera_open_menu(void)
 {
     /* Flush any pending ISO save before entering menu */
@@ -6668,6 +6660,7 @@ static void camera_open_menu(void)
         .get_cnt_mode_fn    = shutter_cnt_get_mode,
         .get_cnt_slots_fn   = shutter_cnt_get_slots,
         .set_cnt_mode_fn    = shutter_cnt_set_mode,
+        .run_swd_link_fn    = swd_link_run_modal,
         .sd_ready           = (g_sd_ready && sd_card_is_present()) ? 1U : 0U,
         .sd_removed_in_menu = 0U,
         .woke_from_sleep    = 0U,
@@ -7812,24 +7805,167 @@ static uint8_t swd_build_sd_path(const char *arg, char *dst, uint16_t dst_sz)
     return 1U;
 }
 
-static void __attribute__((noinline)) swd_link_exec(const char *cmd)
+#define SWD_COL_HEADER_BG    0x0128U
+#define SWD_COL_DIVIDER      0x4208U
+#define SWD_COL_DIM          0x9CD3U
+
+typedef struct
 {
-    g_last_activity_tick = HAL_GetTick();
+    uint32_t *last_act_tick;
+    uint8_t   log_en;
+    uint8_t   abort_exit;
+} swd_modal_state_t;
+
+static void swd_ui_draw_row(uint16_t y, const char *text, uint16_t color)
+{
+    lcd_fill(12U, y, 314U, (uint16_t)(y + 15U), BLACK);
+    g_back_color = BLACK;
+    lcd_show_string(14U, y, 298U, 16U, 16U, text, color);
+}
+
+static void swd_ui_set_state(const char *state, uint16_t col)
+{
+    char line[40];
+    snprintf(line, sizeof(line), "STATE : %-28.28s", state);
+    swd_ui_draw_row(74U, line, col);
+}
+
+static void swd_ui_set_cmd(const char *cmd, uint16_t col)
+{
+    char line[40];
+    snprintf(line, sizeof(line), "CMD   : %-28.28s", cmd);
+    swd_ui_draw_row(98U, line, col);
+}
+
+static void swd_ui_draw_progress(uint32_t done, uint32_t total, const char *done_msg)
+{
+    if (total == 0UL)
+    {
+        lcd_fill(12U, 192U, 314U, 211U, BLACK);
+        if (done_msg != NULL && done_msg[0] != '\0')
+        {
+            g_back_color = BLACK;
+            lcd_show_string(14U, 194U, 298U, 16U, 16U, done_msg, GREEN);
+        }
+        return;
+    }
+
+    const uint16_t bx0 = 14U;
+    const uint16_t bx1 = 246U;
+    const uint16_t by0 = 193U;
+    const uint16_t by1 = 209U;
+    uint16_t inner_w   = (uint16_t)(bx1 - bx0 - 3U);
+    uint32_t pct       = (done >= total) ? 100UL : ((uint32_t)(((uint64_t)done * 100ULL) / (uint64_t)total));
+    uint16_t fill_w    = (uint16_t)(((uint32_t)inner_w * pct) / 100UL);
+
+    lcd_draw_rectangle(bx0, by0, bx1, by1, CYAN);
+    if (fill_w > 0U)
+    {
+        lcd_fill((uint16_t)(bx0 + 2U), (uint16_t)(by0 + 2U),
+                 (uint16_t)(bx0 + 1U + fill_w), (uint16_t)(by1 - 2U), CYAN);
+    }
+    if (fill_w < inner_w)
+    {
+        lcd_fill((uint16_t)(bx0 + 2U + fill_w), (uint16_t)(by0 + 2U),
+                 (uint16_t)(bx1 - 2U), (uint16_t)(by1 - 2U), BLACK);
+    }
+
+    char pbuf[8];
+    snprintf(pbuf, sizeof(pbuf), "%3lu%%", (unsigned long)pct);
+    lcd_fill(252U, 193U, 314U, 209U, BLACK);
+    g_back_color = BLACK;
+    lcd_show_string(254U, 193U, 56U, 16U, 16U, pbuf, YELLOW);
+}
+
+static void swd_ui_draw_footer(const char *right_msg, uint16_t right_col)
+{
+    char ver_line[44];
+    lcd_fill(0U, 218U, 319U, 239U, BLACK);
+    lcd_draw_hline(0U, 218U, 320U, SWD_COL_DIVIDER);
+    g_back_color = BLACK;
+    snprintf(ver_line, sizeof(ver_line), "%s (%s)", FW_VERSION_STR, FW_GIT_HASH_STR);
+    lcd_show_string(6U, 223U, 230U, 12U, 12U, ver_line, SWD_COL_DIM);
+    if (right_msg != NULL)
+    {
+        size_t slen = strlen(right_msg);
+        uint16_t sw = (uint16_t)(slen * 6U);
+        uint16_t sx = (sw < 100U) ? (uint16_t)(314U - sw) : 214U;
+        lcd_show_string(sx, 223U, (uint16_t)(318U - sx), 12U, 12U, right_msg, right_col);
+    }
+}
+
+static void swd_ui_draw_static(void)
+{
+    lcd_fill(0U, 0U, 319U, 23U, SWD_COL_HEADER_BG);
+    lcd_draw_hline(0U, 24U, 320U, CYAN);
+    g_back_color = SWD_COL_HEADER_BG;
+    lcd_show_string(8U, 4U, 160U, 16U, 16U, "SWD PC LINK", WHITE);
+    lcd_show_string(248U, 6U, 66U, 12U, 12U, "ASA:EXIT", CYAN);
+
+    lcd_fill(0U, 25U, 319U, 217U, BLACK);
+    g_back_color = BLACK;
+    lcd_show_string(14U, 31U, 296U, 12U, 12U, "3-WIRE SWD ONLY (NO 3.3V RED WIRE!)", YELLOW);
+    lcd_show_string(14U, 47U, 296U, 12U, 12U, "SWDIO + SWCLK + GND -> c3m1_swd.py", SWD_COL_DIM);
+    lcd_draw_hline(12U, 64U, 296U, SWD_COL_DIVIDER);
+    swd_ui_draw_footer("ASA:EXIT", CYAN);
+}
+
+static void swd_ui_refresh_live(const c3m1_menu_ctx_t *ctx)
+{
+    char line[40];
+
+    if (ctx->sd_ready && sd_card_is_present())
+    {
+        snprintf(line, sizeof(line), "SD    : READY (%lu MB)", (unsigned long)(g_sd_free_kb >> 10));
+        swd_ui_draw_row(122U, line, GREEN);
+    }
+    else if (sd_card_is_present())
+    {
+        swd_ui_draw_row(122U, "SD    : UNFORMATTED", ORANGE);
+    }
+    else
+    {
+        swd_ui_draw_row(122U, "SD    : NO CARD", RED);
+    }
+
+    c3m1_datetime_t dt;
+    c3m1_clock_get_datetime(&dt);
+    snprintf(line, sizeof(line), "TIME  : %04u-%02u-%02u %02u:%02u:%02u",
+             (unsigned int)dt.year, (unsigned int)dt.month, (unsigned int)dt.day,
+             (unsigned int)dt.hour, (unsigned int)dt.min, (unsigned int)dt.sec);
+    swd_ui_draw_row(146U, line, WHITE);
+
+    g_bat_mv = adc_battery_get_mv();
+    uint8_t pct = adc_mv_to_percent(g_bat_mv);
+    snprintf(line, sizeof(line), "BAT   : %u.%02uV (%u%%)",
+             (unsigned int)(g_bat_mv / 1000U), (unsigned int)((g_bat_mv % 1000U) / 10U),
+             (unsigned int)pct);
+    swd_ui_draw_row(170U, line, (pct <= 15U) ? RED : YELLOW);
+}
+
+static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const char *cmd, swd_modal_state_t *st)
+{
+    *st->last_act_tick   = HAL_GetTick();
+    g_last_activity_tick = *st->last_act_tick;
 
     if (strcmp(cmd, "ping") == 0)
     {
+        swd_ui_set_cmd("ping", CYAN);
         c3m1_rtt_printf_blocking(500U, "OK PONG\n");
+        swd_ui_set_state("CONNECTED", GREEN);
         return;
     }
     if (strcmp(cmd, "help") == 0)
     {
+        swd_ui_set_cmd("help", CYAN);
         c3m1_rtt_printf_blocking(500U, "OK CMDS: ping status time sync ls get log\n");
         return;
     }
     if (strcmp(cmd, "status") == 0)
     {
-        uint32_t div    = sdio_get_active_clkdiv();
-        uint32_t mhz_x10 = (g_sd_ready != 0U) ? (480UL / (div + 2UL)) : 0UL;
+        swd_ui_set_cmd("status", CYAN);
+        uint32_t div     = sdio_get_active_clkdiv();
+        uint32_t mhz_x10 = (ctx->sd_ready != 0U) ? ((720UL + (div + 2UL) / 2UL) / (div + 2UL)) : 0UL;
         uint16_t bl4[4];
         c3m1_black_level_grbg12(g_lut_last_gain_x, bl4);
         c3m1_rtt_printf_blocking(
@@ -7842,18 +7978,21 @@ static void __attribute__((noinline)) swd_link_exec(const char *cmd)
             (unsigned int)g_wb_r_q8, (unsigned int)g_wb_b_q8,
             (unsigned int)c3m1_wb_gains_to_kelvin(g_wb_r_q8, g_wb_b_q8),
             (unsigned int)bl4[0], (unsigned int)bl4[1], (unsigned int)bl4[2], (unsigned int)bl4[3],
-            (unsigned int)g_sd_ready,
+            (unsigned int)ctx->sd_ready,
             (unsigned long)(mhz_x10 / 10UL), (unsigned long)(mhz_x10 % 10UL),
             (unsigned long)g_sd_free_kb);
+        swd_ui_set_state("CONNECTED", GREEN);
         return;
     }
     if (strcmp(cmd, "time") == 0)
     {
+        swd_ui_set_cmd("time", CYAN);
         c3m1_datetime_t dt;
         c3m1_clock_get_datetime(&dt);
         c3m1_rtt_printf_blocking(500U, "OK TIME=%04u-%02u-%02u %02u:%02u:%02u\n",
                                  (unsigned int)dt.year, (unsigned int)dt.month, (unsigned int)dt.day,
                                  (unsigned int)dt.hour, (unsigned int)dt.min, (unsigned int)dt.sec);
+        swd_ui_set_state("CONNECTED", GREEN);
         return;
     }
     if (strncmp(cmd, "sync ", 5U) == 0)
@@ -7869,16 +8008,19 @@ static void __attribute__((noinline)) swd_link_exec(const char *cmd)
             mo < 1U || mo > 12U || dy < 1U || dy > c3m1_clock_days_in_month(yr, (uint8_t)mo) ||
             hr > 23U || mn > 59U || sc > 59U)
         {
+            swd_ui_set_cmd("sync (BAD TIME)", RED);
             c3m1_rtt_printf_blocking(500U, "ERR BAD_TIME\n");
             return;
         }
         c3m1_datetime_t dt = { yr, (uint8_t)mo, (uint8_t)dy, (uint8_t)hr, (uint8_t)mn, (uint8_t)sc };
         c3m1_clock_set_datetime(&dt);
-        if (g_sd_ready != 0U)
+        if (ctx->sd_ready && sd_card_is_present() && !battery_is_cutoff_low())
         {
-            uint32_t due = HAL_GetTick() + 200UL;
-            g_cfg_save_due = (due == 0UL) ? 1UL : due;
+            (void)c3m1_cfg_save(&g_cfg);
         }
+        swd_ui_set_cmd("sync-time OK", GREEN);
+        swd_ui_set_state("CONNECTED", GREEN);
+        swd_ui_refresh_live(ctx);
         c3m1_rtt_printf_blocking(500U, "OK SYNC %04u-%02u-%02u %02u:%02u:%02u\n",
                                  (unsigned int)dt.year, (unsigned int)dt.month, (unsigned int)dt.day,
                                  (unsigned int)dt.hour, (unsigned int)dt.min, (unsigned int)dt.sec);
@@ -7886,20 +8028,25 @@ static void __attribute__((noinline)) swd_link_exec(const char *cmd)
     }
     if (strcmp(cmd, "log 1") == 0)
     {
-        g_rtt_log_en = 1U;
+        st->log_en = 1U;
+        swd_ui_set_cmd("log 1 (STREAMING)", CYAN);
+        swd_ui_set_state("LOGGING 1Hz", CYAN);
         c3m1_rtt_printf_blocking(500U, "OK LOG=1\n");
         return;
     }
     if (strcmp(cmd, "log 0") == 0)
     {
-        g_rtt_log_en = 0U;
+        st->log_en = 0U;
+        swd_ui_set_cmd("log 0", CYAN);
+        swd_ui_set_state("READY", GREEN);
         c3m1_rtt_printf_blocking(500U, "OK LOG=0\n");
         return;
     }
     if (strcmp(cmd, "ls") == 0 || strncmp(cmd, "ls ", 3U) == 0)
     {
-        if (!g_sd_ready || !sd_card_is_present())
+        if (!ctx->sd_ready || !sd_card_is_present())
         {
+            swd_ui_set_cmd("ls (NO SD)", ORANGE);
             c3m1_rtt_printf_blocking(500U, "ERR NO_SD\n");
             return;
         }
@@ -7910,24 +8057,28 @@ static void __attribute__((noinline)) swd_link_exec(const char *cmd)
             c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
             return;
         }
-        /* Freeze AL422B FIFO cleanly while reading SD directory */
-        __disable_irq();
-        OV7725_WEN(0);
-        g_vsync_state = 2;
-        __enable_irq();
+        swd_ui_set_cmd(cmd, CYAN);
+        swd_ui_set_state("LISTING SD...", YELLOW);
 
+        /* AL422B FIFO is already frozen by parent menu; do NOT call vsync_reset_idle() */
         DIR dir;
-        FILINFO *fno = (FILINFO *)s_sd_io_buf; /* Borrow s_sd_io_buf (4096 B, 4B aligned) to keep stack tiny */
+        FILINFO *fno = (FILINFO *)s_sd_io_buf; /* Borrow s_sd_io_buf (4096 B, 4B aligned) */
         FRESULT fr   = f_opendir(&dir, path);
         if (fr != FR_OK)
         {
-            vsync_reset_idle();
+            swd_ui_set_state("OPENDIR ERR", RED);
             c3m1_rtt_printf_blocking(500U, "ERR OPENDIR %d\n", (int)fr);
             return;
         }
         uint8_t ok = c3m1_rtt_printf_blocking(500U, "OK LS %s\n", path);
         while (ok)
         {
+            if (key_poll_events() & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+            {
+                st->abort_exit = 1U;
+                ok = 0U;
+                break;
+            }
             fr = f_readdir(&dir, fno);
             if (fr != FR_OK || fno->fname[0] == '\0')
             {
@@ -7941,19 +8092,25 @@ static void __attribute__((noinline)) swd_link_exec(const char *cmd)
             {
                 ok = c3m1_rtt_printf_blocking(800U, "F %lu %s\n", (unsigned long)fno->fsize, fno->fname);
             }
+            *st->last_act_tick = HAL_GetTick();
         }
         f_closedir(&dir);
-        vsync_reset_idle();
         if (ok)
         {
             c3m1_rtt_printf_blocking(500U, "END\n");
+            swd_ui_set_state("CONNECTED", GREEN);
+        }
+        else if (!st->abort_exit)
+        {
+            swd_ui_set_state("HOST TIMEOUT", ORANGE);
         }
         return;
     }
     if (strncmp(cmd, "get ", 4U) == 0)
     {
-        if (!g_sd_ready || !sd_card_is_present())
+        if (!ctx->sd_ready || !sd_card_is_present())
         {
+            swd_ui_set_cmd("get (NO SD)", ORANGE);
             c3m1_rtt_printf_blocking(500U, "ERR NO_SD\n");
             return;
         }
@@ -7963,30 +8120,39 @@ static void __attribute__((noinline)) swd_link_exec(const char *cmd)
             c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
             return;
         }
-        /* Freeze AL422B FIFO cleanly while streaming file from SD card */
-        __disable_irq();
-        OV7725_WEN(0);
-        g_vsync_state = 2;
-        __enable_irq();
+        const char *base = strrchr(path, '/');
+        const char *name = (base != NULL && base[1] != '\0') ? (base + 1) : path;
+        char cdisp[32];
+        snprintf(cdisp, sizeof(cdisp), "get %.24s", name);
+        swd_ui_set_cmd(cdisp, CYAN);
 
         FRESULT fr = f_open(&file, path, FA_READ);
         if (fr != FR_OK)
         {
-            vsync_reset_idle();
+            swd_ui_set_state("FILE NOT FOUND", RED);
             c3m1_rtt_printf_blocking(500U, "ERR OPEN %d\n", (int)fr);
             return;
         }
-        uint32_t total_sz = (uint32_t)f_size(&file);
-        uint32_t rem      = total_sz;
-        uint32_t crc      = 0xFFFFFFFFUL;
-        uint32_t led_tick = HAL_GetTick();
-        osd_draw_center_box("SWD TRANSFER...", CYAN);
-        uint8_t  ok       = c3m1_rtt_printf_blocking(1000U, "OK SIZE=%lu\n", (unsigned long)total_sz);
+        uint32_t total_sz  = (uint32_t)f_size(&file);
+        uint32_t rem       = total_sz;
+        uint32_t crc       = 0xFFFFFFFFUL;
+        uint32_t led_tick  = HAL_GetTick();
+        uint32_t ui_tick   = led_tick;
+        swd_ui_set_state("TRANSFERRING...", CYAN);
+        swd_ui_draw_footer("ASA:ABORT", YELLOW);
+        swd_ui_draw_progress(0UL, (total_sz > 0UL) ? total_sz : 1UL, NULL);
 
+        uint8_t ok = c3m1_rtt_printf_blocking(1000U, "OK SIZE=%lu\n", (unsigned long)total_sz);
         while (ok && rem > 0UL)
         {
             if (!sd_card_is_present())
             {
+                ok = 0U;
+                break;
+            }
+            if (key_poll_events() & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+            {
+                st->abort_exit = 1U;
                 ok = 0U;
                 break;
             }
@@ -8002,66 +8168,164 @@ static void __attribute__((noinline)) swd_link_exec(const char *cmd)
             ok  = c3m1_rtt_write_blocking(s_sd_io_buf, br, 1500U);
             rem -= br;
             uint32_t now_t = HAL_GetTick();
+            *st->last_act_tick = now_t;
             if ((now_t - led_tick) >= 80UL)
             {
                 LED1_TOGGLE();
                 led_tick = now_t;
             }
+            if ((now_t - ui_tick) >= 150UL || rem == 0UL)
+            {
+                swd_ui_draw_progress(total_sz - rem, total_sz, NULL);
+                ui_tick = now_t;
+            }
         }
         f_close(&file);
         LED1(1);
-        vsync_reset_idle();
-        g_osd_dirty = 1;
-        g_last_activity_tick = HAL_GetTick();
+        *st->last_act_tick   = HAL_GetTick();
+        g_last_activity_tick = *st->last_act_tick;
+        swd_ui_draw_footer("ASA:EXIT", CYAN);
         if (ok)
         {
             c3m1_rtt_printf_blocking(1000U, "CRC32=%08lX\n", (unsigned long)(crc ^ 0xFFFFFFFFUL));
+            swd_ui_set_state("TRANSFER OK", GREEN);
+            swd_ui_draw_progress(0UL, 0UL, "CRC32 VERIFIED");
+        }
+        else if (!st->abort_exit)
+        {
+            swd_ui_set_state("TRANSFER ERR", RED);
+            swd_ui_draw_progress(0UL, 0UL, NULL);
         }
         return;
     }
 
+    swd_ui_set_cmd("ERR UNKNOWN", ORANGE);
     c3m1_rtt_printf_blocking(500U, "ERR UNKNOWN\n");
 }
 
-static void __attribute__((noinline)) swd_link_poll(void)
+static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
 {
-    static char    s_cmd[96];
-    static uint8_t s_len   = 0U;
-    static uint8_t s_ovf   = 0U;
-
-    if (!c3m1_rtt_has_data())
+    /* Wait for opening SHOT press release so no stray event leaks into modal */
+    uint32_t t0 = HAL_GetTick();
+    while (key_any_top_button_pressed() && (HAL_GetTick() - t0) < 400UL)
     {
-        return;
+        delay_ms(10);
+    }
+    key_init_state();
+
+    /* Drain any stale RTT Down bytes queued before entering SWD PC LINK */
+    char drain_buf[32];
+    while (c3m1_rtt_read(drain_buf, sizeof(drain_buf)) > 0UL) {}
+
+    swd_ui_draw_static();
+    swd_ui_set_state("READY", GREEN);
+    swd_ui_set_cmd("WAITING HOST...", SWD_COL_DIM);
+    swd_ui_draw_progress(0UL, 0UL, NULL);
+    swd_ui_refresh_live(ctx);
+
+    swd_modal_state_t st = {
+        .last_act_tick = last_act_tick,
+        .log_en        = 0U,
+        .abort_exit    = 0U,
+    };
+    char    cmd_buf[96];
+    uint8_t cmd_len      = 0U;
+    uint8_t cmd_ovf      = 0U;
+    uint32_t last_ui_tick = HAL_GetTick();
+
+    while (!st.abort_exit)
+    {
+        if (had_sd && !ctx->is_sd_present_fn())
+        {
+            ctx->sd_removed_in_menu = 1U;
+            break;
+        }
+        if (c3m1_power_service_modal(last_act_tick))
+        {
+            ctx->woke_from_sleep = 1U;
+            break;
+        }
+
+        /* 1. Service incoming RTT commands at ~1 ms latency */
+        if (c3m1_rtt_has_data())
+        {
+            char rx[32];
+            uint32_t n = c3m1_rtt_read(rx, sizeof(rx));
+            for (uint32_t i = 0UL; i < n && !st.abort_exit; i++)
+            {
+                char ch = rx[i];
+                if (ch == '\r' || ch == '\n')
+                {
+                    if (cmd_ovf != 0U)
+                    {
+                        cmd_len = 0U;
+                        cmd_ovf = 0U;
+                        c3m1_rtt_printf_blocking(500U, "ERR TOO_LONG\n");
+                    }
+                    else if (cmd_len > 0U)
+                    {
+                        cmd_buf[cmd_len] = '\0';
+                        cmd_len          = 0U;
+                        swd_link_exec(ctx, cmd_buf, &st);
+                    }
+                }
+                else if (cmd_len < (uint8_t)(sizeof(cmd_buf) - 1U))
+                {
+                    cmd_buf[cmd_len++] = ch;
+                }
+                else
+                {
+                    cmd_ovf = 1U;
+                }
+            }
+            if (st.abort_exit)
+            {
+                break;
+            }
+        }
+
+        /* 2. Check ASA (KEYISO) to exit back to menu */
+        uint8_t evts = key_poll_events();
+        if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
+        {
+            *last_act_tick = HAL_GetTick();
+        }
+        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+        {
+            break;
+        }
+
+        /* 3. Refresh live clock/battery/SD rows (and optional 1 Hz RTT log) */
+        uint32_t now = HAL_GetTick();
+        if ((now - last_ui_tick) >= 1000UL)
+        {
+            last_ui_tick = now;
+            swd_ui_refresh_live(ctx);
+            if (st.log_en != 0U)
+            {
+                c3m1_datetime_t dt;
+                c3m1_clock_get_datetime(&dt);
+                c3m1_rtt_printf_nonblock(
+                    "LOG BAT=%umV(%u%%) SD=%u FREE=%luKB TIME=%04u-%02u-%02u_%02u:%02u:%02u\n",
+                    (unsigned int)g_bat_mv, (unsigned int)adc_mv_to_percent(g_bat_mv),
+                    (unsigned int)ctx->sd_ready, (unsigned long)g_sd_free_kb,
+                    (unsigned int)dt.year, (unsigned int)dt.month, (unsigned int)dt.day,
+                    (unsigned int)dt.hour, (unsigned int)dt.min, (unsigned int)dt.sec);
+            }
+        }
+
+        delay_ms(1);
     }
 
-    char rx[32];
-    uint32_t n = c3m1_rtt_read(rx, sizeof(rx));
-    for (uint32_t i = 0UL; i < n; i++)
+    if (!ctx->woke_from_sleep)
     {
-        char ch = rx[i];
-        if (ch == '\r' || ch == '\n')
+        /* Wait for ASA release so exiting SWD PC LINK never leaks an ASA press into the parent menu */
+        uint32_t tr = HAL_GetTick();
+        while (key_any_top_button_pressed() && (HAL_GetTick() - tr) < 500UL)
         {
-            if (s_ovf != 0U)
-            {
-                s_len = 0U;
-                s_ovf = 0U;
-                c3m1_rtt_printf_blocking(500U, "ERR TOO_LONG\n");
-            }
-            else if (s_len > 0U)
-            {
-                s_cmd[s_len] = '\0';
-                s_len        = 0U;
-                swd_link_exec(s_cmd);
-            }
+            delay_ms(10);
         }
-        else if (s_len < (uint8_t)(sizeof(s_cmd) - 1U))
-        {
-            s_cmd[s_len++] = ch;
-        }
-        else
-        {
-            s_ovf = 1U;
-        }
+        key_init_state();
     }
 }
 
@@ -8294,9 +8558,6 @@ int main(void)
                 c3m1_cfg_save(&g_cfg);
             }
         }
-
-        /* 4c. Poll non-blocking ST-Link SWD RTT bridge (~5 cycles when idle) */
-        swd_link_poll();
 
         /* 5. Periodic SD card hot-plug detection (clean DeInit on removal, debounced remount on insert) */
         if ((now - last_sd_tick) >= SD_POLL_INTERVAL_MS)

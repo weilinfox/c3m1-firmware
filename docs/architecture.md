@@ -295,7 +295,8 @@
 - **底层传输（`Core/Inc/c3m1_rtt.h`、`Core/Src/c3m1_rtt.c`）**：
   - 零外部库依赖实现标准 72 字节 `_SEGGER_RTT` 控制块（`_Static_assert` 锁定 ABI），`Up[0] = 2,048 B`（`NO_BLOCK_SKIP`，无电脑连接时零阻塞丢弃）、`Down[0] = 128 B`，总静态开销 `2,320 B` `.bss`（`data + bss ≈ 55.8 KB`，仍余 `~9.7 KB` 供栈使用，远大于 `6,144 B` `_Min_Stack_Size`）。
   - `c3m1_rtt_init()` 分字节写入 `"SEGGER RTT"` 魔数并加 `__DMB()` 内存屏障，保证 Flash `.rodata/.data` 中不存在重复魔数字符串，OpenOCD 扫描 `0x20000000..0x20010000` 唯一精准命中 `_SEGGER_RTT`。
-- **主机命令桥（`Core/Src/main.c`：`swd_link_poll()` / `swd_link_exec()`）**：
-  - **常驻被动就绪、无需新增菜单项**：主循环步骤 4c 每帧仅执行一次 `WrOff != RdOff` 内存比对（空闲约 5 个 CPU 周期，无电脑时不产生任何耗时或功耗开销）；且仅在正常取景主循环响应，天然避开回看 / 菜单对共享 `s_sd_io_buf` 与全局 `FIL` 的资源竞争。
-  - **支持命令**：`ping`、`help`、`status`（固件版本/哈希、电池电压与百分比、实时取景 FPS/绘制耗时、快门数、增益、WB、4 通道黑电平、SDIO 频率与剩余空间）、`time`、`sync YYYY-MM-DD HH:MM:SS`（同步时钟并延迟 200 ms 持久化至 `c3m1.cfg`）、`log 0|1`（1 Hz 取景遥测流）、`ls [path]`（借用 `s_sd_io_buf` 放 `FILINFO` 零栈膨胀）、`get <path>`（写前与拍照路径一致严格锁停 AL422B `WEN=0`，屏幕弹出 `"SWD TRANSFER..."` 提示框，1 KB 分块读取并流式计算 IEEE 802.3 `CRC32` 校验，主机断连超时或拔卡时安全关文件并恢复取景）。
+- **独立菜单项与专有联机界面（`menu.c` + `main.c`：`MITEM_SWD_LINK` / `swd_link_run_modal()`）**：
+  - 位于菜单倒数第二项（`SYSTEM INFO` 下方、`EXIT MENU` 正上方），标签 `SWD PC LINK`；按 `SHOT` 进入独立全屏联机界面，按 **`ASA`** 随时中断传输并安全退出返回菜单（退出前等待按键松手并重置按键状态，避免连带退出主菜单）。
+  - **彻底隔离取景器与 1 ms 低延迟响应**：进入菜单时 AL422B FIFO 已锁停（`WEN=0`），取景主循环零额外代码且与 SDIO/RTT 完全解耦；联机界面以 `1 ms` 周期轮询 RTT 并实时在屏幕渲染 3 线安全提示、连接状态、最近命令、SD 容量、1 Hz 实时时钟/电量与文件传输进度条；同步支持 SD 卡热拔检测、活跃传输期间防自动休眠与低电保护。
+  - **支持命令**：`ping`、`help`、`status`（固件版本/哈希、电池电压与百分比、取景统计、快门数、增益、WB、4 通道黑电平、SDIO 频率与剩余空间）、`time`、`sync YYYY-MM-DD HH:MM:SS`（同步时钟并立即落盘至 `c3m1.cfg`）、`log 0|1`（1 Hz 状态遥测流）、`ls [path]`（借用 `s_sd_io_buf` 放 `FILINFO` 零栈膨胀）、`get <path>`（1 KB 分块读取、流式计算 IEEE 802.3 `CRC32`、屏幕进度条 + LED1 闪烁，支持按 `ASA` 即时中止并安全关文件）。
 - **零依赖电脑端 CLI（`scripts/c3m1_swd.py`）**：纯 Python 标准库封装 `openocd` 原生 `rtt setup/start/server`（不发 `reset`/`halt`），提供 `ping / status / time / sync-time / ls / get / log / shell` 一键子命令，详细用法见 [BUILD.md](../BUILD.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)。

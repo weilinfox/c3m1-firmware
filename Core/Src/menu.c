@@ -62,6 +62,7 @@ enum
     MITEM_CNT_FORMAT,
     MITEM_DEBUG_INFO,
     MITEM_SD_INFO,
+    MITEM_SWD_LINK,
     MITEM_EXIT,
     MITEM_COUNT
 };
@@ -100,6 +101,7 @@ static const char *const s_item_labels[MITEM_COUNT] = {
     "COUNTER FMT",
     "DEBUG INFO",
     "SYSTEM INFO",
+    "SWD PC LINK",
     "EXIT MENU",
 };
 
@@ -302,6 +304,8 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
             return s_on_off_vals[c->debug_info & 1U];
         case MITEM_SD_INFO:
             return "VIEW >";
+        case MITEM_SWD_LINK:
+            return "OPEN >";
         case MITEM_EXIT:
             return "BACK";
         default:
@@ -1472,6 +1476,18 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:ESC");
                     menu_draw_list(ctx, sel, scroll_top);
                     menu_draw_idle_footer(ctx);
+                    break;
+
+                case MITEM_SWD_LINK:
+                    if (ctx->run_swd_link_fn != NULL)
+                    {
+                        ctx->run_swd_link_fn(ctx, had_sd, &last_act_tick);
+                        if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
+                        last_dial = key_read_shutter_dial();
+                        menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:ESC");
+                        menu_draw_list(ctx, sel, scroll_top);
+                        menu_draw_idle_footer(ctx);
+                    }
                     break;
 
                 case MITEM_EXIT:

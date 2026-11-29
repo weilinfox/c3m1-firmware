@@ -124,9 +124,12 @@ make flash
 
 ## 5. 通过 ST-Link 实时连接电脑（SWD RTT 命令行与导图）
 
-原厂主板 `PA11/PA12`（硬件 USB FS）与 `PA9/PA10`（USART1）均未引出，`USB1` MicroUSB 口实际连接 `PA13/PA14 (SWD)`。固件内置了基于 **SEGGER RTT over SWD** 的无感被动通信桥（无需进入菜单、无需改板、不复位也不暂停取景器），配合仓库自带的零依赖 Python 工具 `scripts/c3m1_swd.py` 与 OpenOCD 0.12+ 即可通过现有 ST-Link V2 直接与开机中的相机交互：
+原厂主板 `PA11/PA12`（硬件 USB FS）与 `PA9/PA10`（USART1）均未引出，`USB1` MicroUSB 口实际连接 `PA13/PA14 (SWD)`。固件在菜单倒数第二项（`EXIT MENU` 正上方）内置了独立的 **`SWD PC LINK`** 联机界面（基于 SEGGER RTT over SWD，无需改板、不复位），进入后自动暂停取景、以 1 ms 延迟响应电脑命令并在屏幕实时显示状态与传输进度条，按 **`ASA`** 即可随时退出返回菜单。配合仓库自带的零依赖 Python 工具 `scripts/c3m1_swd.py` 与 OpenOCD 0.12+ 即可通过现有 ST-Link V2 与相机交互：
 
-> **接线安全提醒**：在线连接开机中的相机时（机身开关 `SW4` 为 **ON**），请按第 4 节要求**仅接 3 线（`SWDIO`、`SWCLK`、`GND`），务必断开普通 ST-Link V2 的 `3.3V` 红线**，避免双 3.3V LDO 并联反灌；连接前确认相机处于亮屏取景界面（若已休眠请先短按 `ASA` 唤醒）。
+> **接线与操作步骤**：
+> 1. **仅接 3 线（`SWDIO`、`SWCLK`、`GND`），务必断开普通 ST-Link V2 的 `3.3V` 红线**，避免开机电池供电时双 3.3V LDO 并联反灌；
+> 2. 相机开机进入菜单（长按 `4X`），滚动至倒数第二项 **`SWD PC LINK`**，按 `SHOT` 打开独立联机界面（完成后按 **`ASA`** 退出）；
+> 3. 在电脑端 `c3m1-firmware/` 目录下运行下方命令。
 
 常用命令（在 `c3m1-firmware/` 目录下运行）：
 ```bash

@@ -31,7 +31,7 @@
 #define C3M1_JSR_30F        3U  /* 30 light frames + 1 lens-covered dark frame */
 #define C3M1_JSR_MODE_COUNT 4U
 
-typedef struct
+typedef struct c3m1_menu_ctx
 {
     c3m1_cfg_t *cfg;
     uint8_t    *drive_mode;         /* Volatile runtime drive mode (NULL if unused) */
@@ -49,6 +49,7 @@ typedef struct
     uint8_t   (*get_cnt_mode_fn)(void);         /* Returns 0=STOCK, 1=WEAR-LVL */
     uint16_t  (*get_cnt_slots_fn)(void);        /* Returns used slots in counter Flash page */
     uint8_t   (*set_cnt_mode_fn)(uint8_t mode); /* Converts Flash counter format; 1=OK, 0=ERR */
+    void      (*run_swd_link_fn)(struct c3m1_menu_ctx *ctx, uint8_t had_sd, uint32_t *last_act_tick);
     uint8_t     sd_ready;                       /* Input/Output: 1 if FatFs mounted OK, 0 if no/unformatted SD */
     uint8_t     sd_removed_in_menu;             /* Output: 1 if an inserted card was hot-removed while menu open */
     uint8_t     woke_from_sleep;                /* Output: 1 if modal exited due to low-bat or auto-sleep wake */
