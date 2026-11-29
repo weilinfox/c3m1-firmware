@@ -1484,6 +1484,56 @@ static void __attribute__((optimize("O3"))) fifo_read_r_320(uint8_t *dst)
     const uint32_t      rclk_pin  = OV7725_RCLK_Pin;
     GPIO_TypeDef *const data_port = GPIOG;
     uint32_t           *dst32     = (uint32_t *)dst;
+
+#if defined(__thumb2__)
+    _Static_assert(offsetof(GPIO_TypeDef, IDR)  == 8U,  "GPIO_TypeDef.IDR offset mismatch");
+    _Static_assert(offsetof(GPIO_TypeDef, BSRR) == 16U, "GPIO_TypeDef.BSRR offset mismatch");
+    _Static_assert(offsetof(GPIO_TypeDef, BRR)  == 20U, "GPIO_TypeDef.BRR offset mismatch");
+    uint32_t *const end = dst32 + 80U; /* 80 x 4 = 320 R bytes */
+    uint32_t t0, t1, acc;
+
+    /* Interleave ubfx/orr packing into APB2 RCLK write-buffer slots (compiler-invariant GCC 13/15) */
+    __asm__ volatile (
+        "1:\n\t"
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "ldr   %[t0],  [%[data], #8]\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "ubfx  %[acc], %[t0], #1, #8\n\t"
+
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "ldr   %[t0],  [%[data], #8]\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "ubfx  %[t0],  %[t0], #1, #8\n\t"
+
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "orr   %[acc], %[acc], %[t0], lsl #8\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "ldr   %[t0],  [%[data], #8]\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "ubfx  %[t0],  %[t0], #1, #8\n\t"
+
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "orr   %[acc], %[acc], %[t0], lsl #16\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "str   %[pin], [%[rclk], #20]\n\t"
+        "ldr   %[t1],  [%[data], #8]\n\t"
+        "str   %[pin], [%[rclk], #16]\n\t"
+        "ubfx  %[t1],  %[t1], #1, #8\n\t"
+        "orr   %[acc], %[acc], %[t1], lsl #24\n\t"
+
+        "str   %[acc], [%[d]], #4\n\t"
+        "cmp   %[d],   %[end]\n\t"
+        "bne   1b\n\t"
+        : [d] "+l"(dst32), [t0] "=&l"(t0), [t1] "=&l"(t1), [acc] "=&l"(acc)
+        : [end] "r"(end), [rclk] "l"(rclk_port), [data] "l"(data_port), [pin] "l"(rclk_pin)
+        : "cc", "memory"
+    );
+#else
     uint32_t            n         = 80U; /* 80 x 4 = 320 R bytes */
 
     do
@@ -1514,6 +1564,7 @@ static void __attribute__((optimize("O3"))) fifo_read_r_320(uint8_t *dst)
 
         *dst32++ = r0 | (r1 << 8) | (r2 << 16) | (r3 << 24);
     } while (--n != 0U);
+#endif
 }
 
 /* Single-cycle Cortex-M3 fused arithmetic-right-shift + unsigned saturate: USAT Rd, #sat, Rn, ASR #shift */
@@ -1625,19 +1676,101 @@ static inline __attribute__((always_inline)) uint32_t vf_chroma_vig_pack_rgb565_
     return (ro << 11) | (go << 5) | bo;
 }
 
+#if defined(__thumb2__)
+/*
+ * APB2-pipelined 16-pixel Thumb-2 color demosaic + fused 1.75x chroma + vignette into LE RGB565 ring.
+ * Uses exactly 12 register operands (zero register pressure across GCC 12..15) + 4x unroll with r_end in memory.
+ */
+#define VF_DEMOSAIC_VIG_RING_PX_ASM \
+    "str   %[pin], [%[rclk], #20]\n\t" \
+    "ldrb  %[r],   [%[rp]], #1\n\t" \
+    "ldr   %[b],   [%[data], #8]\n\t" \
+    "str   %[pin], [%[rclk], #16]\n\t" \
+    "ldrb  %[r],   [%[lut], %[r]]\n\t" \
+    "ubfx  %[b],   %[b], #1, #8\n\t" \
+    "str   %[pin], [%[rclk], #20]\n\t" \
+    "orr   %[b],   %[b], #512\n\t" \
+    "ldrb  %[b],   [%[lut], %[b]]\n\t" \
+    "ldr   %[g],   [%[data], #8]\n\t" \
+    "str   %[pin], [%[rclk], #16]\n\t" \
+    "ubfx  %[g],   %[g], #1, #8\n\t" \
+    "orr   %[g],   %[g], #256\n\t" \
+    "ldrb  %[g],   [%[lut], %[g]]\n\t" \
+    "add   %[y],   %[r], %[b]\n\t" \
+    "add   %[y],   %[y], %[g], lsl #1\n\t" \
+    "asr   %[y],   %[y], #2\n\t" \
+    "mul   %[y],   %[ng3], %[y]\n\t" \
+    "mla   %[r],   %[g7], %[r], %[y]\n\t" \
+    "mla   %[g],   %[g7], %[g], %[y]\n\t" \
+    "mla   %[b],   %[g7], %[b], %[y]\n\t" \
+    "usat  %[r],   #5, %[r], asr #11\n\t" \
+    "usat  %[g],   #6, %[g], asr #10\n\t" \
+    "usat  %[b],   #5, %[b], asr #11\n\t" \
+    "orr   %[b],   %[b], %[g], lsl #5\n\t" \
+    "orr   %[b],   %[b], %[r], lsl #11\n\t" \
+    "strh  %[b],   [%[dst]], #2\n\t"
+
+static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_vig_color(
+    const uint8_t *r_row, uint8_t *dst, uint32_t dy2)
+{
+    GPIO_TypeDef *const  rclk_port = OV7725_RCLK_GPIO_Port;
+    const uint32_t       rclk_pin  = OV7725_RCLK_Pin;
+    GPIO_TypeDef *const  data_port = GPIOG;
+    const uint8_t *const lut       = s_lut_rgb6[0];
+    const uint8_t       *rp        = r_row;
+    uint8_t             *dp        = dst;
+
+    for (uint32_t bx = 0U; bx < 20U; bx++)
+    {
+        uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+        if (idx > 63UL) idx = 63UL;
+        int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
+        int32_t  g7   = g_q8 * 7L;
+        int32_t  ng3  = -g_q8 * 3L;
+        const uint8_t *const r_end = rp + 16U;
+        uint32_t r, g, b, y;
+
+        __asm__ volatile (
+            "1:\n\t"
+            VF_DEMOSAIC_VIG_RING_PX_ASM
+            VF_DEMOSAIC_VIG_RING_PX_ASM
+            VF_DEMOSAIC_VIG_RING_PX_ASM
+            VF_DEMOSAIC_VIG_RING_PX_ASM
+            "ldr   %[y], %[rend]\n\t"
+            "cmp   %[rp], %[y]\n\t"
+            "bne   1b\n\t"
+            : [rp] "+r"(rp), [dst] "+r"(dp),
+              [r] "=&l"(r), [g] "=&l"(g), [b] "=&l"(b), [y] "=&r"(y)
+            : [rclk] "l"(rclk_port), [data] "l"(data_port), [pin] "l"(rclk_pin),
+              [lut] "l"(lut), [g7] "r"(g7), [ng3] "r"(ng3), [rend] "m"(r_end)
+            : "cc", "memory"
+        );
+    }
+}
+#endif
+
 /* Demosaic 320 odd-row (B, G1) pairs + R-row into LE warp ring with fused 64-step vignette */
 static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_vig(
     const uint8_t *r_row, uint8_t *dst, uint16_t yp)
 {
+    int32_t       dy  = (int32_t)yp * 2L - 120L;
+    uint32_t      dy2 = (uint32_t)(dy * dy);
+    const uint8_t cm  = g_cfg.color_mode;
+
+#if defined(__thumb2__)
+    if (__builtin_expect(cm == C3M1_COLOR_COLOR, 1))
+    {
+        raw_demosaic_320_to_ring_vig_color(r_row, dst, dy2);
+        return;
+    }
+#endif
+
     GPIO_TypeDef *const   rclk_port = OV7725_RCLK_GPIO_Port;
     const uint32_t        rclk_pin  = OV7725_RCLK_Pin;
     GPIO_TypeDef *const   data_port = GPIOG;
     const uint8_t *const  lut       = s_lut_rgb6[0];
     const uint16_t       *r16       = (const uint16_t *)r_row;
     uint32_t             *dst32     = (uint32_t *)dst;
-    int32_t               dy        = (int32_t)yp * 2L - 120L;
-    uint32_t              dy2       = (uint32_t)(dy * dy);
-    const uint8_t         cm        = g_cfg.color_mode;
 
     if (cm != C3M1_COLOR_COLOR)
     {
@@ -1995,28 +2128,152 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_buf(const uint8_
     } while (--n != 0U);
 }
 
-/* Same as above, also sampling every 4th pixel for AE/AWB/ETTR/CENTER stats (4x unrolled, single-base LUT, optional fused vignette) */
-static void __attribute__((optimize("O3"))) raw_demosaic_320_sampled(
+/* Accumulate 80-pixel AE/AWB/ETTR/CENTER stats from buffered raw R + (B,G1) samples (zero spills) */
+static void __attribute__((optimize("O3"), noinline)) vf_accumulate_row_stats(
+    const uint8_t *r_row, const uint16_t samp_bg[80],
+    uint8_t in_center_y, uint8_t center_weight,
+    uint32_t *wb_sum_r, uint32_t *wb_sum_g, uint32_t *wb_sum_b, uint32_t *wb_cnt,
+    uint32_t *ae_sum_g, uint32_t *ae_cnt, uint32_t *hi_cnt,
+    uint16_t lin_bins[16], uint32_t *lin_total)
+{
+    uint16_t bl4[4];
+    c3m1_black_level_grbg12(g_lut_last_gain_x, bl4);
+    const uint16_t bl_r   = bl4[1];
+    const uint16_t bl_g   = bl4[3]; /* Odd-row G1 sampled below */
+    const uint16_t bl_b   = bl4[2];
+    const uint8_t  cw_row = (center_weight && in_center_y) ? 1U : 0U;
+
+    uint32_t sr = 0UL, sg = 0UL, sb = 0UL, wc = 0UL, ag = 0UL, ac = 0UL, hc = 0UL;
+
+    for (uint32_t q = 0U; q < 80U; q++)
+    {
+        uint32_t bg  = samp_bg[q];
+        uint16_t r12 = s_inv_gamma_12[r_row[q << 2]];
+        uint16_t g12 = s_inv_gamma_12[bg >> 8];
+        uint16_t b12 = s_inv_gamma_12[bg & 0xFFU];
+        uint8_t  rl  = (uint8_t)((r12 > bl_r) ? ((r12 - bl_r) >> 4) : 0U);
+        uint8_t  gl  = (uint8_t)((g12 > bl_g) ? ((g12 - bl_g) >> 4) : 0U);
+        uint8_t  bl  = (uint8_t)((b12 > bl_b) ? ((b12 - bl_b) >> 4) : 0U);
+        uint8_t  mx  = rl;
+        if (gl > mx) mx = gl;
+        if (bl > mx) mx = bl;
+        lin_bins[mx >> 4]++;
+
+        uint32_t w = (cw_row && q >= 20U && q < 60U) ? 6UL : 1UL;
+        ag += (uint32_t)gl * w;
+        ac += w;
+        if (r12 >= 3920U || g12 >= 3920U || b12 >= 3920U)
+        {
+            hc++;
+        }
+        else
+        {
+            sr += r12;
+            sg += g12;
+            sb += b12;
+            wc++;
+        }
+    }
+
+    *wb_sum_r  += sr;
+    *wb_sum_g  += sg;
+    *wb_sum_b  += sb;
+    *wb_cnt    += wc;
+    *ae_sum_g  += ag;
+    *ae_cnt    += ac;
+    *hi_cnt    += hc;
+    *lin_total += 80UL;
+}
+
+#if defined(__thumb2__)
+static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled_ring_color(
+    const uint8_t *r_row, uint8_t *dst, uint16_t samp_bg[80], int16_t vig_yp)
+{
+    GPIO_TypeDef *const  rclk_port = OV7725_RCLK_GPIO_Port;
+    const uint32_t       rclk_pin  = OV7725_RCLK_Pin;
+    GPIO_TypeDef *const  data_port = GPIOG;
+    const uint8_t *const lut       = s_lut_rgb6[0];
+    const uint8_t       *rp        = r_row;
+    uint8_t             *dp        = dst;
+    uint32_t             dy2       = 0UL;
+    if (vig_yp >= 0)
+    {
+        int32_t dy = (int32_t)vig_yp * 2L - 120L;
+        dy2 = (uint32_t)(dy * dy);
+    }
+
+    for (uint32_t bx = 0U; bx < 20U; bx++)
+    {
+        int32_t g_q8 = 256L;
+        if (vig_yp >= 0)
+        {
+            uint32_t idx = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+            if (idx > 63UL) idx = 63UL;
+            g_q8 = (int32_t)s_vf_vig_lut[idx];
+        }
+        int32_t   g7  = g_q8 * 7L;
+        int32_t   ng3 = -g_q8 * 3L;
+        uint16_t *sp  = &samp_bg[bx << 2];
+
+        for (uint32_t q = 0U; q < 4U; q++)
+        {
+            uint32_t r0 = *rp++;
+            rclk_port->BRR  = rclk_pin;
+            uint32_t b0     = (data_port->IDR >> 1) & 0xFFUL;
+            rclk_port->BSRR = rclk_pin;
+            rclk_port->BRR  = rclk_pin;
+            uint32_t g0     = (data_port->IDR >> 1) & 0xFFUL;
+            rclk_port->BSRR = rclk_pin;
+            *sp++ = (uint16_t)(b0 | (g0 << 8));
+            *(uint16_t *)dp = (uint16_t)vf_chroma_vig_pack_rgb565_pre(
+                (int32_t)lut[r0], (int32_t)lut[g0 | 0x100U], (int32_t)lut[b0 | 0x200U], g7, ng3);
+            dp += 2U;
+
+            uint32_t r, g, b, y;
+            __asm__ volatile (
+                VF_DEMOSAIC_VIG_RING_PX_ASM
+                VF_DEMOSAIC_VIG_RING_PX_ASM
+                VF_DEMOSAIC_VIG_RING_PX_ASM
+                : [rp] "+r"(rp), [dst] "+r"(dp),
+                  [r] "=&l"(r), [g] "=&l"(g), [b] "=&l"(b), [y] "=&r"(y)
+                : [rclk] "l"(rclk_port), [data] "l"(data_port), [pin] "l"(rclk_pin),
+                  [lut] "l"(lut), [g7] "r"(g7), [ng3] "r"(ng3)
+                : "cc", "memory"
+            );
+        }
+    }
+}
+#endif
+
+/* Same as above, also sampling every 4th pixel for AE/AWB/ETTR/CENTER stats (split demosaic + stats -> zero spills) */
+static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
     const uint8_t *r_row, uint8_t *dst, uint8_t *g_dst, uint8_t is_le_ring,
     int16_t vig_yp, uint8_t in_center_y, uint8_t center_weight,
     uint32_t *wb_sum_r, uint32_t *wb_sum_g, uint32_t *wb_sum_b, uint32_t *wb_cnt,
     uint32_t *ae_sum_g, uint32_t *ae_cnt, uint32_t *hi_cnt,
     uint16_t lin_bins[16], uint32_t *lin_total)
 {
+    uint16_t      samp_bg[80];
+    const uint8_t cm = g_cfg.color_mode;
+
+#if defined(__thumb2__)
+    if (is_le_ring && cm == C3M1_COLOR_COLOR)
+    {
+        raw_demosaic_320_sampled_ring_color(r_row, dst, samp_bg, vig_yp);
+        vf_accumulate_row_stats(r_row, samp_bg, in_center_y, center_weight,
+                                wb_sum_r, wb_sum_g, wb_sum_b, wb_cnt,
+                                ae_sum_g, ae_cnt, hi_cnt, lin_bins, lin_total);
+        return;
+    }
+#endif
+
     GPIO_TypeDef *const   rclk_port = OV7725_RCLK_GPIO_Port;
     const uint32_t        rclk_pin  = OV7725_RCLK_Pin;
     GPIO_TypeDef *const   data_port = GPIOG;
     const uint8_t *const  lut       = s_lut_rgb6[0];
-    uint16_t              bl4[4];
-    c3m1_black_level_grbg12(g_lut_last_gain_x, bl4);
-    const uint16_t        bl_r      = bl4[1];
-    const uint16_t        bl_g      = bl4[3]; /* Odd-row G1 sampled below */
-    const uint16_t        bl_b      = bl4[2];
     const uint32_t       *r32       = (const uint32_t *)r_row;
     uint32_t             *dst32     = (uint32_t *)dst;
     uint32_t             *g32       = (uint32_t *)g_dst;
-    const uint8_t         cw_row    = (center_weight && in_center_y) ? 1U : 0U;
-    const uint8_t         cm        = g_cfg.color_mode;
     const uint16_t *const bwlut     = (cm != C3M1_COLOR_COLOR) ? s_vf_bw_rgb565_le[cm - 1U] : NULL;
     const uint8_t         is_red    = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
     uint32_t              dy2       = 0UL;
@@ -2026,8 +2283,8 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_sampled(
         dy2 = (uint32_t)(dy * dy);
     }
     int32_t g_q8 = 256L;
-
-    uint32_t sr = 0, sg = 0, sb = 0, wc = 0, ag = 0, ac = 0, hc = 0;
+    int32_t g7   = 256L * 7L;
+    int32_t ng3  = -256L * 3L;
 
     for (uint32_t q = 0U; q < 80U; q++)
     {
@@ -2036,52 +2293,25 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_sampled(
             uint32_t idx = (((uint32_t)s_vf_vig_dx2[q >> 2] + dy2) * 105UL) >> 16;
             if (idx > 63UL) idx = 63UL;
             g_q8 = (int32_t)s_vf_vig_lut[idx];
+            g7   = g_q8 * 7L;
+            ng3  = -g_q8 * 3L;
         }
         uint32_t r0123 = *r32++;
 
-        /* Pixel 0 (x = 4*q): demosaic + AE/AWB/ETTR sample */
+        /* Pixel 0 (x = 4*q): demosaic + capture raw (b0, g0) for stats */
         rclk_port->BRR  = rclk_pin;
         uint32_t b0     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
-
         uint32_t r0     = r0123 & 0xFFUL;
-
         rclk_port->BRR  = rclk_pin;
         uint32_t g0     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
+        samp_bg[q]      = (uint16_t)(b0 | (g0 << 8));
 
         uint32_t g0_6   = lut[g0 + 256U];
         uint32_t px0    = (bwlut != NULL)
                           ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[r0], g0_6, lut[b0 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565((int32_t)lut[r0], (int32_t)g0_6, (int32_t)lut[b0 + 512U], g_q8);
-
-        {
-            uint16_t r12 = s_inv_gamma_12[r0];
-            uint16_t g12 = s_inv_gamma_12[g0];
-            uint16_t b12 = s_inv_gamma_12[b0];
-            uint8_t  rl  = (uint8_t)((r12 > bl_r) ? ((r12 - bl_r) >> 4) : 0U);
-            uint8_t  gl  = (uint8_t)((g12 > bl_g) ? ((g12 - bl_g) >> 4) : 0U);
-            uint8_t  bl  = (uint8_t)((b12 > bl_b) ? ((b12 - bl_b) >> 4) : 0U);
-            uint8_t  mx  = rl;
-            if (gl > mx) mx = gl;
-            if (bl > mx) mx = bl;
-            lin_bins[mx >> 4]++;
-
-            uint32_t w = (cw_row && q >= 20U && q < 60U) ? 6UL : 1UL;
-            ag += (uint32_t)gl * w;
-            ac += w;
-            if (r12 >= 3920U || g12 >= 3920U || b12 >= 3920U)
-            {
-                hc++;
-            }
-            else
-            {
-                sr += r12;
-                sg += g12;
-                sb += b12;
-                wc++;
-            }
-        }
+                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[r0], (int32_t)g0_6, (int32_t)lut[b0 + 512U], g7, ng3);
 
         /* Pixel 1 */
         rclk_port->BRR  = rclk_pin;
@@ -2093,7 +2323,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_sampled(
         uint32_t g1_6   = lut[g1 + 256U];
         uint32_t px1    = (bwlut != NULL)
                           ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[(r0123 >> 8) & 0xFFUL], g1_6, lut[b1 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565((int32_t)lut[(r0123 >> 8) & 0xFFUL], (int32_t)g1_6, (int32_t)lut[b1 + 512U], g_q8);
+                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[(r0123 >> 8) & 0xFFUL], (int32_t)g1_6, (int32_t)lut[b1 + 512U], g7, ng3);
         uint32_t w01    = px0 | (px1 << 16);
         *dst32++        = is_le_ring ? w01 : __REV16(w01);
 
@@ -2107,7 +2337,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_sampled(
         uint32_t g2_6   = lut[g2 + 256U];
         uint32_t px2    = (bwlut != NULL)
                           ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[(r0123 >> 16) & 0xFFUL], g2_6, lut[b2 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565((int32_t)lut[(r0123 >> 16) & 0xFFUL], (int32_t)g2_6, (int32_t)lut[b2 + 512U], g_q8);
+                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[(r0123 >> 16) & 0xFFUL], (int32_t)g2_6, (int32_t)lut[b2 + 512U], g7, ng3);
 
         /* Pixel 3 */
         rclk_port->BRR  = rclk_pin;
@@ -2119,7 +2349,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_sampled(
         uint32_t g3_6   = lut[g3 + 256U];
         uint32_t px3    = (bwlut != NULL)
                           ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[r0123 >> 24], g3_6, lut[b3 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565((int32_t)lut[r0123 >> 24], (int32_t)g3_6, (int32_t)lut[b3 + 512U], g_q8);
+                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[r0123 >> 24], (int32_t)g3_6, (int32_t)lut[b3 + 512U], g7, ng3);
         uint32_t w23    = px2 | (px3 << 16);
         *dst32++        = is_le_ring ? w23 : __REV16(w23);
 
@@ -2129,14 +2359,9 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_sampled(
         }
     }
 
-    *wb_sum_r  += sr;
-    *wb_sum_g  += sg;
-    *wb_sum_b  += sb;
-    *wb_cnt    += wc;
-    *ae_sum_g  += ag;
-    *ae_cnt    += ac;
-    *hi_cnt    += hc;
-    *lin_total += 80UL;
+    vf_accumulate_row_stats(r_row, samp_bg, in_center_y, center_weight,
+                            wb_sum_r, wb_sum_g, wb_sum_b, wb_cnt,
+                            ae_sum_g, ae_cnt, hi_cnt, lin_bins, lin_total);
 }
 
 /* 2x unrolled 1:1 GRBG demosaic using 16-bit pair reads and zero register spills on Cortex-M3 */
@@ -2283,6 +2508,38 @@ static void vf_hist_finalize(const uint16_t *bins, uint32_t clip_cnt, uint32_t s
     s_hist_clipped = (sample_cnt > 0U && (clip_cnt * 50U) >= sample_cnt) ? 1U : 0U;
 }
 
+static void __attribute__((optimize("O3"), noinline)) vf_peak_slow4(
+    uint16_t *lp16, const uint8_t *cg, const uint8_t *pg,
+    int32_t thresh_x, int32_t ty_m1, uint32_t ty_hi,
+    uint16_t peak_be, intptr_t d1)
+{
+    int32_t g_cur   = cg[0];
+    int32_t gx_prev = (int32_t)cg[-1] - (int32_t)cg[-2];
+    if (gx_prev < 0) gx_prev = -gx_prev;
+    int32_t gx_cur  = g_cur - (int32_t)cg[-1];
+    if (gx_cur < 0) gx_cur = -gx_cur;
+
+    for (uint32_t k = 0U; k < 4U; k++)
+    {
+        int32_t  gn  = cg[k + 1U];
+        int32_t  dx  = gn - g_cur;
+        int32_t  gxn = (dx ^ (dx >> 31)) - (dx >> 31);
+        uint32_t dv  = (uint32_t)((g_cur - (int32_t)pg[k]) + ty_m1);
+        if (__builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= gxn, 0))
+        {
+            lp16[k] = peak_be;
+            *(uint16_t *)((uint8_t *)&lp16[k] + d1) = peak_be;
+        }
+        else if (__builtin_expect(dv >= ty_hi, 0))
+        {
+            lp16[k] = peak_be;
+        }
+        g_cur   = gn;
+        gx_prev = gx_cur;
+        gx_cur  = gxn;
+    }
+}
+
 static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line,
                                                                    uint8_t *line1,
                                                                    const uint8_t *cur_g,
@@ -2293,13 +2550,12 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
                                                                    uint16_t peak_col)
 {
     /*
-     * Zero-copy single-pass 1px Sony-style focus peaking (4x unrolled, fall-through fast path):
-     *  - cur_g/prev_g hold 6-bit sRGB G6 (0..63), populated inline during demosaic
-     *  - Sublinear sqrt-like ISO noise bump keeps flat areas clean through ISO 3200 without
-     *    killing real in-focus edges (4X uses lower base because 1x1 sliding G-avg halves |dx|/|dy|)
-     *  - In 1X AA mode (line1 != NULL), ONLY vertical-edge NMS hits are mirrored onto y1 inside the
-     *    rare hit branch (keeping vertical hairlines unbroken 1px wide while horizontal edges stay
-     *    razor-thin 1px tall on y0 instead of 2px blocks)
+     * Zero-copy single-pass 1px Sony-style focus peaking with 4-pixel SWAR flat-region skip:
+     *  - cur_g/prev_g hold 6-bit sRGB G6 (0..63, top 2 bits always 0), 4-byte aligned
+     *  - For every aligned 4-pixel word (x = 4..315), SWAR tests |dx| < thresh_x AND |dy| < thresh_y
+     *    across all 4 pixels in 1 word-op without inter-byte borrow/carry (100% bit-exact to per-pixel)
+     *  - Only the ~10-15% of 4-pixel words containing an edge call vf_peak_slow4()
+     *  - In 1X AA mode (line1 != NULL), ONLY vertical-edge NMS hits are mirrored onto y1
      */
     static const uint8_t s_peak_bump_1x[32] = {
         0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5,
@@ -2376,19 +2632,48 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
         gx_cur  = _gxn; \
     } while (0)
 
-    /* 79 x 4 + 2 = 318 interior pixels (x = 1..318) */
-    for (uint32_t n = 79U; n != 0U; n--)
-    {
-        PEAK_STEP_2D(0U);
-        PEAK_STEP_2D(1U);
-        PEAK_STEP_2D(2U);
-        PEAK_STEP_2D(3U);
-        cg   += 4U;
-        pg   += 4U;
-        lp16 += 4U;
-    }
+    /* Leading 3 interior pixels: x = 1, 2, 3 */
     PEAK_STEP_2D(0U);
     PEAK_STEP_2D(1U);
+    PEAK_STEP_2D(2U);
+
+    /* Aligned 78 x 4 = 312 interior pixels (x = 4..315) with SWAR 4-pixel flat-region skip */
+    const uint32_t  cx     = (uint32_t)(128L - thresh_x) * 0x01010101UL;
+    const uint32_t  cy     = (uint32_t)(128L - thresh_y) * 0x01010101UL;
+    const uint32_t *cg32   = (const uint32_t *)(cur_g + 4U);
+    const uint32_t *pg32   = (const uint32_t *)(prev_g + 4U);
+    uint32_t        last_g = (uint32_t)cur_g[3];
+    uint16_t       *lp4    = (uint16_t *)line + 4U;
+
+    #pragma GCC unroll 1
+    for (uint32_t w = 78U; w != 0U; w--)
+    {
+        uint32_t c0 = *cg32++;
+        uint32_t p0 = *pg32++;
+        uint32_t cp = (c0 << 8) | last_g;
+        uint32_t d  = ((c0 + cx) - cp) | ((cp + cx) - c0) |
+                      ((c0 + cy) - p0) | ((p0 + cy) - c0);
+        last_g = c0 >> 24;
+        if (__builtin_expect((d & 0x80808080UL) != 0UL, 0))
+        {
+            vf_peak_slow4(lp4, (const uint8_t *)(cg32 - 1), (const uint8_t *)(pg32 - 1),
+                          thresh_x, ty_m1, ty_hi, peak_be, d1);
+        }
+        lp4 += 4U;
+    }
+
+    /* Trailing 3 interior pixels: x = 316, 317, 318 */
+    cg      = cur_g + 316U;
+    pg      = prev_g + 316U;
+    lp16    = (uint16_t *)line + 316U;
+    g_cur   = cg[0];
+    gx_prev = (int32_t)cg[-1] - (int32_t)cg[-2];
+    if (gx_prev < 0) gx_prev = -gx_prev;
+    gx_cur  = g_cur - (int32_t)cg[-1];
+    if (gx_cur < 0) gx_cur = -gx_cur;
+    PEAK_STEP_2D(0U);
+    PEAK_STEP_2D(1U);
+    PEAK_STEP_2D(2U);
 
 #undef PEAK_STEP_2D
 }
@@ -2727,10 +3012,142 @@ static uint16_t vf_req_max_src_yp(uint16_t yp, int32_t kr0_q16, int32_t kr1_q16)
     return (uint16_t)req;
 }
 
+/* Zero-spill Thumb-2 pair-run helpers for vf_warp_row_1x (compiler-invariant GCC 13/15) */
+static inline __attribute__((always_inline)) void vf_warp_pairs_g(
+    uint32_t **dst32_p, uint16_t **g16_p, const uint16_t *srow,
+    int32_t *cx_p, int32_t dsx, uint32_t pairs)
+{
+    uint32_t *dst = *dst32_p;
+    uint16_t *g16 = *g16_p;
+    int32_t   cx  = *cx_p;
+#if defined(__thumb2__)
+    uint32_t n = pairs;
+    uint32_t t0, t1, t2, t3;
+    __asm__ volatile (
+        "1:\n\t"
+        "lsr   %[t0], %[cx], #16\n\t"
+        "add   %[cx], %[cx], %[dsx]\n\t"
+        "ldrh  %[t0], [%[sr], %[t0], lsl #1]\n\t"
+        "lsr   %[t1], %[cx], #16\n\t"
+        "add   %[cx], %[cx], %[dsx]\n\t"
+        "ldrh  %[t1], [%[sr], %[t1], lsl #1]\n\t"
+        "ubfx  %[t3], %[t0], #5, #6\n\t"
+        "orr   %[t2], %[t0], %[t1], lsl #16\n\t"
+        "ubfx  %[t1], %[t1], #5, #6\n\t"
+        "rev16 %[t2], %[t2]\n\t"
+        "orr   %[t3], %[t3], %[t1], lsl #8\n\t"
+        "str   %[t2], [%[dst]], #4\n\t"
+        "strh  %[t3], [%[g]], #2\n\t"
+        "subs  %[n],  %[n], #1\n\t"
+        "bne   1b\n\t"
+        : [dst] "+r"(dst), [g] "+r"(g16), [cx] "+l"(cx), [n] "+l"(n),
+          [t0] "=&l"(t0), [t1] "=&l"(t1), [t2] "=&l"(t2), [t3] "=&l"(t3)
+        : [sr] "l"(srow), [dsx] "r"(dsx)
+        : "cc", "memory"
+    );
+#else
+    do
+    {
+        uint32_t px0 = srow[(uint32_t)cx >> 16]; cx += dsx;
+        uint32_t px1 = srow[(uint32_t)cx >> 16]; cx += dsx;
+        *dst++ = __REV16(px0 | (px1 << 16));
+        *g16++ = (uint16_t)(((px0 >> 5) & 0x3FU) | (((px1 >> 5) & 0x3FU) << 8));
+    } while (--pairs != 0U);
+#endif
+    *dst32_p = dst;
+    *g16_p   = g16;
+    *cx_p    = cx;
+}
+
+static inline __attribute__((always_inline)) void vf_warp_pairs_nog(
+    uint32_t **dst32_p, const uint16_t *srow, int32_t *cx_p, int32_t dsx, uint32_t pairs)
+{
+    uint32_t *dst = *dst32_p;
+    int32_t   cx  = *cx_p;
+#if defined(__thumb2__)
+    uint32_t n = pairs;
+    uint32_t t0, t1, t2;
+    __asm__ volatile (
+        "1:\n\t"
+        "lsr   %[t0], %[cx], #16\n\t"
+        "add   %[cx], %[cx], %[dsx]\n\t"
+        "ldrh  %[t0], [%[sr], %[t0], lsl #1]\n\t"
+        "lsr   %[t1], %[cx], #16\n\t"
+        "add   %[cx], %[cx], %[dsx]\n\t"
+        "ldrh  %[t1], [%[sr], %[t1], lsl #1]\n\t"
+        "orr   %[t2], %[t0], %[t1], lsl #16\n\t"
+        "rev16 %[t2], %[t2]\n\t"
+        "str   %[t2], [%[dst]], #4\n\t"
+        "subs  %[n],  %[n], #1\n\t"
+        "bne   1b\n\t"
+        : [dst] "+r"(dst), [cx] "+l"(cx), [n] "+l"(n),
+          [t0] "=&l"(t0), [t1] "=&l"(t1), [t2] "=&l"(t2)
+        : [sr] "l"(srow), [dsx] "r"(dsx)
+        : "cc", "memory"
+    );
+#else
+    do
+    {
+        uint32_t px0 = srow[(uint32_t)cx >> 16]; cx += dsx;
+        uint32_t px1 = srow[(uint32_t)cx >> 16]; cx += dsx;
+        *dst++ = __REV16(px0 | (px1 << 16));
+    } while (--pairs != 0U);
+#endif
+    *dst32_p = dst;
+    *cx_p    = cx;
+}
+
+static void __attribute__((optimize("O3"), noinline)) vf_warp_split16_g(
+    uint32_t *dst32, uint16_t *g16,
+    const uint16_t *srow0, const uint16_t *srow1,
+    int32_t cx, int32_t dsx, uint32_t sp)
+{
+    uint32_t n0 = sp >> 1;
+    if (n0 != 0U)
+    {
+        vf_warp_pairs_g(&dst32, &g16, srow0, &cx, dsx, n0);
+    }
+    if ((sp & 1U) != 0U)
+    {
+        uint32_t px0 = srow0[(uint32_t)cx >> 16]; cx += dsx;
+        uint32_t px1 = srow1[(uint32_t)cx >> 16]; cx += dsx;
+        *dst32++ = __REV16(px0 | (px1 << 16));
+        *g16++   = (uint16_t)(((px0 >> 5) & 0x3FU) | (((px1 >> 5) & 0x3FU) << 8));
+    }
+    uint32_t n1 = (16U - sp) >> 1;
+    if (n1 != 0U)
+    {
+        vf_warp_pairs_g(&dst32, &g16, srow1, &cx, dsx, n1);
+    }
+}
+
+static void __attribute__((optimize("O3"), noinline)) vf_warp_split16_nog(
+    uint32_t *dst32,
+    const uint16_t *srow0, const uint16_t *srow1,
+    int32_t cx, int32_t dsx, uint32_t sp)
+{
+    uint32_t n0 = sp >> 1;
+    if (n0 != 0U)
+    {
+        vf_warp_pairs_nog(&dst32, srow0, &cx, dsx, n0);
+    }
+    if ((sp & 1U) != 0U)
+    {
+        uint32_t px0 = srow0[(uint32_t)cx >> 16]; cx += dsx;
+        uint32_t px1 = srow1[(uint32_t)cx >> 16]; cx += dsx;
+        *dst32++ = __REV16(px0 | (px1 << 16));
+    }
+    uint32_t n1 = (16U - sp) >> 1;
+    if (n1 != 0U)
+    {
+        vf_warp_pairs_nog(&dst32, srow1, &cx, dsx, n1);
+    }
+}
+
 /*
  * Fast 1X row warp (-O3, zero-spill): 20 piecewise-linear 16-pixel spans (<0.04 px err at |kr1|<=0.200)
- * exploiting exact left-right radial symmetry (11 knots instead of 21), hoisting constant-row pointer,
- * 4-pixel-per-iter no-unroll inner loops (zero GCC stack spills), 32-bit packed REV16 + 32-bit G6 stores.
+ * exploiting exact left-right radial symmetry (11 knots instead of 21) + zero-spill Thumb-2 pair runs
+ * for both constant-row (iy0==iy1) and single-crossing (|iy1-iy0|==1) spans.
  */
 static void __attribute__((optimize("O3"))) vf_warp_row_1x(uint8_t *dst_line, uint8_t *dst_g,
                                                            const uint16_t *const ring_rows[16],
@@ -2780,7 +3197,7 @@ static void __attribute__((optimize("O3"))) vf_warp_row_1x(uint8_t *dst_line, ui
 
     if (dst_g != NULL)
     {
-        uint32_t *g32 = (uint32_t *)dst_g;
+        uint16_t *g16 = (uint16_t *)dst_g;
         #pragma GCC unroll 1
         for (uint32_t k = 0U; k < 20U; k++)
         {
@@ -2795,24 +3212,24 @@ static void __attribute__((optimize("O3"))) vf_warp_row_1x(uint8_t *dst_line, ui
 
             if (__builtin_expect(iy0 == iy1, 1))
             {
-                const uint16_t *const srow = ring_rows[iy0 & 15U];
-                uint32_t i = 4U;
-                #pragma GCC unroll 1
-                do
-                {
-                    uint32_t px0 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    uint32_t px1 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    *dst32++ = __REV16(px0 | (px1 << 16));
-                    uint32_t g01 = ((px0 >> 5) & 0x3FU) | (((px1 >> 5) & 0x3FU) << 8);
-                    px0 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    px1 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    *dst32++ = __REV16(px0 | (px1 << 16));
-                    *g32++ = g01 | (((px0 >> 5) & 0x3FU) << 16) | (((px1 >> 5) & 0x3FU) << 24);
-                } while (--i != 0U);
+                vf_warp_pairs_g(&dst32, &g16, ring_rows[iy0 & 15U], &cx, dsx, 8U);
+            }
+            else if (__builtin_expect(iy1 == iy0 + 1U || iy0 == iy1 + 1U, 1))
+            {
+                uint32_t sp = 0U;
+                int32_t  ct = cy;
+                if (((uint32_t)(ct + dsy * 8L) >> 16) == iy0) { ct += dsy * 8L; sp += 8U; }
+                if (((uint32_t)(ct + dsy * 4L) >> 16) == iy0) { ct += dsy * 4L; sp += 4U; }
+                if (((uint32_t)(ct + dsy * 2L) >> 16) == iy0) { ct += dsy * 2L; sp += 2U; }
+                if (((uint32_t)(ct + dsy)      >> 16) == iy0) { sp += 1U; }
+                sp++;
+                vf_warp_split16_g(dst32, g16, ring_rows[iy0 & 15U], ring_rows[iy1 & 15U], cx, dsx, sp);
+                dst32 += 8U;
+                g16   += 8U;
             }
             else
             {
-                uint32_t i = 4U;
+                uint32_t i = 8U;
                 #pragma GCC unroll 1
                 do
                 {
@@ -2821,13 +3238,7 @@ static void __attribute__((optimize("O3"))) vf_warp_row_1x(uint8_t *dst_line, ui
                     uint32_t px1 = ring_rows[((uint32_t)cy >> 16) & 15U][(uint32_t)cx >> 16];
                     cx += dsx; cy += dsy;
                     *dst32++ = __REV16(px0 | (px1 << 16));
-                    uint32_t g01 = ((px0 >> 5) & 0x3FU) | (((px1 >> 5) & 0x3FU) << 8);
-                    px0 = ring_rows[((uint32_t)cy >> 16) & 15U][(uint32_t)cx >> 16];
-                    cx += dsx; cy += dsy;
-                    px1 = ring_rows[((uint32_t)cy >> 16) & 15U][(uint32_t)cx >> 16];
-                    cx += dsx; cy += dsy;
-                    *dst32++ = __REV16(px0 | (px1 << 16));
-                    *g32++ = g01 | (((px0 >> 5) & 0x3FU) << 16) | (((px1 >> 5) & 0x3FU) << 24);
+                    *g16++   = (uint16_t)(((px0 >> 5) & 0x3FU) | (((px1 >> 5) & 0x3FU) << 8));
                 } while (--i != 0U);
             }
         }
@@ -2848,33 +3259,29 @@ static void __attribute__((optimize("O3"))) vf_warp_row_1x(uint8_t *dst_line, ui
 
             if (__builtin_expect(iy0 == iy1, 1))
             {
-                const uint16_t *const srow = ring_rows[iy0 & 15U];
-                uint32_t i = 4U;
-                #pragma GCC unroll 1
-                do
-                {
-                    uint32_t px0 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    uint32_t px1 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    *dst32++ = __REV16(px0 | (px1 << 16));
-                    px0 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    px1 = srow[(uint32_t)cx >> 16]; cx += dsx;
-                    *dst32++ = __REV16(px0 | (px1 << 16));
-                } while (--i != 0U);
+                vf_warp_pairs_nog(&dst32, ring_rows[iy0 & 15U], &cx, dsx, 8U);
+            }
+            else if (__builtin_expect(iy1 == iy0 + 1U || iy0 == iy1 + 1U, 1))
+            {
+                uint32_t sp = 0U;
+                int32_t  ct = cy;
+                if (((uint32_t)(ct + dsy * 8L) >> 16) == iy0) { ct += dsy * 8L; sp += 8U; }
+                if (((uint32_t)(ct + dsy * 4L) >> 16) == iy0) { ct += dsy * 4L; sp += 4U; }
+                if (((uint32_t)(ct + dsy * 2L) >> 16) == iy0) { ct += dsy * 2L; sp += 2U; }
+                if (((uint32_t)(ct + dsy)      >> 16) == iy0) { sp += 1U; }
+                sp++;
+                vf_warp_split16_nog(dst32, ring_rows[iy0 & 15U], ring_rows[iy1 & 15U], cx, dsx, sp);
+                dst32 += 8U;
             }
             else
             {
-                uint32_t i = 4U;
+                uint32_t i = 8U;
                 #pragma GCC unroll 1
                 do
                 {
                     uint32_t px0 = ring_rows[((uint32_t)cy >> 16) & 15U][(uint32_t)cx >> 16];
                     cx += dsx; cy += dsy;
                     uint32_t px1 = ring_rows[((uint32_t)cy >> 16) & 15U][(uint32_t)cx >> 16];
-                    cx += dsx; cy += dsy;
-                    *dst32++ = __REV16(px0 | (px1 << 16));
-                    px0 = ring_rows[((uint32_t)cy >> 16) & 15U][(uint32_t)cx >> 16];
-                    cx += dsx; cy += dsy;
-                    px1 = ring_rows[((uint32_t)cy >> 16) & 15U][(uint32_t)cx >> 16];
                     cx += dsx; cy += dsy;
                     *dst32++ = __REV16(px0 | (px1 << 16));
                 } while (--i != 0U);
