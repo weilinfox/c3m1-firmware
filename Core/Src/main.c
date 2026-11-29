@@ -1612,6 +1612,18 @@ static inline __attribute__((always_inline)) uint32_t vf_chroma_vig_pack_rgb565(
     return (ro << 11) | (go << 5) | bo;
 }
 
+/* Pre-multiplied MLA form (bit-exact to vf_chroma_vig_pack_rgb565): g7 = 7*g_q8, ng3 = -3*g_q8 */
+static inline __attribute__((always_inline)) uint32_t vf_chroma_vig_pack_rgb565_pre(
+    int32_t r6, int32_t g6, int32_t b6, int32_t g7, int32_t ng3)
+{
+    int32_t  y  = (r6 + (g6 << 1) + b6) >> 2;
+    int32_t  yg = y * ng3;
+    uint32_t ro = C3M1_USAT_ASR(r6 * g7 + yg, 5, 11);
+    uint32_t go = C3M1_USAT_ASR(g6 * g7 + yg, 6, 10);
+    uint32_t bo = C3M1_USAT_ASR(b6 * g7 + yg, 5, 11);
+    return (ro << 11) | (go << 5) | bo;
+}
+
 /* Demosaic 320 odd-row (B, G1) pairs + R-row into LE warp ring with fused 64-step vignette */
 static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_vig(
     const uint8_t *r_row, uint8_t *dst, uint16_t yp)
@@ -1674,6 +1686,8 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
         uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
         if (idx > 63UL) idx = 63UL;
         int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
+        int32_t  g7   = g_q8 * 7L;
+        int32_t  ng3  = -g_q8 * 3L;
         uint32_t k    = 8U;
         #pragma GCC unroll 1
         do
@@ -1688,7 +1702,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
             rclk_port->BSRR = rclk_pin;
             uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
             uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
-            uint32_t px0    = vf_chroma_vig_pack_rgb565((int32_t)r0_6, (int32_t)g0_6, (int32_t)b0_6, g_q8);
+            uint32_t px0    = vf_chroma_vig_pack_rgb565_pre((int32_t)r0_6, (int32_t)g0_6, (int32_t)b0_6, g7, ng3);
             __asm__ volatile("" : "+r"(px0));
 
             rclk_port->BRR  = rclk_pin;
@@ -1700,7 +1714,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
             rclk_port->BSRR = rclk_pin;
             uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
             uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
-            uint32_t px1    = vf_chroma_vig_pack_rgb565((int32_t)r1_6, (int32_t)g1_6, (int32_t)b1_6, g_q8);
+            uint32_t px1    = vf_chroma_vig_pack_rgb565_pre((int32_t)r1_6, (int32_t)g1_6, (int32_t)b1_6, g7, ng3);
 
             *dst32++ = px0 | (px1 << 16);
         } while (--k != 0U);
@@ -1771,6 +1785,8 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
         uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
         if (idx > 63UL) idx = 63UL;
         int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
+        int32_t  g7   = g_q8 * 7L;
+        int32_t  ng3  = -g_q8 * 3L;
         uint32_t k    = 8U;
         #pragma GCC unroll 1
         do
@@ -1785,7 +1801,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
             rclk_port->BSRR = rclk_pin;
             uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
             uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
-            uint32_t px0    = vf_chroma_vig_pack_rgb565((int32_t)r0_6, (int32_t)g0_6, (int32_t)b0_6, g_q8);
+            uint32_t px0    = vf_chroma_vig_pack_rgb565_pre((int32_t)r0_6, (int32_t)g0_6, (int32_t)b0_6, g7, ng3);
             __asm__ volatile("" : "+r"(px0), "+r"(g0_6));
 
             rclk_port->BRR  = rclk_pin;
@@ -1797,7 +1813,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
             rclk_port->BSRR = rclk_pin;
             uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
             uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
-            uint32_t px1    = vf_chroma_vig_pack_rgb565((int32_t)r1_6, (int32_t)g1_6, (int32_t)b1_6, g_q8);
+            uint32_t px1    = vf_chroma_vig_pack_rgb565_pre((int32_t)r1_6, (int32_t)g1_6, (int32_t)b1_6, g7, ng3);
 
             *g16++   = (uint16_t)(g0_6 | (g1_6 << 8));
             *dst32++ = __REV16(px0 | (px1 << 16));
