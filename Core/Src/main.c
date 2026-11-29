@@ -2293,12 +2293,13 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
                                                                    uint16_t peak_col)
 {
     /*
-     * Zero-copy single-pass Sony-style focus peaking (4x unrolled, fall-through fast path):
+     * Zero-copy single-pass 1px Sony-style focus peaking (4x unrolled, fall-through fast path):
      *  - cur_g/prev_g hold 6-bit sRGB G6 (0..63), populated inline during demosaic
      *  - Sublinear sqrt-like ISO noise bump keeps flat areas clean through ISO 3200 without
      *    killing real in-focus edges (4X uses lower base because 1x1 sliding G-avg halves |dx|/|dy|)
-     *  - In 1X AA mode (line1 != NULL), hit pixels are mirrored onto y1 inside the rare hit branch
-     *    (zero hot-path overhead) so vertical peaking stays solid instead of 50% dashed
+     *  - In 1X AA mode (line1 != NULL), ONLY vertical-edge NMS hits are mirrored onto y1 inside the
+     *    rare hit branch (keeping vertical hairlines unbroken 1px wide while horizontal edges stay
+     *    razor-thin 1px tall on y0 instead of 2px blocks)
      */
     static const uint8_t s_peak_bump_1x[32] = {
         0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5,
@@ -2310,16 +2311,16 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
     };
 
     uint8_t gx_idx   = (g_lut_last_gain_x <= 31U) ? g_lut_last_gain_x : 31U;
-    int32_t thresh_x = is_4x ? (int32_t)(5U + s_peak_bump_4x[gx_idx])
-                             : (int32_t)(9U + s_peak_bump_1x[gx_idx]);
+    int32_t thresh_x = is_4x ? (int32_t)(6U  + s_peak_bump_4x[gx_idx])
+                             : (int32_t)(11U + s_peak_bump_1x[gx_idx]);
     if (is_warped)
     {
         if (g_cfg.color_mode == C3M1_COLOR_BW_HI) thresh_x += 2;
         if (g_cfg.lens_vignette >= 15U)           thresh_x += 1;
     }
-    int32_t thresh_y = is_4x ? thresh_x : (thresh_x + 3);
-    if (thresh_x > 24) thresh_x = 24;
-    if (thresh_y > 28) thresh_y = 28;
+    int32_t thresh_y = is_4x ? (thresh_x + 1) : (thresh_x + 4);
+    if (thresh_x > 26) thresh_x = 26;
+    if (thresh_y > 30) thresh_y = 30;
 
     const uint16_t peak_be = (uint16_t)__REV16((uint32_t)peak_col);
     const intptr_t d1      = (line1 != NULL) ? ((intptr_t)line1 - (intptr_t)line) : 0;
@@ -2361,11 +2362,14 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
         int32_t  _dx = _gn - g_cur; \
         int32_t  _gxn = (_dx ^ (_dx >> 31)) - (_dx >> 31); \
         uint32_t _dv = (uint32_t)((g_cur - (int32_t)pg[idx]) + ty_m1); \
-        if (__builtin_expect(_dv >= ty_hi, 0) || \
-            __builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= _gxn, 0)) \
+        if (__builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= _gxn, 0)) \
         { \
             lp16[idx] = peak_be; \
             *(uint16_t *)((uint8_t *)&lp16[idx] + d1) = peak_be; \
+        } \
+        else if (__builtin_expect(_dv >= ty_hi, 0)) \
+        { \
+            lp16[idx] = peak_be; \
         } \
         g_cur   = _gn; \
         gx_prev = gx_cur; \
