@@ -1,54 +1,29 @@
-# C3M1 Camera Firmware - Cross-platform Makefile (Linux / macOS)
+# C3M1 Camera Firmware - Dual-Partition Unified Makefile (Linux / macOS)
+#
+# Flash Layout (STM32F103ZET6, 512 KB Flash / 64 KB SRAM):
+#   0x08000000 - 0x0800FFFF ( 64 KB): Bootloader + C3BL Service Table (@ 0x08000200)
+#   0x08010000 - 0x0806FFFF (384 KB): Updatable App + C3AP Header (@ 0x08010200)
+#   0x08070000 - 0x080707FF (  2 KB): Persistent ShutterCount (NEVER touched by flash/update)
 
-TARGET    := c3m1_camera
 BUILD_DIR := build
 
-# Toolchain
-PREFIX  ?= arm-none-eabi-
-CC      := $(PREFIX)gcc
-AS      := $(PREFIX)gcc -x assembler-with-cpp
-OBJCOPY := $(PREFIX)objcopy
-OBJDUMP := $(PREFIX)objdump
-SIZE    := $(PREFIX)size
+# Toolchain & Tools
+PREFIX    ?= arm-none-eabi-
+SIZE      := $(PREFIX)size
+PYTHON    ?= python3
 
-# Optimization & Debug (matches original Output/ configuration: -O1 -g3)
+# Build options forwarded to Bootloader & App sub-makes
 OPT       ?= -O1
 DEBUG     ?= -g3
 DEBUG_LOG ?= 0
 
-# MCU flags
-CPU     := -mcpu=cortex-m3
-MCU     := $(CPU) -mthumb -mfloat-abi=soft
-
-# Preprocessor defines
-C_DEFS  := \
-	-DDEBUG \
-	-DC3M1_DEBUG_LOG=$(DEBUG_LOG) \
-	-DUSE_HAL_DRIVER \
-	-DSTM32F103xE \
-	-DFOR_TEST
-
-# Include paths
-# Note: Drivers/STM32F1xx_HAL_Driver/Inc is required so "../../BSP/..." includes in main.c resolve cleanly.
-C_INCLUDES := \
-	-I$(BUILD_DIR) \
-	-ICore/Inc \
-	-IDrivers/STM32F1xx_HAL_Driver/Inc \
-	-IDrivers/STM32F1xx_HAL_Driver/Inc/Legacy \
-	-IDrivers/CMSIS/Device/ST/STM32F1xx/Include \
-	-IDrivers/CMSIS/Include \
-	-IFATFS/Target \
-	-IFATFS/App \
-	-IMiddlewares/Third_Party/FatFs/src \
-	-IMiddlewares/Third_Party/FatFs/src/drivers
-
-# Firmware release version (override via `make FW_VERSION=vX.Y.Z`) & short git hash (-dirty if modified)
-FW_VERSION  ?= v0.1.18
-FW_VER_NUM  := $(patsubst v%,%,$(FW_VERSION))
-FW_VER_PARTS := $(subst ., ,$(FW_VER_NUM))
-FW_VER_MAJOR := $(or $(word 1,$(FW_VER_PARTS)),0)
-FW_VER_MINOR := $(or $(word 2,$(FW_VER_PARTS)),0)
-FW_VER_PATCH := $(or $(word 3,$(FW_VER_PARTS)),0)
+# Firmware version (override via `make FW_VERSION=vX.Y.Z`) & short git hash (-dirty if modified)
+FW_VERSION     ?= v0.2.0-dev
+FW_VER_NUM     := $(patsubst v%,%,$(FW_VERSION))
+FW_VER_PARTS   := $(subst ., ,$(FW_VER_NUM))
+FW_VER_MAJOR   := $(or $(word 1,$(FW_VER_PARTS)),0)
+FW_VER_MINOR   := $(or $(word 2,$(FW_VER_PARTS)),0)
+FW_VER_PATCH   := $(or $(firstword $(subst -, ,$(word 3,$(FW_VER_PARTS)))),0)
 FW_GIT_SHORT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo nogit)
 FW_GIT_DIRTY   := $(if $(shell git status --porcelain 2>/dev/null),-dirty,)
 FW_GIT_HASH    := $(FW_GIT_SHORT)$(FW_GIT_DIRTY)
@@ -63,122 +38,59 @@ FW_BUILD_MIN   := $(word 5,$(FW_BUILD_NUMS))
 FW_BUILD_SEC   := $(word 6,$(FW_BUILD_NUMS))
 FW_VER_HDR     := $(BUILD_DIR)/fw_version.h
 
-# C sources (lcd_ex.c is #included by lcd.c)
-C_SOURCES := \
-	Core/Src/adc.c \
-	Core/Src/boot_anim.c \
-	Core/Src/c3m1_cfg.c \
-	Core/Src/c3m1_clock.c \
-	Core/Src/c3m1_dng.c \
-	Core/Src/c3m1_jdec.c \
-	Core/Src/c3m1_jpeg.c \
-	Core/Src/c3m1_rtt.c \
-	Core/Src/fsmc.c \
-	Core/Src/gpio.c \
-	Core/Src/main.c \
-	Core/Src/menu.c \
-	Core/Src/playback.c \
-	Core/Src/sdio.c \
-	Core/Src/stm32f1xx_hal_msp.c \
-	Core/Src/stm32f1xx_it.c \
-	Core/Src/syscalls.c \
-	Core/Src/sysmem.c \
-	Core/Src/system_stm32f1xx.c \
-	Core/Src/tim.c \
-	Core/Src/usart.c \
-	Drivers/BSP/EXTI/exti.c \
-	Drivers/BSP/KEY/key.c \
-	Drivers/BSP/LCD/lcd.c \
-	Drivers/BSP/LED/led.c \
-	Drivers/BSP/OV7725/ov7725.c \
-	Drivers/BSP/OV7725/sccb.c \
-	Drivers/BSP/STMFLASH/stmflash.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_cortex.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_dma.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_exti.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_flash.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_flash_ex.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_gpio.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_gpio_ex.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_pwr.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_rcc.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_rcc_ex.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_sd.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_sram.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_tim.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_tim_ex.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_uart.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_ll_fsmc.c \
-	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_ll_sdmmc.c \
-	Drivers/SYSTEM/delay/delay.c \
-	Drivers/SYSTEM/sys/sys.c \
-	FATFS/App/fatfs.c \
-	FATFS/Target/bsp_driver_sd.c \
-	Middlewares/Third_Party/FatFs/src/diskio.c \
-	Middlewares/Third_Party/FatFs/src/ff.c \
-	Middlewares/Third_Party/FatFs/src/ff_gen_drv.c \
-	Middlewares/Third_Party/FatFs/src/ffunicode.c \
-	Middlewares/Third_Party/FatFs/src/drivers/sd_diskio.c
+BL_ELF         := $(BUILD_DIR)/bootloader/c3m1_bootloader.elf
+BL_HEX         := $(BUILD_DIR)/bootloader/c3m1_bootloader.hex
+BL_BIN         := $(BUILD_DIR)/bootloader/c3m1_bootloader.bin
 
-# Assembly sources
-ASM_SOURCES := \
-	Core/Startup/startup_stm32f103zetx.s
+APP_ELF        := $(BUILD_DIR)/app/c3m1_app.elf
+APP_RAW_BIN    := $(BUILD_DIR)/app/c3m1_app_raw.bin
 
-# Compiler / Assembler / Linker flags
-CFLAGS := $(MCU) -std=gnu11 $(DEBUG) $(OPT) $(C_DEFS) $(C_INCLUDES) \
-	-Wall -fno-strict-aliasing -ffunction-sections -fdata-sections --specs=nano.specs
+FULL_HEX       := $(BUILD_DIR)/c3m1_full.hex
+FULL_BIN       := $(BUILD_DIR)/c3m1_full.bin
+APP_HEX        := $(BUILD_DIR)/c3m1_app.hex
+APP_BIN        := $(BUILD_DIR)/c3m1_app.bin
+APP_C3FW       := $(BUILD_DIR)/c3m1_app.c3fw
+BL_OUT_HEX     := $(BUILD_DIR)/c3m1_bootloader.hex
 
-ASFLAGS := $(MCU) $(DEBUG) -DDEBUG --specs=nano.specs
+SUBMAKE_FLAGS  := PREFIX="$(PREFIX)" OPT="$(OPT)" DEBUG="$(DEBUG)" DEBUG_LOG="$(DEBUG_LOG)"
 
-LDSCRIPT := STM32F103ZETX_FLASH.ld
-LDFLAGS  := $(MCU) -T$(LDSCRIPT) --specs=nosys.specs --specs=nano.specs \
-	-static -Wl,-Map=$(BUILD_DIR)/$(TARGET).map -Wl,--gc-sections \
-	-Wl,--no-warn-rwx-segments \
-	-Wl,--start-group -lc -lm -Wl,--end-group
-
-# Object & dependency lists
-OBJECTS := \
-	$(patsubst %.c,$(BUILD_DIR)/obj/%.o,$(C_SOURCES)) \
-	$(patsubst %.s,$(BUILD_DIR)/obj/%.o,$(ASM_SOURCES))
-DEPS := $(OBJECTS:.o=.d)
-
-.PHONY: all clean flash flash-stlink size
+.PHONY: all bootloader app pack size flash flash-stlink flash-app-stlink clean
 
 ifneq ($(MAKECMDGOALS),clean)
 _FW_VER_GEN := $(shell mkdir -p $(BUILD_DIR) && printf '/* Auto-generated by Makefile */\n\043ifndef C3M1_FW_VERSION_H\n\043define C3M1_FW_VERSION_H\n\043define FW_VERSION_STR    "%s"\n\043define FW_GIT_HASH_STR   "%s"\n\043define FW_BUILD_TIME_STR "%s"\n\043define FW_VER_MAJOR      %sU\n\043define FW_VER_MINOR      %sU\n\043define FW_VER_PATCH      %sU\n\043define FW_BUILD_YEAR     %sU\n\043define FW_BUILD_MON      %sU\n\043define FW_BUILD_DAY      %sU\n\043define FW_BUILD_HOUR     %sU\n\043define FW_BUILD_MIN      %sU\n\043define FW_BUILD_SEC      %sU\n\043endif\n' '$(FW_VERSION)' '$(FW_GIT_HASH)' '$(FW_BUILD_TIME)' '$(FW_VER_MAJOR)' '$(FW_VER_MINOR)' '$(FW_VER_PATCH)' '$(FW_BUILD_YEAR)' '$(FW_BUILD_MON)' '$(FW_BUILD_DAY)' '$(FW_BUILD_HOUR)' '$(FW_BUILD_MIN)' '$(FW_BUILD_SEC)' > $(FW_VER_HDR).tmp && (cmp -s $(FW_VER_HDR) $(FW_VER_HDR).tmp && rm -f $(FW_VER_HDR).tmp || mv $(FW_VER_HDR).tmp $(FW_VER_HDR)))
 endif
 
-all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET).bin size
+all: pack size
 
-$(BUILD_DIR)/obj/%.o: %.c Makefile
-	@mkdir -p $(dir $@)
-	$(CC) -c $(CFLAGS) -MMD -MP -MF"$(@:.o=.d)" $< -o $@
+bootloader:
+	$(MAKE) -C bootloader $(SUBMAKE_FLAGS)
 
-$(BUILD_DIR)/obj/%.o: %.s Makefile
-	@mkdir -p $(dir $@)
-	$(AS) -c $(ASFLAGS) -MMD -MP -MF"$(@:.o=.d)" $< -o $@
+app:
+	$(MAKE) -C app $(SUBMAKE_FLAGS)
 
-$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) $(LDSCRIPT) Makefile
-	@mkdir -p $(BUILD_DIR)
-	$(CC) $(OBJECTS) $(LDFLAGS) -o $@
+pack: bootloader app
+	@cp $(BL_HEX) $(BL_OUT_HEX)
+	$(PYTHON) scripts/c3m1_pack_fw.py \
+		--bl-bin $(BL_BIN) \
+		--app-bin $(APP_RAW_BIN) \
+		--out-app-bin $(APP_BIN) \
+		--out-app-hex $(APP_HEX) \
+		--out-c3fw $(APP_C3FW) \
+		--out-full-hex $(FULL_HEX) \
+		--out-full-bin $(FULL_BIN)
 
-$(BUILD_DIR)/$(TARGET).hex: $(BUILD_DIR)/$(TARGET).elf
-	$(OBJCOPY) -O ihex $< $@
+size: pack
+	@echo "=== C3M1 Dual-Partition Size Summary ==="
+	$(SIZE) $(BL_ELF) $(APP_ELF)
 
-$(BUILD_DIR)/$(TARGET).bin: $(BUILD_DIR)/$(TARGET).elf
-	$(OBJCOPY) -O binary -S $< $@
+flash: pack
+	openocd -f dap.cfg -c "program $(FULL_HEX) verify reset exit"
 
-size: $(BUILD_DIR)/$(TARGET).elf
-	$(SIZE) $<
+flash-stlink: pack
+	openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c "reset_config none; program $(FULL_HEX) verify reset exit"
 
-flash: $(BUILD_DIR)/$(TARGET).elf
-	openocd -f dap.cfg -c "program $< verify reset exit"
-
-flash-stlink: $(BUILD_DIR)/$(TARGET).hex
-	openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c "reset_config none; program $< verify reset exit"
+flash-app-stlink: pack
+	openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c "reset_config none; program $(APP_HEX) verify reset exit"
 
 clean:
 	rm -rf $(BUILD_DIR)
-
--include $(DEPS)

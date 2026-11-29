@@ -23,17 +23,38 @@ jobs:
           brew install --cask gcc-arm-embedded
           arm-none-eabi-gcc --version
 
-      - name: Build firmware
+      - name: Build dual-partition firmware
         run: |
           make clean
           make -j"$(sysctl -n hw.ncpu)"
 
+      - name: Verify partition safety invariants
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          for hex_path in [pathlib.Path("build/c3m1_full.hex"), pathlib.Path("build/c3m1_app.hex")]:
+              upper = 0
+              for line in hex_path.read_text().splitlines():
+                  if not line.startswith(":"):
+                      continue
+                  cnt = int(line[1:3], 16)
+                  off = int(line[3:7], 16)
+                  typ = int(line[7:9], 16)
+                  if typ == 4:
+                      upper = int(line[9:13], 16) << 16
+                  elif typ == 0 and cnt > 0:
+                      end = upper + off + cnt
+                      if end > 0x08070000:
+                          sys.exit(f"ERROR: {hex_path} touches ShutterCount region (end=0x{end:08X})")
+          print("Partition safety verified: 0 bytes >= 0x08070000")
+          PY
+
       - name: Record firmware size summary
         run: |
           {
-            echo "### C3M1 Firmware Build Size"
+            echo "### C3M1 Dual-Partition Firmware Build Size"
             echo '```text'
-            arm-none-eabi-size build/c3m1_camera.elf
+            arm-none-eabi-size build/bootloader/c3m1_bootloader.elf build/app/c3m1_app.elf
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -42,8 +63,13 @@ jobs:
         with:
           name: c3m1-firmware-${{ github.sha }}
           path: |
-            build/c3m1_camera.hex
-            build/c3m1_camera.bin
-            build/c3m1_camera.elf
-            build/c3m1_camera.map
+            build/c3m1_full.hex
+            build/c3m1_full.bin
+            build/c3m1_app.c3fw
+            build/c3m1_app.hex
+            build/c3m1_bootloader.hex
+            build/bootloader/c3m1_bootloader.elf
+            build/bootloader/c3m1_bootloader.map
+            build/app/c3m1_app.elf
+            build/app/c3m1_app.map
           retention-days: 14

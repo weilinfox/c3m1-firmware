@@ -300,3 +300,29 @@
   - **彻底隔离取景器与 1 ms 低延迟响应**：进入菜单时 AL422B FIFO 已锁停（`WEN=0`），取景主循环零额外代码且与 SDIO/RTT 完全解耦；联机界面以 `1 ms` 周期轮询 RTT 并实时在屏幕渲染 3 线安全提示、连接状态、最近命令、SD 容量、1 Hz 实时时钟/电量与文件传输进度条；同步支持 SD 卡热拔检测、活跃传输期间防自动休眠与低电保护。
   - **支持命令**：`ping`、`help`、`status`（固件版本/哈希、电池电压与百分比、取景统计、快门数、增益、WB、4 通道黑电平、SDIO 频率与剩余空间）、`time`、`sync YYYY-MM-DD HH:MM:SS`（同步时钟并立即落盘至 `c3m1.cfg`）、`log 0|1`（1 Hz 状态遥测流）、`ls [path]`（借用 `s_sd_io_buf` 放 `FILINFO` 零栈膨胀）、`get <path>`（1 KB 分块读取、流式计算 IEEE 802.3 `CRC32`、屏幕进度条 + LED1 闪烁，支持按 `ASA` 即时中止并安全关文件）。
 - **零依赖电脑端 CLI 与实机吞吐（`scripts/c3m1_swd.py`）**：纯 Python 标准库封装 `openocd` 原生 `rtt setup/start/server`（不发 `reset`/`halt`，默认 `1800 kHz` SWD 以兼容板载 `R11/R12 = 100Ω` 串阻），提供 `ping / status / time / sync-time / ls / get / pull / log / shell` 一键子命令（`pull` 支持单次连接批量拉取与 `--range` / `-r` / `--match` / `--skip-existing`）。ST-Link V2（`V2J31S7`）实机验收：单张 `368,768 B` DNG 拉取速率 **`75.9 KB/s`（~4.7 s）**、`54–97 KB` JPEG 速率 **`76–84 KB/s`**、10 文件 `2,213,812 B`（5×DNG + 5×JPG）批量连续拉取均速 **`74.1 KB/s`**，逐文件 IEEE CRC-32 校验 100% 通过，`ASA` 退出与菜单返回正常；详细用法见 [BUILD.md](../BUILD.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)。
+
+---
+
+## 6. 双分区 Bootloader + 共享驱动服务表（`C3BL` ABI）与 SD 卡免拆升级架构（`v0.2.0`）
+
+为解决日常更新固件需拆机/接 MicroUSB SWD 线的问题，并避免 Bootloader 与 App 重复编译 FatFs / SDIO / LCD / Flash 驱动浪费空间，自 `v0.2.0` 起 STM32F103ZET6（512 KB Flash / 64 KB SRAM）拆分为 **Bootloader（64 KB）+ 可升级 App（384 KB）+ 快门计数保护页（2 KB）** 三段布局：
+
+### 6.1 Flash 与 SRAM 物理分区图
+| 区域 | 起始地址 | 大小 | 用途与保护约束 |
+| :--- | :--- | :---: | :--- |
+| **Bootloader 分区** | `0x08000000` | `64 KB` | 启动校验、4X 救砖 UI、SD 卡 `.c3fw` 刷写器、共享只读驱动库；固定偏移 **`0x08000200`** 放置 `C3BL` 服务跳转表（`c3m1_bl_api_t`） |
+| **Updatable App 分区** | `0x08010000` | `384 KB` | 相机主程序（`SCB->VTOR = 0x08010000`）；固定偏移 **`0x08010200`** 嵌入 128 B `C3AP` 镜像头（含 `image_size` 与 IEEE `CRC-32`） |
+| **ShutterCount 保护区** | `0x08070000` | `2 KB`（保留至 `0x0807FFFF` 共 `64 KB`） | **永不擦除**：链接脚本、`c3m1_pack_fw.py`、CI 校验脚本与 Bootloader Flash 写入器四重硬锁 `< 0x08070000`，确保升级固件与整机烧录绝不丢失快门数 |
+| **Bootloader 常驻 SRAM** | `0x20000000` | `3,040 B` | 供共享驱动（`hsd`、`hdma_sdio`、`uwTick`、FatFs 驱动链表、LCD 设备状态等）常驻；实占 `~2,072 B`（零 `libc_nano` stdio 缓冲） |
+| **Reset 存活信箱** | `0x20000BE0` | `32 B` | `NOLOAD` 区间（`C3M1_MBOX_MAGIC` + 命令 + 校验和），供 App 菜单 `UPDATE FW` 触发 `NVIC_SystemReset()` 后通知 Bootloader 自动升级 |
+| **App SRAM / BL Scratch** | `0x20000C00` | `61 KB` | Bootloader 刷写阶段将 `FATFS` / `FIL` / `4 KB` 缓冲放于 `.bl_scratch`（`0x20000C00..`）；跳转至 App 后该 61 KB 连同 `_estack = 0x20010000` **100% 归还 App**（实余 `~15 KB` 栈余量） |
+
+### 6.2 共享驱动服务表（`shared/c3m1_bl_api.h`）
+- **仅共享冷路径与外设基础驱动**：FatFs R0.15a（FAT32/exFAT）、4-bit 24 MHz DMA2 SDIO、内部 Flash 磨损均衡快门计数（`stmflash`）、ST7789V3 初始化/休眠/基础绘图与点阵字库、以及共享 `uwTick`（`HAL_GetTick` / `HAL_IncTick` / `HAL_Delay`）。启动时 App 通过 `c3m1_app_init_bl_bridge()` 校验 `magic ("C3BL")`、`abi_major`、`table_size` 以及 `sizeof(FATFS/FIL/DIR/FILINFO)` 四项结构体尺寸，防止 ABI 漂移。
+- **零取景器性能回退**：App 独占 `OV7725`、AL422B FIFO、FSMC `DMA1_Channel2` 像素流、所有取景/解马赛克/畸变/峰值/JPEG/DNG 热循环，全部直连硬件寄存器并常驻 Flash ICode 总线，实测与单镜像版 `1X 76 ms / 4X 94 ms` 完全一致。
+
+### 6.3 两种 SD 卡升级入口与防变砖机制
+1. **菜单一键升级（常规路径）**：将发行包 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` → 菜单进入 `UPDATE FW` → App 预检电池（`>= 3.45 V`，SWD 供电 `< 2.0 V` 自动放行）与 64 B `C3FW` 包头校验和并显示版本确认框 → 按 `SHOT` 写信箱并软复位交由 Bootloader 执行升级。
+2. **开机按住 `4X`（`PF3`）物理救砖模式**：即使 App 意外损坏（或开机 CRC-32 校验失败），Bootloader 自动进入可视化救砖界面，插卡按 `SHOT` 即可从 `/CAYE_FW/c3m1_app.c3fw` 完整恢复（有效 App 状态下按 `ASA` 可直接返回正常开机）。
+3. **两遍先验后擦流程**：Bootloader 先整包流式校验 `C3FW` 的 `payload_crc32` 与内嵌 `C3AP` 的 `image_crc32`，确认 100% 完整且电池安全后才逐 2 KB 页擦写与逐半字回读校验，写完后重算整区 Flash CRC-32，成功则重命名为 `/CAYE_FW/c3m1_app.c3fw.done` 并自动跳转新固件。
+

@@ -36,6 +36,12 @@
 #include "../../BSP/EXTI/exti.h"
 #include "../../SYSTEM/delay/delay.h"
 #include "../../BSP/STMFLASH/stmflash.h"
+#if defined(C3M1_APP_BUILD)
+#include "c3m1_bl_api.h"
+void c3m1_app_init_bl_bridge(void);
+void c3m1_app_sync_bl_clock(uint32_t hclk_hz);
+void __attribute__((noreturn)) c3m1_app_reboot_to_sd_update(void);
+#endif
 
 /* ======================== Configuration ======================== */
 #define FLASH_SAVE_ADDR             0x08070000UL    /* ShutterCount persistent page */
@@ -371,7 +377,7 @@ static uint8_t sd_try_mount(void)
 #endif
         g_sd_ready = 1;
         sd_ensure_photo_dir();
-        C3M1_LOG("SD_Mounted: %s (%lu MB)\r\n", fs_str, (unsigned long)SD_TOTAL_SIZE_MB(&hsd));
+        C3M1_LOG("SD_Mounted: %s (%lu MB)\r\n", fs_str, (unsigned long)sd_get_total_mb());
         c3m1_cfg_status_t cst = c3m1_cfg_load(&g_cfg);
         if (cst == CFG_LOAD_IO_ERR)
         {
@@ -7052,6 +7058,9 @@ static void camera_take_photo(void)
 }
 
 static void swd_link_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+#if defined(C3M1_APP_BUILD)
+static void fw_update_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+#endif
 
 static void camera_open_menu(void)
 {
@@ -7089,6 +7098,11 @@ static void camera_open_menu(void)
         .get_cnt_slots_fn   = shutter_cnt_get_slots,
         .set_cnt_mode_fn    = shutter_cnt_set_mode,
         .run_swd_link_fn    = swd_link_run_modal,
+#if defined(C3M1_APP_BUILD)
+        .run_fw_update_fn   = fw_update_run_modal,
+#else
+        .run_fw_update_fn   = NULL,
+#endif
         .sd_ready           = (g_sd_ready && sd_card_is_present()) ? 1U : 0U,
         .sd_removed_in_menu = 0U,
         .woke_from_sleep    = 0U,
@@ -7296,6 +7310,9 @@ static void sysclk_restore_72mhz(void)
     HAL_ResumeTick();
     SystemClock_Config();
     delay_init(72);
+#if defined(C3M1_APP_BUILD)
+    c3m1_app_sync_bl_clock(72000000UL);
+#endif
 }
 
 /* Stage 1 (shallow breathing): HCLK = 1.000 MHz (HSI/8), TIM6 = 4,000 Hz (250 us exact) */
@@ -8773,6 +8790,186 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
     }
 }
 
+#if defined(C3M1_APP_BUILD)
+static void fw_upd_draw_msg_box(const char *title, const char *line1, const char *line2, uint16_t col)
+{
+    lcd_fill(0U, 0U, 319U, 23U, 0x0128U);
+    g_back_color = 0x0128U;
+    lcd_show_string(10U, 4U, 200U, 16U, 16U, "FIRMWARE UPDATE", WHITE);
+    lcd_fill(0U, 24U, 319U, 239U, BLACK);
+    lcd_draw_rectangle(18U, 64U, 301U, 168U, col);
+    lcd_draw_rectangle(19U, 65U, 300U, 167U, col);
+    g_back_color = BLACK;
+    if (title != NULL)
+    {
+        uint16_t w = (uint16_t)(strlen(title) * 8U);
+        lcd_show_string((uint16_t)((320U > w) ? ((320U - w) / 2U) : 24U), 82U, w, 16U, 16U, title, col);
+    }
+    if (line1 != NULL)
+    {
+        uint16_t w = (uint16_t)(strlen(line1) * 6U);
+        lcd_show_string((uint16_t)((320U > w) ? ((320U - w) / 2U) : 24U), 112U, w, 12U, 12U, line1, WHITE);
+    }
+    if (line2 != NULL)
+    {
+        uint16_t w = (uint16_t)(strlen(line2) * 6U);
+        lcd_show_string((uint16_t)((320U > w) ? ((320U - w) / 2U) : 24U), 134U, w, 12U, 12U, line2, GRAY);
+    }
+}
+
+static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+{
+    uint32_t t0 = HAL_GetTick();
+    while (key_any_top_button_pressed() && (HAL_GetTick() - t0) < 400UL)
+    {
+        delay_ms(10);
+    }
+    key_init_state();
+
+    if (!ctx->sd_ready || !sd_card_is_present())
+    {
+        fw_upd_draw_msg_box("NO SD CARD!", "INSERT SD CARD WITH", "/CAYE_FW/c3m1_app.c3fw", RED);
+        delay_ms(1500);
+        *last_act_tick = HAL_GetTick();
+        return;
+    }
+
+    g_bat_mv = adc_battery_get_mv();
+    if (g_bat_mv >= BAT_PRESENT_MIN_MV && g_bat_mv < C3M1_FW_MIN_BAT_MV)
+    {
+        char bmsg[32];
+        snprintf(bmsg, sizeof(bmsg), "CURRENT: %u.%02uV (NEED >= 3.45V)",
+                 (unsigned int)(g_bat_mv / 1000U), (unsigned int)((g_bat_mv % 1000U) / 10U));
+        fw_upd_draw_msg_box("LOW BATTERY!", bmsg, "CHARGE BATTERY BEFORE UPDATE", RED);
+        delay_ms(1600);
+        *last_act_tick = HAL_GetTick();
+        return;
+    }
+
+    FRESULT fr = f_open(&file, C3M1_FW_SD_PATH, FA_READ);
+    if (fr != FR_OK)
+    {
+        fw_upd_draw_msg_box("NO UPDATE FILE", "PUT PACKAGE AT:", "/CAYE_FW/c3m1_app.c3fw", ORANGE);
+        delay_ms(1600);
+        *last_act_tick = HAL_GetTick();
+        return;
+    }
+
+    c3m1_fw_pkg_hdr_t pkg;
+    UINT br = 0U;
+    uint64_t fsz = (uint64_t)f_size(&file);
+    fr = f_read(&file, &pkg, sizeof(pkg), &br);
+    f_close(&file);
+
+    uint8_t hdr_ok = 0U;
+    const char *err_sub = "CORRUPT HEADER OR SIZE";
+    if (fr == FR_OK && br == sizeof(pkg) &&
+        pkg.magic == C3M1_FW_PKG_MAGIC &&
+        pkg.pkg_version == C3M1_FW_PKG_VERSION &&
+        pkg.target_addr == C3M1_FLASH_APP_BASE &&
+        c3m1_crc32_calc(0UL, (const uint8_t *)&pkg, sizeof(pkg) - 4U) == pkg.hdr_crc32)
+    {
+        if (pkg.min_bl_abi_major != C3M1_BL_ABI_MAJOR || pkg.min_bl_abi_minor > C3M1_BL_ABI_MINOR)
+        {
+            err_sub = "BOOTLOADER ABI TOO OLD";
+        }
+        else if (pkg.payload_size >= (C3M1_APP_HDR_OFFSET + sizeof(c3m1_app_hdr_t)) &&
+                 pkg.payload_size <= C3M1_FLASH_APP_SIZE &&
+                 (pkg.payload_size & 3UL) == 0UL &&
+                 fsz == (uint64_t)sizeof(pkg) + (uint64_t)pkg.payload_size)
+        {
+            hdr_ok = 1U;
+        }
+    }
+
+    if (!hdr_ok)
+    {
+        fw_upd_draw_msg_box("INVALID .C3FW PKG", err_sub, "RE-DOWNLOAD & COPY AGAIN", RED);
+        delay_ms(1700);
+        *last_act_tick = HAL_GetTick();
+        return;
+    }
+
+    char pkg_ver[16];
+    char pkg_hash[16];
+    memcpy(pkg_ver, pkg.fw_version, sizeof(pkg_ver) - 1U);
+    pkg_ver[sizeof(pkg_ver) - 1U] = '\0';
+    memcpy(pkg_hash, pkg.git_hash, sizeof(pkg_hash) - 1U);
+    pkg_hash[sizeof(pkg_hash) - 1U] = '\0';
+
+    /* Confirmation screen */
+    lcd_fill(0U, 0U, 319U, 23U, 0x0128U);
+    g_back_color = 0x0128U;
+    lcd_show_string(10U, 4U, 200U, 16U, 16U, "FIRMWARE UPDATE", WHITE);
+    lcd_fill(0U, 24U, 319U, 239U, BLACK);
+    g_back_color = BLACK;
+
+    char line[48];
+    snprintf(line, sizeof(line), "CURRENT: %s (%s)", FW_VERSION_STR, FW_GIT_HASH_STR);
+    lcd_show_string(14U, 40U, 296U, 16U, 16U, line, GRAY);
+
+    snprintf(line, sizeof(line), "PACKAGE: %s (%s)", pkg_ver, pkg_hash);
+    lcd_show_string(14U, 66U, 296U, 16U, 16U, line, GREEN);
+
+    if (g_bat_mv < BAT_PRESENT_MIN_MV)
+    {
+        snprintf(line, sizeof(line), "SIZE   : %lu KB  BAT: USB/SWD",
+                 (unsigned long)((pkg.payload_size + 1023UL) / 1024UL));
+    }
+    else
+    {
+        snprintf(line, sizeof(line), "SIZE   : %lu KB  BAT: %u.%02uV",
+                 (unsigned long)((pkg.payload_size + 1023UL) / 1024UL),
+                 (unsigned int)(g_bat_mv / 1000U), (unsigned int)((g_bat_mv % 1000U) / 10U));
+    }
+    lcd_show_string(14U, 92U, 296U, 16U, 16U, line, WHITE);
+
+    lcd_draw_hline(12U, 122U, 296U, 0x4208U);
+    lcd_show_string(14U, 134U, 296U, 16U, 16U, "DO NOT POWER OFF!", YELLOW);
+    lcd_show_string(14U, 158U, 296U, 12U, 12U, "ShutterCount & SD photos are preserved.", GRAY);
+
+    lcd_fill(0U, 218U, 319U, 239U, BLACK);
+    lcd_draw_hline(0U, 218U, 320U, 0x4208U);
+    lcd_show_string(28U, 223U, 270U, 12U, 12U, "[SHOT] START UPDATE    [ASA] CANCEL", CYAN);
+
+    *last_act_tick = HAL_GetTick();
+    for (;;)
+    {
+        if (had_sd && !sd_card_is_present())
+        {
+            ctx->sd_removed_in_menu = 1U;
+            return;
+        }
+        if (c3m1_power_service_modal(last_act_tick))
+        {
+            ctx->woke_from_sleep = 1U;
+            return;
+        }
+        uint8_t evts = key_poll_events();
+        if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
+        {
+            *last_act_tick = HAL_GetTick();
+        }
+        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+        {
+            return;
+        }
+        if (evts & BTN_EVT_SHOT)
+        {
+            fw_upd_draw_msg_box("REBOOTING...", "HANDING OFF TO BOOTLOADER", "DO NOT REMOVE SD OR POWER", CYAN);
+            if (!battery_is_cutoff_low())
+            {
+                (void)c3m1_cfg_save(&g_cfg);
+            }
+            f_mount(NULL, "0:", 0);
+            delay_ms(200);
+            c3m1_app_reboot_to_sd_update();
+        }
+        delay_ms(10);
+    }
+}
+#endif /* C3M1_APP_BUILD */
+
 /* ======================== Main Entry ======================== */
 int main(void)
 {
@@ -8783,6 +8980,9 @@ int main(void)
     HAL_Init();
     SystemClock_Config();
     delay_init(72);
+#if defined(C3M1_APP_BUILD)
+    c3m1_app_init_bl_bridge();
+#endif
     c3m1_rtt_init();
 
     MX_GPIO_Init();

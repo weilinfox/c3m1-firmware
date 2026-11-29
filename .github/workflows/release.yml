@@ -34,19 +34,46 @@ jobs:
           brew install --cask gcc-arm-embedded
           arm-none-eabi-gcc --version
 
-      - name: Build firmware
+      - name: Build dual-partition firmware
         run: |
           make clean
-          make -j"$(sysctl -n hw.ncpu)"
+          make -j"$(sysctl -n hw.ncpu)" FW_VERSION="${TAG}"
+
+      - name: Verify partition safety invariants
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          for hex_path in [pathlib.Path("build/c3m1_full.hex"), pathlib.Path("build/c3m1_app.hex")]:
+              upper = 0
+              for line in hex_path.read_text().splitlines():
+                  if not line.startswith(":"):
+                      continue
+                  cnt = int(line[1:3], 16)
+                  off = int(line[3:7], 16)
+                  typ = int(line[7:9], 16)
+                  if typ == 4:
+                      upper = int(line[9:13], 16) << 16
+                  elif typ == 0 and cnt > 0:
+                      end = upper + off + cnt
+                      if end > 0x08070000:
+                          sys.exit(f"ERROR: {hex_path} touches ShutterCount region (end=0x{end:08X})")
+          print("Partition safety verified: 0 bytes >= 0x08070000")
+          PY
 
       - name: Package release assets and notes
         run: |
           mkdir -p dist
-          cp build/c3m1_camera.hex "dist/c3m1_camera_${TAG}.hex"
-          cp build/c3m1_camera.bin "dist/c3m1_camera_${TAG}.bin"
+          cp build/c3m1_full.hex "dist/c3m1_full_${TAG}.hex"
+          cp build/c3m1_full.bin "dist/c3m1_full_${TAG}.bin"
+          cp build/c3m1_app.c3fw "dist/c3m1_app_${TAG}.c3fw"
+          cp build/c3m1_bootloader.hex "dist/c3m1_bootloader_${TAG}.hex"
           (
             cd dist
-            shasum -a 256 "c3m1_camera_${TAG}.hex" "c3m1_camera_${TAG}.bin" > SHA256SUMS.txt
+            shasum -a 256 \
+              "c3m1_full_${TAG}.hex" \
+              "c3m1_full_${TAG}.bin" \
+              "c3m1_app_${TAG}.c3fw" \
+              "c3m1_bootloader_${TAG}.hex" > SHA256SUMS.txt
           )
 
           GCC_VER="$(arm-none-eabi-gcc --version | head -n 1)"
@@ -60,7 +87,7 @@ jobs:
             echo "- **编译器**：\`${GCC_VER}\`"
             echo "- **固件体积**："
             echo '```text'
-            arm-none-eabi-size build/c3m1_camera.elf
+            arm-none-eabi-size build/bootloader/c3m1_bootloader.elf build/app/c3m1_app.elf
             echo '```'
             echo "- **SHA-256 校验**："
             echo '```text'
@@ -73,8 +100,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ASSETS=(
-            "dist/c3m1_camera_${TAG}.hex"
-            "dist/c3m1_camera_${TAG}.bin"
+            "dist/c3m1_full_${TAG}.hex"
+            "dist/c3m1_full_${TAG}.bin"
+            "dist/c3m1_app_${TAG}.c3fw"
+            "dist/c3m1_bootloader_${TAG}.hex"
             "dist/SHA256SUMS.txt"
           )
 

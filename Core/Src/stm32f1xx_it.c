@@ -57,10 +57,15 @@
 /* USER CODE END 0 */
 
 /* External variables --------------------------------------------------------*/
+#if defined(C3M1_APP_BUILD)
+#include "c3m1_bl_api.h"
+#endif
 extern TIM_HandleTypeDef htim6;
 extern UART_HandleTypeDef huart1;
+#if !defined(C3M1_APP_BUILD)
 extern SD_HandleTypeDef hsd;
 extern DMA_HandleTypeDef hdma_sdio;
+#endif
 /* USER CODE BEGIN EV */
 
 /* USER CODE END EV */
@@ -260,7 +265,11 @@ void SDIO_IRQHandler(void)
   */
 void DMA2_Channel4_5_IRQHandler(void)
 {
+#if defined(C3M1_APP_BUILD)
+  C3M1_BL->sdio_dma_irq();
+#else
   HAL_DMA_IRQHandler(&hdma_sdio);
+#endif
 }
 
 /* USER CODE BEGIN 1 */

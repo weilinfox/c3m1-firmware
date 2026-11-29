@@ -183,6 +183,8 @@ void SystemInit (void)
   /* Configure the Vector Table location -------------------------------------*/
 #if defined(USER_VECT_TAB_ADDRESS)
   SCB->VTOR = VECT_TAB_BASE_ADDRESS | VECT_TAB_OFFSET; /* Vector Table Relocation in Internal SRAM. */
+#elif defined(C3M1_APP_BUILD)
+  SCB->VTOR = 0x08010000UL; /* C3M1 Updatable App vector table in Flash App partition */
 #endif /* USER_VECT_TAB_ADDRESS */
 }
 

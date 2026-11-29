@@ -573,6 +573,16 @@ uint8_t BSP_SD_WriteBlocks(uint32_t *pData, uint32_t WriteAddr, uint32_t NumOfBl
 
 /* USER CODE BEGIN 1 */
 
+uint8_t sd_get_status(void)
+{
+  return g_sd_sta;
+}
+
+uint32_t sd_get_total_mb(void)
+{
+  return (uint32_t)SD_TOTAL_SIZE_MB(&hsd);
+}
+
 uint8_t get_sd_card_info(HAL_SD_CardInfoTypeDef *cardinfo)
 {
   return (uint8_t)HAL_SD_GetCardInfo(&hsd, cardinfo);

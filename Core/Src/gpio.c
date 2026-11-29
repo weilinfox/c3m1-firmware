@@ -69,7 +69,12 @@ void MX_GPIO_Init(void)
 
   /* ---------------- OV7725 VSYNC EXTI (PA8 rising edge) ---------------- */
   GPIO_InitStruct.Pin = OV7725_VSYNC_Pin;
+#if defined(C3M1_BL_BUILD)
+  /* Bootloader never uses OV7725 VSYNC EXTI: keep plain input to avoid warm-reset EXTI race */
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+#else
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+#endif
   GPIO_InitStruct.Pull = GPIO_PULLDOWN;
   HAL_GPIO_Init(OV7725_VSYNC_GPIO_Port, &GPIO_InitStruct);
 
@@ -125,7 +130,9 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(SDOK_GPIO_Port, &GPIO_InitStruct);
 
+#if !defined(C3M1_BL_BUILD)
   /* EXTI interrupt init for OV7725 VSYNC */
   HAL_NVIC_SetPriority(EXTI9_5_IRQn, 0, 0);
   HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+#endif
 }

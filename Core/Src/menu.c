@@ -12,6 +12,9 @@
 #include "adc.h"
 #include "fw_version.h"
 #include "sdio.h"
+#if defined(C3M1_APP_BUILD)
+#include "c3m1_bl_api.h"
+#endif
 #include "../../BSP/KEY/key.h"
 #include "../../BSP/LCD/lcd.h"
 #include "../../SYSTEM/delay/delay.h"
@@ -62,6 +65,9 @@ enum
     MITEM_CNT_FORMAT,
     MITEM_DEBUG_INFO,
     MITEM_SD_INFO,
+#if defined(C3M1_APP_BUILD)
+    MITEM_FW_UPDATE,
+#endif
     MITEM_SWD_LINK,
     MITEM_EXIT,
     MITEM_COUNT
@@ -101,6 +107,9 @@ static const char *const s_item_labels[MITEM_COUNT] = {
     "COUNTER FMT",
     "DEBUG INFO",
     "SYSTEM INFO",
+#if defined(C3M1_APP_BUILD)
+    "UPDATE FW",
+#endif
     "SWD PC LINK",
     "EXIT MENU",
 };
@@ -304,6 +313,10 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
             return s_on_off_vals[c->debug_info & 1U];
         case MITEM_SD_INFO:
             return "VIEW >";
+#if defined(C3M1_APP_BUILD)
+        case MITEM_FW_UPDATE:
+            return "SD >";
+#endif
         case MITEM_SWD_LINK:
             return "OPEN >";
         case MITEM_EXIT:
@@ -484,7 +497,7 @@ static void menu_show_system_info(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
     if (ctx->sd_ready)
     {
         fs_str = (ctx->fs->fs_type <= FS_EXFAT) ? fs_names[ctx->fs->fs_type] : "UNK";
-        total_mb = (uint32_t)SD_TOTAL_SIZE_MB(&hsd);
+        total_mb = sd_get_total_mb();
         DWORD fre_clust = 0UL;
         FATFS *pfs      = NULL;
         if (f_getfree("0:", &fre_clust, &pfs) == FR_OK && pfs != NULL)
@@ -505,7 +518,7 @@ static void menu_show_system_info(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
     snprintf(line, sizeof(line), "FILESYSTEM : %s", fs_str);
     lcd_show_string(14, y, 296, 16, 16, line, ctx->sd_ready ? WHITE : ORANGE); y += 22U;
 
-    if (ctx->sd_ready || (g_sd_sta == 0U && ctx->is_sd_present_fn()))
+    if (ctx->sd_ready || (sd_get_status() == 0U && ctx->is_sd_present_fn()))
     {
         uint32_t div     = sdio_get_active_clkdiv();
         uint32_t mhz_x10 = (720U + (div + 2U) / 2U) / (div + 2U);
@@ -554,10 +567,18 @@ static void menu_show_system_info(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
     lcd_show_string(14, y, 296, 16, 16, line, YELLOW); y += 26U;
 
     snprintf(line, sizeof(line), "CFG: %s", C3M1_CFG_PATH);
-    lcd_show_string(14, y, 296, 12, 12, line, MENU_COL_DIM); y += 18U;
+    lcd_show_string(14, y, 296, 12, 12, line, MENU_COL_DIM); y += 16U;
 
     snprintf(line, sizeof(line), "FW : %s (%s)", FW_VERSION_STR, FW_GIT_HASH_STR);
     lcd_show_string(14, y, 296, 12, 12, line, CYAN);
+#if defined(C3M1_APP_BUILD)
+    y += 16U;
+    snprintf(line, sizeof(line), "BL : %.15s (ABI %u.%u)",
+             C3M1_BL->bl_version,
+             (unsigned int)C3M1_BL->abi_major,
+             (unsigned int)C3M1_BL->abi_minor);
+    lcd_show_string(14, y, 296, 12, 12, line, GREEN);
+#endif
 
     menu_draw_footer("INFO", CYAN);
 
@@ -1477,6 +1498,20 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     menu_draw_list(ctx, sel, scroll_top);
                     menu_draw_idle_footer(ctx);
                     break;
+
+#if defined(C3M1_APP_BUILD)
+                case MITEM_FW_UPDATE:
+                    if (ctx->run_fw_update_fn != NULL)
+                    {
+                        ctx->run_fw_update_fn(ctx, had_sd, &last_act_tick);
+                        if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
+                        last_dial = key_read_shutter_dial();
+                        menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:ESC");
+                        menu_draw_list(ctx, sel, scroll_top);
+                        menu_draw_idle_footer(ctx);
+                    }
+                    break;
+#endif
 
                 case MITEM_SWD_LINK:
                     if (ctx->run_swd_link_fn != NULL)
