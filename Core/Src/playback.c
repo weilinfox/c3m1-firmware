@@ -4159,9 +4159,9 @@ static void __attribute__((optimize("O2"))) jpg_1x_mcu_cb(void *user_ctx, uint16
     uint16_t w = jc->img_w;
     uint16_t h = jc->img_h;
 
-    /* Fast 2:1 strip-buffered DMA path for native 640x480 4:2:0 (16x16 -> 8 rows) & grayscale (8x8 -> 4 rows) */
+    /* Fast 2:1 strip-buffered DMA path for native 640x480 4:2:0 (16x16), 4:2:2 (16x8), & grayscale (8x8) */
     if (w == 640U && h == 480U &&
-        ((mw == 16U && mh == 16U) || (mw == 8U && mh == 8U)) &&
+        ((mw == 16U && mh == 16U) || (mw == 16U && mh == 8U) || (mw == 8U && mh == 8U)) &&
         jc->strip_buf != NULL)
     {
         uint16_t out_w = (uint16_t)(mw >> 1);

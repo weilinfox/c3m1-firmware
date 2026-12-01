@@ -579,8 +579,8 @@ static uint32_t camera_est_shot_kb(void)
     {
         return g_cfg.del_hdr_brk ? 704UL : (hdr_nf * 384UL + 672UL);
     }
-    uint32_t single_kb = (g_cfg.save_mode == C3M1_SAVE_DNG_JPG) ? 448UL
-                       : ((g_cfg.save_mode == C3M1_SAVE_JPG) ? 72UL : 384UL);
+    uint32_t single_kb = (g_cfg.save_mode == C3M1_SAVE_DNG_JPG) ? 560UL
+                       : ((g_cfg.save_mode == C3M1_SAVE_JPG) ? 176UL : 384UL);
     if (g_drive_mode == C3M1_DRIVE_AEB)
     {
         return 3UL * single_kb; /* 3 independent bracketed frames (no HDR merge) */
