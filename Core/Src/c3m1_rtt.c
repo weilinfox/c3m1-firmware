@@ -130,6 +130,16 @@ uint32_t c3m1_rtt_read(void *dst, uint32_t max_len)
     return total;
 }
 
+void c3m1_rtt_flush_rx(void)
+{
+    uint32_t wr = _SEGGER_RTT.aDown[0].WrOff;
+    if (wr < C3M1_RTT_DOWN_BUF_SIZE)
+    {
+        __DMB();
+        _SEGGER_RTT.aDown[0].RdOff = wr;
+    }
+}
+
 uint32_t c3m1_rtt_write_nonblock(const void *data, uint32_t len)
 {
     if (data == NULL || len == 0UL || len >= C3M1_RTT_UP_BUF_SIZE)

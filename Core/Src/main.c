@@ -8726,6 +8726,46 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
             return;
         }
 
+        /* Require normalized "0:/<non-empty-file>" before scanning path+3 for parent dirs */
+        size_t plen = strlen(path);
+        const char *slash = strrchr(path, '/');
+        if (plen < 4U || path[0] != '0' || path[1] != ':' || path[2] != '/' ||
+            slash == NULL || slash[1] == '\0')
+        {
+            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
+            return;
+        }
+
+        /* Reject target name colliding with sibling temp file (FAT case-insensitive "_swd.tmp") */
+        const char *name = slash + 1;
+        {
+            static const char k_tmp_name[] = "_swd.tmp";
+            size_t i = 0U;
+            while (name[i] != '\0' && k_tmp_name[i] != '\0')
+            {
+                char c = name[i];
+                if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+                if (c != k_tmp_name[i]) break;
+                i++;
+            }
+            if (name[i] == '\0' && k_tmp_name[i] == '\0')
+            {
+                c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
+                return;
+            }
+        }
+
+        /* Build sibling temporary path before modifying directory tree */
+        char tmp_path[88];
+        size_t dlen = (size_t)(slash - path);
+        if (dlen + 10U >= sizeof(tmp_path))
+        {
+            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
+            return;
+        }
+        memcpy(tmp_path, path, dlen);
+        memcpy(tmp_path + dlen, "/_swd.tmp", 10U);
+
         /* Auto-create parent directory chain (e.g. 0:/CAYE_FW) */
         for (char *s = path + 3; *s != '\0'; s++)
         {
@@ -8737,26 +8777,6 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
             }
         }
 
-        /* Write to sibling temporary file first, then atomically rename on CRC-32 match */
-        char tmp_path[88];
-        const char *slash = strrchr(path, '/');
-        if (slash != NULL)
-        {
-            size_t dlen = (size_t)(slash - path);
-            if (dlen + 10U >= sizeof(tmp_path))
-            {
-                c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
-                return;
-            }
-            memcpy(tmp_path, path, dlen);
-            memcpy(tmp_path + dlen, "/_swd.tmp", 10U);
-        }
-        else
-        {
-            snprintf(tmp_path, sizeof(tmp_path), "0:/_swd.tmp");
-        }
-
-        const char *name = (slash != NULL && slash[1] != '\0') ? (slash + 1) : path;
         char cdisp[32];
         snprintf(cdisp, sizeof(cdisp), "put %.24s", name);
         swd_ui_set_cmd(cdisp, CYAN);
@@ -8853,7 +8873,10 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
             }
         }
 
-        f_close(&file);
+        if (f_close(&file) != FR_OK)
+        {
+            ok = 0U;
+        }
         LED1(1);
         *st->last_act_tick   = HAL_GetTick();
         g_last_activity_tick = *st->last_act_tick;
@@ -8874,6 +8897,7 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
                 return;
             }
             (void)f_unlink(tmp_path);
+            c3m1_rtt_flush_rx();
             c3m1_rtt_printf_blocking(1000U, "ERR RENAME %d\n", (int)fr);
             swd_ui_set_state("RENAME ERR", RED);
             swd_ui_draw_progress(0UL, 0UL, NULL);
@@ -8881,6 +8905,7 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
         }
 
         (void)f_unlink(tmp_path);
+        c3m1_rtt_flush_rx();
         if (st->abort_exit)
         {
             (void)c3m1_rtt_printf_blocking(300U, "ERR ABORTED\n");
@@ -8897,6 +8922,7 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
             swd_ui_set_state("UPLOAD ERR", RED);
             swd_ui_draw_progress(0UL, 0UL, NULL);
         }
+        c3m1_rtt_flush_rx();
         return;
     }
 

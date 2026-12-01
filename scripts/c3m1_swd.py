@@ -535,7 +535,10 @@ def cmd_put(conn: RttConn, local_path: str, remote_path: str) -> int:
     print(file=sys.stderr)
     if not final.startswith("OK PUT CRC32="):
         raise RttError(f"Upload verification failed: {final}")
-    got_crc = int(final.split("=", 1)[1].strip(), 16)
+    try:
+        got_crc = int(final.split("=", 1)[1].strip(), 16)
+    except ValueError as exc:
+        raise RttError(f"Malformed PUT CRC32 reply: {final}") from exc
     if got_crc != exp_crc:
         raise RttError(f"CRC32 mismatch! local={exp_crc:08X} camera={got_crc:08X}")
     dt = max(0.001, time.monotonic() - t0)

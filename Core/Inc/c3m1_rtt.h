@@ -15,6 +15,7 @@
 void     c3m1_rtt_init(void);
 uint8_t  c3m1_rtt_has_data(void);
 uint32_t c3m1_rtt_read(void *dst, uint32_t max_len);
+void     c3m1_rtt_flush_rx(void);
 
 /* Non-blocking write (NO_BLOCK_SKIP: drops cleanly when no SWD host is attached) */
 uint32_t c3m1_rtt_write_nonblock(const void *data, uint32_t len);
