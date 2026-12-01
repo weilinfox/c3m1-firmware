@@ -16,7 +16,7 @@ ENTRY(Reset_Handler)
 _estack = 0x20010000;
 
 _Min_Heap_Size  = 0x200;
-_Min_Stack_Size = 0x1800; /* 6 KB guaranteed minimum stack */
+_Min_Stack_Size = 0x2000; /* 8 KB guaranteed minimum stack (covers ~7.5 KB AEB color-warp peak) */
 
 MEMORY
 {

@@ -954,26 +954,30 @@ static inline __attribute__((always_inline)) void color_cam12_to_srgb8_norm(
     int32_t peak = (rl > gl) ? rl : gl;
     if (bl > peak) peak = bl;
 
-    if (peak > 3072L)
+    if (__builtin_expect(peak > 3072L, 0))
     {
         int32_t lo = (rl < gl) ? rl : gl;
         if (bl < lo) lo = bl;
         int32_t med = rl + gl + bl - peak - lo;
 
         /* Soft Reinhard knee [3072..inf) -> [3072..4064): d / (d + 992) */
-        int32_t d     = peak - 3072L;
-        int32_t level = 3072L + (int32_t)(((uint32_t)d * 992UL) / (uint32_t)(d + 992L));
+        int32_t level;
         if (med >= 4000L)
         {
             level = 4064L;
         }
-        else if (med > 3072L)
+        else
         {
-            /* Boost shoulder smoothly toward 4064 as 2 channels enter clipping */
-            int32_t lift = ((4064L - level) * (med - 3072L)) >> 10;
-            level += lift;
+            int32_t d = peak - 3072L;
+            level = 3072L + (int32_t)(((uint32_t)d * 992UL) / (uint32_t)(d + 992L));
+            if (med > 3072L)
+            {
+                /* Boost shoulder smoothly toward 4064 as 2 channels enter clipping */
+                int32_t lift = ((4064L - level) * (med - 3072L)) >> 10;
+                level += lift;
+            }
+            if (level > 4064L) level = 4064L;
         }
-        if (level > 4064L) level = 4064L;
 
         /* Proportional scale preserves hue when only 1 channel (e.g. wb_b * B) exceeds 3072 */
         rl = (int32_t)(((uint32_t)rl * (uint32_t)level + ((uint32_t)peak >> 1)) / (uint32_t)peak);
@@ -1314,228 +1318,353 @@ static void jpeg_build_wb_luts(const uint16_t lin[256], const uint16_t bl4[4],
 }
 
 /*
- * Hamilton-Adams edge-directed 5x5 Green at integer GRBG site (x, y) in WHITE-BALANCED space:
- *   - Follows edge orientation (H vs V gradient + 2nd-derivative chroma term) so sharp catchlight
- *     and text edges do not bleed across orthogonal dark boundaries, while flat/diagonal regions
- *     retain full Malvar 5x5 acuity.
+ * Per-MCU source tile cache for white-balanced Hamilton-Adams 5x5 Green + median4 constant-hue warp:
+ *   - Exact max source span for a 16x16 MCU across distort in [-100..+100] is G=23x22, R=13x12, B=13x12.
+ *   - Precomputing G once per integer source pixel and (R-G)/(B-G) once per 2x2 chroma site eliminates
+ *     4x redundant 5x5 Green evaluations and 16x redundant median4 color-difference evaluations while
+ *     producing bit-identical results to per-pixel evaluation.
  */
-static inline __attribute__((always_inline)) int32_t bayer_ring_malvar_g12_wb(
-    int32_t x, int32_t y,
+#define WARP_TILE_G_W   24U
+#define WARP_TILE_G_H   23U
+#define WARP_TILE_C_W   14U
+#define WARP_TILE_C_H   13U
+
+typedef struct
+{
+    uint16_t sx_min, sx_max;
+    uint16_t sy_min, sy_max;
+    int32_t  ix_min, iy_min;
+    uint32_t ru_min, rv_min;
+    uint32_t bu_min, bv_min;
+    uint16_t g[WARP_TILE_G_H][WARP_TILE_G_W];
+    int16_t  dr[WARP_TILE_C_H][WARP_TILE_C_W];
+    uint16_t rv[WARP_TILE_C_H][WARP_TILE_C_W];
+    int16_t  db[WARP_TILE_C_H][WARP_TILE_C_W];
+    uint16_t bv[WARP_TILE_C_H][WARP_TILE_C_W];
+} warp_tile_t;
+
+static inline __attribute__((always_inline)) int32_t median4_i32(int32_t a, int32_t b, int32_t c, int32_t d)
+{
+    int32_t lo_h = (a < b) ? a : b;
+    int32_t hi_h = (a > b) ? a : b;
+    int32_t lo_v = (c < d) ? c : d;
+    int32_t hi_v = (c > d) ? c : d;
+    int32_t mid1 = (lo_h > lo_v) ? lo_h : lo_v;
+    int32_t mid2 = (hi_h < hi_v) ? hi_h : hi_v;
+    return (mid1 + mid2 + 1L) >> 1;
+}
+
+static void __attribute__((optimize("O2"))) warp_tile_precompute(
+    warp_tile_t *t,
+    uint16_t xtl, uint16_t ytl, uint16_t xtr, uint16_t ytr,
+    uint16_t xbl, uint16_t ybl, uint16_t xbr, uint16_t ybr,
     const uint8_t *const *ring_rows,
     const uint8_t *mod50)
 {
+    uint16_t sx_min = xtl, sx_max = xtl;
+    if (xtr < sx_min) sx_min = xtr; else if (xtr > sx_max) sx_max = xtr;
+    if (xbl < sx_min) sx_min = xbl; else if (xbl > sx_max) sx_max = xbl;
+    if (xbr < sx_min) sx_min = xbr; else if (xbr > sx_max) sx_max = xbr;
+
+    uint16_t sy_min = ytl, sy_max = ytl;
+    if (ytr < sy_min) sy_min = ytr; else if (ytr > sy_max) sy_max = ytr;
+    if (ybl < sy_min) sy_min = ybl; else if (ybl > sy_max) sy_max = ybl;
+    if (ybr < sy_min) sy_min = ybr; else if (ybr > sy_max) sy_max = ybr;
+
+    if (sx_max > (uint16_t)(639U << 4)) sx_max = (uint16_t)(639U << 4);
+    if (sy_max > (uint16_t)(479U << 4)) sy_max = (uint16_t)(479U << 4);
+    if (sx_min > sx_max) sx_min = sx_max;
+    if (sy_min > sy_max) sy_min = sy_max;
+
+    /* Couple defensive tile capacity bounds back into sx_max/sy_max so G/R/B tiles are strictly in-bounds */
+    uint32_t cap_sx = (((uint32_t)(sx_min >> 4) + (WARP_TILE_G_W - 2UL)) << 4) | 15UL;
+    uint32_t cap_sy = (((uint32_t)(sy_min >> 4) + (WARP_TILE_G_H - 2UL)) << 4) | 15UL;
+    if ((uint32_t)sx_max > cap_sx) sx_max = (uint16_t)cap_sx;
+    if ((uint32_t)sy_max > cap_sy) sy_max = (uint16_t)cap_sy;
+
+    t->sx_min = sx_min;
+    t->sx_max = sx_max;
+    t->sy_min = sy_min;
+    t->sy_max = sy_max;
+
     const uint16_t *const lg0 = s_wb_lut[0];
     const uint16_t *const lr  = s_wb_lut[1];
     const uint16_t *const lb  = s_wb_lut[2];
     const uint16_t *const lg1 = s_wb_lut[3];
-    const uint8_t even_y = (uint8_t)((y & 1L) == 0L);
 
-    if (((x + y) & 1L) == 0L)
+    /* 1. Precompute full-resolution Hamilton-Adams 5x5 Green tile (row pointers resolved once per row) */
+    int32_t ix_min = (int32_t)(sx_min >> 4);
+    int32_t ix_hi  = (int32_t)(sx_max >> 4) + 1L;
+    if ((ix_hi - ix_min + 1L) > (int32_t)WARP_TILE_G_W) ix_hi = ix_min + (int32_t)WARP_TILE_G_W - 1L;
+    int32_t ix_max = (ix_hi > 639L) ? 639L : ix_hi;
+
+    int32_t iy_min = (int32_t)(sy_min >> 4);
+    int32_t iy_hi  = (int32_t)(sy_max >> 4) + 1L;
+    if ((iy_hi - iy_min + 1L) > (int32_t)WARP_TILE_G_H) iy_hi = iy_min + (int32_t)WARP_TILE_G_H - 1L;
+    int32_t iy_max = (iy_hi > 479L) ? 479L : iy_hi;
+
+    t->ix_min = ix_min;
+    t->iy_min = iy_min;
+
+    for (int32_t y = iy_min; y <= iy_max; y++)
     {
-        return (int32_t)(even_y ? lg0[ring_rows[mod50[y]][x]] : lg1[ring_rows[mod50[y]][x]]);
+        int32_t ym  = (y > 0L)   ? (y - 1L) : 1L;
+        int32_t yp  = (y < 479L) ? (y + 1L) : 478L;
+        int32_t ym2 = (y > 1L)   ? (y - 2L) : (2L - y);
+        int32_t yp2 = (y < 478L) ? (y + 2L) : (956L - y);
+
+        const uint8_t *rc  = ring_rows[mod50[y]];
+        const uint8_t *rp  = ring_rows[mod50[ym]];
+        const uint8_t *rn  = ring_rows[mod50[yp]];
+        const uint8_t *rp2 = ring_rows[mod50[ym2]];
+        const uint8_t *rn2 = ring_rows[mod50[yp2]];
+
+        const uint8_t even_y  = (uint8_t)((y & 1L) == 0L);
+        const uint16_t *lc    = even_y ? lr  : lb;
+        const uint16_t *lgh   = even_y ? lg0 : lg1;
+        const uint16_t *lgv   = even_y ? lg1 : lg0;
+        uint16_t *dst_g       = t->g[y - iy_min];
+
+        for (int32_t x = ix_min; x <= ix_max; x++)
+        {
+            if (((x + y) & 1L) == 0L)
+            {
+                dst_g[x - ix_min] = lgh[rc[x]];
+                continue;
+            }
+
+            int32_t gl, gr, cl2, cr2;
+            if (__builtin_expect(x >= 2L && x <= 637L, 1))
+            {
+                gl  = (int32_t)lgh[rc[x - 1L]];
+                gr  = (int32_t)lgh[rc[x + 1L]];
+                cl2 = (int32_t)lc[rc[x - 2L]];
+                cr2 = (int32_t)lc[rc[x + 2L]];
+            }
+            else
+            {
+                int32_t xm  = (x > 0L)   ? (x - 1L) : 1L;
+                int32_t xp  = (x < 639L) ? (x + 1L) : 638L;
+                int32_t xm2 = (x > 1L)   ? (x - 2L) : (2L - x);
+                int32_t xp2 = (x < 638L) ? (x + 2L) : (1276L - x);
+                gl  = (int32_t)lgh[rc[xm]];
+                gr  = (int32_t)lgh[rc[xp]];
+                cl2 = (int32_t)lc[rc[xm2]];
+                cr2 = (int32_t)lc[rc[xp2]];
+            }
+
+            int32_t c_val = (int32_t)lc[rc[x]];
+            int32_t gt    = (int32_t)lgv[rp[x]];
+            int32_t gb    = (int32_t)lgv[rn[x]];
+            int32_t ct2   = (int32_t)lc[rp2[x]];
+            int32_t cb2   = (int32_t)lc[rn2[x]];
+
+            int32_t lap_h = (c_val << 1) - cl2 - cr2;
+            int32_t lap_v = (c_val << 1) - ct2 - cb2;
+            int32_t dh    = ((gl > gr) ? (gl - gr) : (gr - gl)) + ((lap_h < 0L) ? -lap_h : lap_h);
+            int32_t dv    = ((gt > gb) ? (gt - gb) : (gb - gt)) + ((lap_v < 0L) ? -lap_v : lap_v);
+
+            int32_t gv;
+            if ((dh + (dh >> 1)) < dv)
+            {
+                gv = (((gl + gr) << 1) + lap_h + 2L) >> 2;
+            }
+            else if ((dv + (dv >> 1)) < dh)
+            {
+                gv = (((gt + gb) << 1) + lap_v + 2L) >> 2;
+            }
+            else
+            {
+                gv = (4L * c_val + 2L * (gl + gr + gt + gb) - (cl2 + cr2 + ct2 + cb2) + 4L) >> 3;
+            }
+            if (gv < 0L)     gv = 0L;
+            if (gv > 16383L) gv = 16383L;
+            dst_g[x - ix_min] = (uint16_t)gv;
+        }
+        if (ix_hi > ix_max)
+        {
+            dst_g[ix_hi - ix_min] = dst_g[ix_max - ix_min];
+        }
+    }
+    if (iy_hi > iy_max)
+    {
+        memcpy(t->g[iy_hi - iy_min], t->g[iy_max - iy_min], (size_t)(ix_hi - ix_min + 1L) * sizeof(uint16_t));
     }
 
-    int32_t xm  = (x > 0L)   ? (x - 1L) : 1L;
-    int32_t xp  = (x < 639L) ? (x + 1L) : 638L;
-    int32_t xm2 = (x > 1L)   ? (x - 2L) : (2L - x);
-    int32_t xp2 = (x < 638L) ? (x + 2L) : (1276L - x);
+    /* 2. Precompute white-balanced (R_wb - G_wb_med4) & R_wb on 2x2 R grid: x = 2u+1 (1..639), y = 2v (0..478) */
+    uint32_t rx_q5_min = (sx_min > 16U) ? (uint32_t)(sx_min - 16U) : 0UL;
+    uint32_t rx_q5_max = (sx_max > 16U) ? (uint32_t)(sx_max - 16U) : 0UL;
+    uint32_t ru_min    = rx_q5_min >> 5;
+    uint32_t ru_hi     = (rx_q5_max >> 5) + 1UL;
+    if (ru_min > 319UL) ru_min = 319UL;
+    if ((ru_hi - ru_min + 1UL) > WARP_TILE_C_W) ru_hi = ru_min + WARP_TILE_C_W - 1UL;
+    uint32_t ru_max = (ru_hi > 319UL) ? 319UL : ru_hi;
 
-    int32_t ym  = (y > 0L)   ? (y - 1L) : 1L;
-    int32_t yp  = (y < 479L) ? (y + 1L) : 478L;
-    int32_t ym2 = (y > 1L)   ? (y - 2L) : (2L - y);
-    int32_t yp2 = (y < 478L) ? (y + 2L) : (956L - y);
+    uint32_t rv_min = (uint32_t)sy_min >> 5;
+    uint32_t rv_hi  = ((uint32_t)sy_max >> 5) + 1UL;
+    if (rv_min > 239UL) rv_min = 239UL;
+    if ((rv_hi - rv_min + 1UL) > WARP_TILE_C_H) rv_hi = rv_min + WARP_TILE_C_H - 1UL;
+    uint32_t rv_max = (rv_hi > 239UL) ? 239UL : rv_hi;
 
-    const uint8_t *rc  = ring_rows[mod50[y]];
-    const uint8_t *rp  = ring_rows[mod50[ym]];
-    const uint8_t *rn  = ring_rows[mod50[yp]];
-    const uint8_t *rp2 = ring_rows[mod50[ym2]];
-    const uint8_t *rn2 = ring_rows[mod50[yp2]];
+    t->ru_min = ru_min;
+    t->rv_min = rv_min;
 
-    /* On even y (R site): horizontal G neighbors are G0, vertical G neighbors are G1; vice versa on odd y (B site) */
-    const uint16_t *lc  = even_y ? lr  : lb;
-    const uint16_t *lgh = even_y ? lg0 : lg1;
-    const uint16_t *lgv = even_y ? lg1 : lg0;
-
-    int32_t c_val = (int32_t)lc[rc[x]];
-    int32_t gl    = (int32_t)lgh[rc[xm]];
-    int32_t gr    = (int32_t)lgh[rc[xp]];
-    int32_t gt    = (int32_t)lgv[rp[x]];
-    int32_t gb    = (int32_t)lgv[rn[x]];
-    int32_t cl2   = (int32_t)lc[rc[xm2]];
-    int32_t cr2   = (int32_t)lc[rc[xp2]];
-    int32_t ct2   = (int32_t)lc[rp2[x]];
-    int32_t cb2   = (int32_t)lc[rn2[x]];
-
-    int32_t lap_h = (c_val << 1) - cl2 - cr2;
-    int32_t lap_v = (c_val << 1) - ct2 - cb2;
-    int32_t dh    = ((gl > gr) ? (gl - gr) : (gr - gl)) + ((lap_h < 0L) ? -lap_h : lap_h);
-    int32_t dv    = ((gt > gb) ? (gt - gb) : (gb - gt)) + ((lap_v < 0L) ? -lap_v : lap_v);
-
-    int32_t gv;
-    if ((dh + (dh >> 1)) < dv)
+    for (uint32_t v = rv_min; v <= rv_max; v++)
     {
-        gv = (((gl + gr) << 1) + lap_h + 2L) >> 2;
+        int32_t y  = (int32_t)(v << 1);
+        int32_t ym = (y > 0L)   ? (y - 1L) : 1L;
+        int32_t yp = (y < 479L) ? (y + 1L) : 478L;
+        const uint8_t *rp = ring_rows[mod50[ym]];
+        const uint8_t *rc = ring_rows[mod50[y]];
+        const uint8_t *rn = ring_rows[mod50[yp]];
+        int16_t  *dst_dr  = t->dr[v - rv_min];
+        uint16_t *dst_rv  = t->rv[v - rv_min];
+
+        for (uint32_t u = ru_min; u <= ru_max; u++)
+        {
+            int32_t x  = (int32_t)((u << 1) + 1UL);
+            int32_t xp = (x < 639L) ? (x + 1L) : 638L;
+            int32_t cv = (int32_t)lr[rc[x]];
+            int32_t gv = median4_i32((int32_t)lg0[rc[x - 1L]], (int32_t)lg0[rc[xp]],
+                                     (int32_t)lg1[rp[x]],      (int32_t)lg1[rn[x]]);
+            dst_rv[u - ru_min] = (uint16_t)cv;
+            dst_dr[u - ru_min] = (int16_t)(cv - gv);
+        }
+        if (ru_hi > ru_max)
+        {
+            dst_rv[ru_hi - ru_min] = dst_rv[ru_max - ru_min];
+            dst_dr[ru_hi - ru_min] = dst_dr[ru_max - ru_min];
+        }
     }
-    else if ((dv + (dv >> 1)) < dh)
+    if (rv_hi > rv_max)
     {
-        gv = (((gt + gb) << 1) + lap_v + 2L) >> 2;
+        size_t n = (size_t)(ru_hi - ru_min + 1UL) * sizeof(uint16_t);
+        memcpy(t->rv[rv_hi - rv_min], t->rv[rv_max - rv_min], n);
+        memcpy(t->dr[rv_hi - rv_min], t->dr[rv_max - rv_min], n);
     }
-    else
+
+    /* 3. Precompute white-balanced (B_wb - G_wb_med4) & B_wb on 2x2 B grid: x = 2u (0..638), y = 2v+1 (1..479) */
+    uint32_t bu_min = (uint32_t)sx_min >> 5;
+    uint32_t bu_hi  = ((uint32_t)sx_max >> 5) + 1UL;
+    if (bu_min > 319UL) bu_min = 319UL;
+    if ((bu_hi - bu_min + 1UL) > WARP_TILE_C_W) bu_hi = bu_min + WARP_TILE_C_W - 1UL;
+    uint32_t bu_max = (bu_hi > 319UL) ? 319UL : bu_hi;
+
+    uint32_t by_q5_min = (sy_min > 16U) ? (uint32_t)(sy_min - 16U) : 0UL;
+    uint32_t by_q5_max = (sy_max > 16U) ? (uint32_t)(sy_max - 16U) : 0UL;
+    uint32_t bv_min    = by_q5_min >> 5;
+    uint32_t bv_hi     = (by_q5_max >> 5) + 1UL;
+    if (bv_min > 239UL) bv_min = 239UL;
+    if ((bv_hi - bv_min + 1UL) > WARP_TILE_C_H) bv_hi = bv_min + WARP_TILE_C_H - 1UL;
+    uint32_t bv_max = (bv_hi > 239UL) ? 239UL : bv_hi;
+
+    t->bu_min = bu_min;
+    t->bv_min = bv_min;
+
+    for (uint32_t v = bv_min; v <= bv_max; v++)
     {
-        gv = (4L * c_val + 2L * (gl + gr + gt + gb) - (cl2 + cr2 + ct2 + cb2) + 4L) >> 3;
+        int32_t y  = (int32_t)((v << 1) + 1UL);
+        int32_t ym = (y > 0L)   ? (y - 1L) : 1L;
+        int32_t yp = (y < 479L) ? (y + 1L) : 478L;
+        const uint8_t *rp = ring_rows[mod50[ym]];
+        const uint8_t *rc = ring_rows[mod50[y]];
+        const uint8_t *rn = ring_rows[mod50[yp]];
+        int16_t  *dst_db  = t->db[v - bv_min];
+        uint16_t *dst_bv  = t->bv[v - bv_min];
+
+        for (uint32_t u = bu_min; u <= bu_max; u++)
+        {
+            int32_t x  = (int32_t)(u << 1);
+            int32_t xm = (x > 0L) ? (x - 1L) : 1L;
+            int32_t cv = (int32_t)lb[rc[x]];
+            int32_t gv = median4_i32((int32_t)lg1[rc[xm]], (int32_t)lg1[rc[x + 1L]],
+                                     (int32_t)lg0[rp[x]],  (int32_t)lg0[rn[x]]);
+            dst_bv[u - bu_min] = (uint16_t)cv;
+            dst_db[u - bu_min] = (int16_t)(cv - gv);
+        }
+        if (bu_hi > bu_max)
+        {
+            dst_bv[bu_hi - bu_min] = dst_bv[bu_max - bu_min];
+            dst_db[bu_hi - bu_min] = dst_db[bu_max - bu_min];
+        }
     }
-    if (gv < 0L)     gv = 0L;
-    if (gv > 16383L) gv = 16383L;
-    return gv;
+    if (bv_hi > bv_max)
+    {
+        size_t n = (size_t)(bu_hi - bu_min + 1UL) * sizeof(uint16_t);
+        memcpy(t->bv[bv_hi - bv_min], t->bv[bv_max - bv_min], n);
+        memcpy(t->db[bv_hi - bv_min], t->db[bv_max - bv_min], n);
+    }
 }
 
-/* Edge-directed + outlier-trimmed WHITE-BALANCED color-difference (C_wb - G_wb_dir): prevents bright catchlights & 2D corners bleeding cyan into dark edges */
-static inline __attribute__((always_inline)) int32_t bayer_row_cdiff12_wb(
-    int32_t x,
-    const uint8_t *rp, const uint8_t *rc, const uint8_t *rn,
-    const uint16_t *lc, const uint16_t *lgh, const uint16_t *lgv)
+/* Branchless bilinear lookup from edge-padded per-MCU warp tile (0 border branches, bit-exact) */
+static inline __attribute__((always_inline)) void warp_tile_sample_wb12(
+    const warp_tile_t *t,
+    uint16_t sx_q4, uint16_t sy_q4,
+    uint16_t *out_r, uint16_t *out_g, uint16_t *out_b)
 {
-    int32_t xm = (x > 0L)   ? (x - 1L) : 1L;
-    int32_t xp = (x < 639L) ? (x + 1L) : 638L;
-    int32_t cv = (int32_t)lc[rc[x]];
-    int32_t gl = (int32_t)lgh[rc[xm]];
-    int32_t gr = (int32_t)lgh[rc[xp]];
-    int32_t gt = (int32_t)lgv[rp[x]];
-    int32_t gb = (int32_t)lgv[rn[x]];
+    if (__builtin_expect(sx_q4 < t->sx_min, 0)) sx_q4 = t->sx_min;
+    else if (__builtin_expect(sx_q4 > t->sx_max, 0)) sx_q4 = t->sx_max;
+    if (__builtin_expect(sy_q4 < t->sy_min, 0)) sy_q4 = t->sy_min;
+    else if (__builtin_expect(sy_q4 > t->sy_max, 0)) sy_q4 = t->sy_max;
 
-    /*
-     * 4-neighbor trimmed mean (median4 = (sum - max4 - min4) / 2):
-     *   - Automatically discards any single bright catchlight or dark pupil neighbor along H, V, or 2D corner edges
-     *   - In flat/smooth regions, rejects single-pixel noise better than isotropic mean (zero branches, zero divides)
-     */
-    int32_t lo_h = (gl < gr) ? gl : gr;
-    int32_t hi_h = (gl > gr) ? gl : gr;
-    int32_t lo_v = (gt < gb) ? gt : gb;
-    int32_t hi_v = (gt > gb) ? gt : gb;
-    int32_t mid1 = (lo_h > lo_v) ? lo_h : lo_v;
-    int32_t mid2 = (hi_h < hi_v) ? hi_h : hi_v;
-    int32_t gv   = (mid1 + mid2 + 1L) >> 1;
-    return cv - gv;
-}
-
-static inline __attribute__((always_inline)) int32_t bayer_bilinear_cdiff_pair_wb(
-    int32_t x0, int32_t x1, int32_t y0, int32_t y1,
-    uint32_t fx, uint32_t fy,
-    const uint8_t *const *ring_rows,
-    const uint8_t *mod50,
-    const uint16_t *lc, const uint16_t *lgh, const uint16_t *lgv,
-    int32_t *out_min, int32_t *out_max)
-{
-    int32_t y0m = (y0 > 0L)   ? (y0 - 1L) : 1L;
-    int32_t y0p = (y0 < 479L) ? (y0 + 1L) : 478L;
-    const uint8_t *r0p = ring_rows[mod50[y0m]];
-    const uint8_t *r0c = ring_rows[mod50[y0]];
-    const uint8_t *r0n = ring_rows[mod50[y0p]];
-    int32_t d00 = bayer_row_cdiff12_wb(x0, r0p, r0c, r0n, lc, lgh, lgv);
-    int32_t d10 = bayer_row_cdiff12_wb(x1, r0p, r0c, r0n, lc, lgh, lgv);
-    int32_t dt  = (int32_t)(32UL - fx) * d00 + (int32_t)fx * d10;
-
-    int32_t y1m = (y1 > 0L)   ? (y1 - 1L) : 1L;
-    int32_t y1p = (y1 < 479L) ? (y1 + 1L) : 478L;
-    const uint8_t *r1p = ring_rows[mod50[y1m]];
-    const uint8_t *r1c = ring_rows[mod50[y1]];
-    const uint8_t *r1n = ring_rows[mod50[y1p]];
-    int32_t d01 = bayer_row_cdiff12_wb(x0, r1p, r1c, r1n, lc, lgh, lgv);
-    int32_t d11 = bayer_row_cdiff12_wb(x1, r1p, r1c, r1n, lc, lgh, lgv);
-    int32_t db  = (int32_t)(32UL - fx) * d01 + (int32_t)fx * d11;
-
-    /* Local 2x2 same-channel bounds prevent constant-hue undershoot/overshoot at sharp 2D corners */
-    int32_t c00 = (int32_t)lc[r0c[x0]];
-    int32_t c10 = (int32_t)lc[r0c[x1]];
-    int32_t c01 = (int32_t)lc[r1c[x0]];
-    int32_t c11 = (int32_t)lc[r1c[x1]];
-    int32_t mn  = (c00 < c10) ? c00 : c10;
-    int32_t mx  = (c00 > c10) ? c00 : c10;
-    if (c01 < mn) mn = c01; else if (c01 > mx) mx = c01;
-    if (c11 < mn) mn = c11; else if (c11 > mx) mx = c11;
-    *out_min = mn;
-    *out_max = mx;
-
-    return ((int32_t)(32UL - fy) * dt + (int32_t)fy * db + 512L) >> 10;
-}
-
-/*
- * High-acuity white-balanced Green-guided constant-hue Bayer warp sampler (GRBG):
- *   - Outputs ALREADY white-balanced, BlackLevel-subtracted 12-bit linear (r_wb, g_wb, b_wb) in [0..4064].
- *   - Because (R_wb - G_wb) and (B_wb - G_wb) are identically 0 on neutral edges and clipped highlights,
- *     point catchlights remain pure white with zero yellow/cyan color fringing.
- */
-static void __attribute__((noinline, optimize("O2"))) bayer_ring_sample_wb12(uint16_t sx_q4, uint16_t sy_q4,
-                                                const uint8_t *const *ring_rows,
-                                                const uint8_t *mod50,
-                                                uint16_t *out_r, uint16_t *out_g, uint16_t *out_b)
-{
-    /* ---- Full-resolution 1.0-px Malvar Green bilinear (white-balanced) ---- */
-    int32_t  ix0 = (int32_t)(sx_q4 >> 4);
+    /* 1. Full-res white-balanced Green bilinear (edge-padded so [gx0+1]/[gy0+1] always valid) */
+    uint32_t gx0 = (uint32_t)((int32_t)(sx_q4 >> 4) - t->ix_min);
     uint32_t fx  = (uint32_t)(sx_q4 & 15U);
-    int32_t  iy0 = (int32_t)(sy_q4 >> 4);
+    uint32_t gy0 = (uint32_t)((int32_t)(sy_q4 >> 4) - t->iy_min);
     uint32_t fy  = (uint32_t)(sy_q4 & 15U);
-    if (ix0 > 639L) { ix0 = 639L; fx = 0UL; }
-    if (iy0 > 479L) { iy0 = 479L; fy = 0UL; }
-    int32_t ix1 = (ix0 < 639L) ? (ix0 + 1L) : 639L;
-    int32_t iy1 = (iy0 < 479L) ? (iy0 + 1L) : 479L;
 
-    int32_t g00 = bayer_ring_malvar_g12_wb(ix0, iy0, ring_rows, mod50);
-    int32_t g10 = bayer_ring_malvar_g12_wb(ix1, iy0, ring_rows, mod50);
-    int32_t g01 = bayer_ring_malvar_g12_wb(ix0, iy1, ring_rows, mod50);
-    int32_t g11 = bayer_ring_malvar_g12_wb(ix1, iy1, ring_rows, mod50);
-
-    int32_t g_top = (int32_t)(16UL - fx) * g00 + (int32_t)fx * g10;
-    int32_t g_bot = (int32_t)(16UL - fx) * g01 + (int32_t)fx * g11;
+    const uint16_t *gr0 = t->g[gy0] + gx0;
+    const uint16_t *gr1 = t->g[gy0 + 1UL] + gx0;
+    int32_t g_top = (int32_t)(16UL - fx) * (int32_t)gr0[0] + (int32_t)fx * (int32_t)gr0[1];
+    int32_t g_bot = (int32_t)(16UL - fx) * (int32_t)gr1[0] + (int32_t)fx * (int32_t)gr1[1];
     int32_t g12   = ((int32_t)(16UL - fy) * g_top + (int32_t)fy * g_bot + 128L) >> 8;
 
-    /* ---- Smooth white-balanced (R_wb - G_wb): x = 2u + 1 (1..639), y = 2v (0..478) ---- */
+    /* 2. Bilinear (R_wb - G_wb) + local 2x2 R_wb bounds (bounds already in [0..16383]) */
     uint32_t rx_q5 = (sx_q4 > 16U) ? (uint32_t)(sx_q4 - 16U) : 0UL;
-    uint32_t ru0   = rx_q5 >> 5;
+    uint32_t rx0   = (rx_q5 >> 5) - t->ru_min;
     uint32_t rfx   = rx_q5 & 31UL;
-    if (ru0 > 319UL) { ru0 = 319UL; rfx = 0UL; }
-    int32_t rx0 = (int32_t)((ru0 << 1) + 1UL);
-    int32_t rx1 = (ru0 < 319UL) ? (rx0 + 2L) : rx0;
+    uint32_t ry0   = ((uint32_t)sy_q4 >> 5) - t->rv_min;
+    uint32_t rfy   = (uint32_t)sy_q4 & 31UL;
 
-    uint32_t rv0 = (uint32_t)sy_q4 >> 5;
-    uint32_t rfy = (uint32_t)sy_q4 & 31UL;
-    if (rv0 > 239UL) { rv0 = 239UL; rfy = 0UL; }
-    int32_t ry0 = (int32_t)(rv0 << 1);
-    int32_t ry1 = (rv0 < 239UL) ? (ry0 + 2L) : ry0;
+    const int16_t *drr0 = t->dr[ry0] + rx0;
+    const int16_t *drr1 = t->dr[ry0 + 1UL] + rx0;
+    int32_t dt_r = (int32_t)(32UL - rfx) * (int32_t)drr0[0] + (int32_t)rfx * (int32_t)drr0[1];
+    int32_t db_r = (int32_t)(32UL - rfx) * (int32_t)drr1[0] + (int32_t)rfx * (int32_t)drr1[1];
+    int32_t r12  = g12 + (((int32_t)(32UL - rfy) * dt_r + (int32_t)rfy * db_r + 512L) >> 10);
 
-    int32_t r_min, r_max;
-    int32_t dr12 = bayer_bilinear_cdiff_pair_wb(rx0, rx1, ry0, ry1, rfx, rfy,
-                                                ring_rows, mod50,
-                                                s_wb_lut[1], s_wb_lut[0], s_wb_lut[3],
-                                                &r_min, &r_max);
-
-    /* ---- Smooth white-balanced (B_wb - G_wb): x = 2u (0..638), y = 2v + 1 (1..479) ---- */
-    uint32_t bu0 = (uint32_t)sx_q4 >> 5;
-    uint32_t bfx = (uint32_t)sx_q4 & 31UL;
-    if (bu0 > 319UL) { bu0 = 319UL; bfx = 0UL; }
-    int32_t bx0 = (int32_t)(bu0 << 1);
-    int32_t bx1 = (bu0 < 319UL) ? (bx0 + 2L) : bx0;
-
-    uint32_t by_q5 = (sy_q4 > 16U) ? (uint32_t)(sy_q4 - 16U) : 0UL;
-    uint32_t bv0   = by_q5 >> 5;
-    uint32_t bfy   = by_q5 & 31UL;
-    if (bv0 > 239UL) { bv0 = 239UL; bfy = 0UL; }
-    int32_t by0 = (int32_t)((bv0 << 1) + 1UL);
-    int32_t by1 = (bv0 < 239UL) ? (by0 + 2L) : by0;
-
-    int32_t b_min, b_max;
-    int32_t db12 = bayer_bilinear_cdiff_pair_wb(bx0, bx1, by0, by1, bfx, bfy,
-                                                ring_rows, mod50,
-                                                s_wb_lut[2], s_wb_lut[3], s_wb_lut[0],
-                                                &b_min, &b_max);
-
-    int32_t r12 = g12 + dr12;
-    int32_t b12 = g12 + db12;
+    const uint16_t *rvr0 = t->rv[ry0] + rx0;
+    const uint16_t *rvr1 = t->rv[ry0 + 1UL] + rx0;
+    int32_t c00 = (int32_t)rvr0[0], c10 = (int32_t)rvr0[1];
+    int32_t c01 = (int32_t)rvr1[0], c11 = (int32_t)rvr1[1];
+    int32_t r_min = (c00 < c10) ? c00 : c10;
+    int32_t r_max = (c00 > c10) ? c00 : c10;
+    if (c01 < r_min) r_min = c01; else if (c01 > r_max) r_max = c01;
+    if (c11 < r_min) r_min = c11; else if (c11 > r_max) r_max = c11;
     if (r12 < r_min) r12 = r_min; else if (r12 > r_max) r12 = r_max;
+
+    /* 3. Bilinear (B_wb - G_wb) + local 2x2 B_wb bounds */
+    uint32_t bx0   = ((uint32_t)sx_q4 >> 5) - t->bu_min;
+    uint32_t bfx   = (uint32_t)sx_q4 & 31UL;
+    uint32_t by_q5 = (sy_q4 > 16U) ? (uint32_t)(sy_q4 - 16U) : 0UL;
+    uint32_t by0   = (by_q5 >> 5) - t->bv_min;
+    uint32_t bfy   = by_q5 & 31UL;
+
+    const int16_t *dbr0 = t->db[by0] + bx0;
+    const int16_t *dbr1 = t->db[by0 + 1UL] + bx0;
+    int32_t dt_b = (int32_t)(32UL - bfx) * (int32_t)dbr0[0] + (int32_t)bfx * (int32_t)dbr0[1];
+    int32_t db_b = (int32_t)(32UL - bfx) * (int32_t)dbr1[0] + (int32_t)bfx * (int32_t)dbr1[1];
+    int32_t b12  = g12 + (((int32_t)(32UL - bfy) * dt_b + (int32_t)bfy * db_b + 512L) >> 10);
+
+    const uint16_t *bvr0 = t->bv[by0] + bx0;
+    const uint16_t *bvr1 = t->bv[by0 + 1UL] + bx0;
+    int32_t b00 = (int32_t)bvr0[0], b10 = (int32_t)bvr0[1];
+    int32_t b01 = (int32_t)bvr1[0], b11 = (int32_t)bvr1[1];
+    int32_t b_min = (b00 < b10) ? b00 : b10;
+    int32_t b_max = (b00 > b10) ? b00 : b10;
+    if (b01 < b_min) b_min = b01; else if (b01 > b_max) b_max = b01;
+    if (b11 < b_min) b_min = b11; else if (b11 > b_max) b_max = b11;
     if (b12 < b_min) b12 = b_min; else if (b12 > b_max) b12 = b_max;
-    if (r12 < 0L) r12 = 0L; else if (r12 > 16383L) r12 = 16383L;
-    if (g12 < 0L) g12 = 0L; else if (g12 > 16383L) g12 = 16383L;
-    if (b12 < 0L) b12 = 0L; else if (b12 > 16383L) b12 = 16383L;
+
     *out_r = (uint16_t)r12;
     *out_g = (uint16_t)g12;
     *out_b = (uint16_t)b12;
@@ -2215,6 +2344,58 @@ static void jpeg_bw_nr_tone_and_encode(jstream_t *js,
                  prev_dc_y, nr->dct_tau_y);
 }
 
+/* Noinline leaf helper so warp_tile_t (2.5 KB) never overlaps encode_block / FatFs stack */
+static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_blk_gray(
+    uint16_t sx00, uint16_t sy00, uint16_t sx10, uint16_t sy10,
+    uint16_t sx01, uint16_t sy01, uint16_t sx11, uint16_t sy11,
+    uint32_t gq8, uint8_t cmode, const uint8_t *srgb,
+    int8_t y_blk[8][8])
+{
+    warp_tile_t tile;
+    warp_tile_precompute(&tile, sx00, sy00, sx10, sy10, sx01, sy01, sx11, sy11, s_ring_rows, s_mod50);
+
+    /* Multiply by 1/7 in Q15 (4681/32768) to avoid hardware division */
+    const int32_t dlx = (((int32_t)sx01 - (int32_t)sx00) * 4681L) >> 7;
+    const int32_t dly = (((int32_t)sy01 - (int32_t)sy00) * 4681L) >> 7;
+    const int32_t drx = (((int32_t)sx11 - (int32_t)sx10) * 4681L) >> 7;
+    const int32_t dry = (((int32_t)sy11 - (int32_t)sy10) * 4681L) >> 7;
+
+    int32_t clx = (int32_t)sx00 << 8;
+    int32_t cly = (int32_t)sy00 << 8;
+    int32_t crx = (int32_t)sx10 << 8;
+    int32_t cry = (int32_t)sy10 << 8;
+    for (uint8_t dy = 0U; dy < 8U; dy++)
+    {
+        int32_t dsx = ((crx - clx) * 4681L) >> 15;
+        int32_t dsy = ((cry - cly) * 4681L) >> 15;
+        int32_t csx = clx + 128L;
+        int32_t csy = cly + 128L;
+        clx += dlx; cly += dly; crx += drx; cry += dry;
+
+        for (uint8_t dx = 0U; dx < 8U; dx++)
+        {
+            uint16_t sx_q4 = (uint16_t)((uint32_t)csx >> 8);
+            uint16_t sy_q4 = (uint16_t)((uint32_t)csy >> 8);
+            csx += dsx;
+            csy += dsy;
+
+            uint16_t rl, gl, bl;
+            warp_tile_sample_wb12(&tile, sx_q4, sy_q4, &rl, &gl, &bl);
+            if (gq8 > 257UL)
+            {
+                uint32_t rr = ((uint32_t)rl * gq8 + 128UL) >> 8;
+                uint32_t gg = ((uint32_t)gl * gq8 + 128UL) >> 8;
+                uint32_t bb = ((uint32_t)bl * gq8 + 128UL) >> 8;
+                rl = (rr > 4064UL) ? 4064U : (uint16_t)rr;
+                gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
+                bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
+            }
+            uint8_t y8 = color_bw_cam12_to_y8_norm(rl, gl, bl, 256U, 256U, 256U, cmode, srgb);
+            y_blk[dy][dx] = (int8_t)((int32_t)y8 - 128);
+        }
+    }
+}
+
 /* Streaming true Grayscale Baseline JPEG (Nf=1, 1x1 8x8 MCU, skips CCM & Cb/Cr, noinline stack sibling) */
 static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_gray(
     const c3m1_jpeg_ctx_t *ctx,
@@ -2315,47 +2496,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                     gq8 = c3m1_lens_vig_gain_q8(mx, my, vig_scale);
                 }
 
-                /* Multiply by 1/7 in Q15 (4681/32768) to avoid hardware division */
-                const int32_t lx0 = (int32_t)sx00 << 8;
-                const int32_t ly0 = (int32_t)sy00 << 8;
-                const int32_t rx0 = (int32_t)sx10 << 8;
-                const int32_t ry0 = (int32_t)sy10 << 8;
-                const int32_t dlx = (((int32_t)sx01 - (int32_t)sx00) * 4681L) >> 7;
-                const int32_t dly = (((int32_t)sy01 - (int32_t)sy00) * 4681L) >> 7;
-                const int32_t drx = (((int32_t)sx11 - (int32_t)sx10) * 4681L) >> 7;
-                const int32_t dry = (((int32_t)sy11 - (int32_t)sy10) * 4681L) >> 7;
-
-                int32_t clx = lx0, cly = ly0, crx = rx0, cry = ry0;
-                for (uint8_t dy = 0U; dy < 8U; dy++)
-                {
-                    int32_t dsx = ((crx - clx) * 4681L) >> 15;
-                    int32_t dsy = ((cry - cly) * 4681L) >> 15;
-                    int32_t csx = clx + 128L;
-                    int32_t csy = cly + 128L;
-                    clx += dlx; cly += dly; crx += drx; cry += dry;
-
-                    for (uint8_t dx = 0U; dx < 8U; dx++)
-                    {
-                        uint16_t sx_q4 = (uint16_t)((uint32_t)csx >> 8);
-                        uint16_t sy_q4 = (uint16_t)((uint32_t)csy >> 8);
-                        csx += dsx;
-                        csy += dsy;
-
-                        uint16_t rl, gl, bl;
-                        bayer_ring_sample_wb12(sx_q4, sy_q4, s_ring_rows, s_mod50, &rl, &gl, &bl);
-                        if (gq8 > 257UL)
-                        {
-                            uint32_t rr = ((uint32_t)rl * gq8 + 128UL) >> 8;
-                            uint32_t gg = ((uint32_t)gl * gq8 + 128UL) >> 8;
-                            uint32_t bb = ((uint32_t)bl * gq8 + 128UL) >> 8;
-                            rl = (rr > 4064UL) ? 4064U : (uint16_t)rr;
-                            gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
-                            bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
-                        }
-                        uint8_t y8 = color_bw_cam12_to_y8_norm(rl, gl, bl, 256U, 256U, 256U, cmode, srgb);
-                        y_blk[dy][dx] = (int8_t)((int32_t)y8 - 128);
-                    }
-                }
+                jpeg_warp_fill_blk_gray(sx00, sy00, sx10, sy10, sx01, sy01, sx11, sy11,
+                                        gq8, cmode, srgb, y_blk);
 
                 jpeg_bw_nr_tone_and_encode(&js, &nr, tone_lut, prev_bot_y, prev_right_y,
                                            s_usm_bot_y, usm_right_y, &usm_prev_tl, bx, by, y_blk, &prev_dc_y);
@@ -2599,6 +2741,106 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
     return js.io_err ? 0U : 1U;
 }
 
+/* Noinline leaf helper so warp_tile_t (2.5 KB) never overlaps jpeg_nr_and_encode_mcu / FatFs stack */
+static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_mcu_color(
+    uint16_t xtl, uint16_t ytl, uint16_t xtr, uint16_t ytr,
+    uint16_t xbl, uint16_t ybl, uint16_t xbr, uint16_t ybr,
+    uint32_t vig_scale, const uint8_t *srgb,
+    int8_t y_mcu[16][16], int8_t cb_mcu[8][8], int8_t cr_mcu[8][8])
+{
+    warp_tile_t tile;
+    warp_tile_precompute(&tile, xtl, ytl, xtr, ytr, xbl, ybl, xbr, ybr, s_ring_rows, s_mod50);
+
+    int16_t cb_row[8];
+    int16_t cr_row[8];
+
+    /* Q12 corner coordinates & vertical edge increments (* 2185 >> 15 == / 15, zero SDIV) */
+    int32_t lx  = (int32_t)xtl << 8;
+    int32_t ly  = (int32_t)ytl << 8;
+    int32_t rx  = (int32_t)xtr << 8;
+    int32_t ry  = (int32_t)ytr << 8;
+    int32_t dlx = (((int32_t)xbl - (int32_t)xtl) * 2185L) >> 7;
+    int32_t dly = (((int32_t)ybl - (int32_t)ytl) * 2185L) >> 7;
+    int32_t drx = (((int32_t)xbr - (int32_t)xtr) * 2185L) >> 7;
+    int32_t dry = (((int32_t)ybr - (int32_t)ytr) * 2185L) >> 7;
+
+    for (uint8_t dy = 0U; dy < 16U; dy++)
+    {
+        const uint8_t cy     = (uint8_t)(dy >> 1);
+        const uint8_t odd_dy = (uint8_t)(dy & 1U);
+        uint32_t      vig_gq8 = 256UL;
+
+        int32_t sx_q12 = lx;
+        int32_t sy_q12 = ly;
+        int32_t dsx    = ((rx - lx) * 2185L) >> 15;
+        int32_t dsy    = ((ry - ly) * 2185L) >> 15;
+        lx += dlx; ly += dly;
+        rx += drx; ry += dry;
+
+        /* Split row into two low-register-pressure 16-px micro-passes to avoid Cortex-M3 stack spills */
+        uint16_t r_row[16];
+        uint16_t g_row[16];
+        uint16_t b_row[16];
+
+        for (uint8_t dx = 0U; dx < 16U; dx++)
+        {
+            uint16_t sx_q4 = (uint16_t)((sx_q12 + 128L) >> 8);
+            uint16_t sy_q4 = (uint16_t)((sy_q12 + 128L) >> 8);
+            sx_q12 += dsx;
+            sy_q12 += dsy;
+
+            uint16_t rl, gl, bl;
+            warp_tile_sample_wb12(&tile, sx_q4, sy_q4, &rl, &gl, &bl);
+
+            if (vig_scale != 0UL)
+            {
+                if ((dx & 3U) == 0U)
+                {
+                    vig_gq8 = c3m1_lens_vig_gain_q8((uint16_t)(sx_q4 >> 4),
+                                                    (uint16_t)(sy_q4 >> 4), vig_scale);
+                }
+                uint32_t rr = ((uint32_t)rl * vig_gq8 + 128UL) >> 8;
+                uint32_t gg = ((uint32_t)gl * vig_gq8 + 128UL) >> 8;
+                uint32_t bb = ((uint32_t)bl * vig_gq8 + 128UL) >> 8;
+                rl = (rr > 32767UL) ? 32767U : (uint16_t)rr;
+                gl = (gg > 32767UL) ? 32767U : (uint16_t)gg;
+                bl = (bb > 32767UL) ? 32767U : (uint16_t)bb;
+            }
+            r_row[dx] = rl;
+            g_row[dx] = gl;
+            b_row[dx] = bl;
+        }
+
+        int8_t *dst_y = y_mcu[dy];
+        for (uint8_t dx = 0U; dx < 16U; dx++)
+        {
+            uint8_t sr, sg, sb;
+            color_cam12_to_srgb8_norm(r_row[dx], g_row[dx], b_row[dx], 256U, 256U, 256U, srgb, &sr, &sg, &sb);
+
+            int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
+            int32_t cbv = ((-43 * (int32_t)sr -  85 * (int32_t)sg + 128 * (int32_t)sb + 128) >> 8);
+            int32_t crv = ((128 * (int32_t)sr - 107 * (int32_t)sg -  21 * (int32_t)sb + 128) >> 8);
+
+            dst_y[dx] = clamp_i8(yv);
+            uint8_t cx = (uint8_t)(dx >> 1);
+            if (!odd_dy)
+            {
+                if ((dx & 1U) == 0U) { cb_row[cx] = (int16_t)cbv; cr_row[cx] = (int16_t)crv; }
+                else                 { cb_row[cx] = (int16_t)(cb_row[cx] + cbv); cr_row[cx] = (int16_t)(cr_row[cx] + crv); }
+            }
+            else
+            {
+                if ((dx & 1U) == 0U) { cb_row[cx] = (int16_t)(cb_row[cx] + cbv); cr_row[cx] = (int16_t)(cr_row[cx] + crv); }
+                else
+                {
+                    cb_mcu[cy][cx] = clamp_i8(((int32_t)cb_row[cx] + cbv + 2) >> 2);
+                    cr_mcu[cy][cx] = clamp_i8(((int32_t)cr_row[cx] + crv + 2) >> 2);
+                }
+            }
+        }
+    }
+}
+
 static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_color(
     const c3m1_jpeg_ctx_t *ctx,
     uint32_t *out_total_bytes)
@@ -2691,80 +2933,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 c3m1_lens_warp_vga_q4(x0, y_bot, kr0_q16, kr1_q16, &xbl, &ybl);
                 c3m1_lens_warp_vga_q4(x1, y_bot, kr0_q16, kr1_q16, &xbr, &ybr);
 
-                /* Q12 corner coordinates & vertical edge increments (* 2185 >> 15 == / 15, zero SDIV) */
-                int32_t lx  = (int32_t)xtl << 8;
-                int32_t ly  = (int32_t)ytl << 8;
-                int32_t rx  = (int32_t)xtr << 8;
-                int32_t ry  = (int32_t)ytr << 8;
-                int32_t dlx = (((int32_t)xbl - (int32_t)xtl) * 2185L) >> 7;
-                int32_t dly = (((int32_t)ybl - (int32_t)ytl) * 2185L) >> 7;
-                int32_t drx = (((int32_t)xbr - (int32_t)xtr) * 2185L) >> 7;
-                int32_t dry = (((int32_t)ybr - (int32_t)ytr) * 2185L) >> 7;
-
-                for (uint8_t dy = 0U; dy < 16U; dy++)
-                {
-                    const uint8_t cy     = (uint8_t)(dy >> 1);
-                    const uint8_t odd_dy = (uint8_t)(dy & 1U);
-                    uint32_t      vig_gq8 = 256UL;
-
-                    int32_t sx_q12 = lx;
-                    int32_t sy_q12 = ly;
-                    int32_t dsx    = ((rx - lx) * 2185L) >> 15;
-                    int32_t dsy    = ((ry - ly) * 2185L) >> 15;
-                    lx += dlx; ly += dly;
-                    rx += drx; ry += dry;
-
-                    for (uint8_t dx = 0U; dx < 16U; dx++)
-                    {
-                        uint16_t sx_q4 = (uint16_t)((sx_q12 + 128L) >> 8);
-                        uint16_t sy_q4 = (uint16_t)((sy_q12 + 128L) >> 8);
-                        sx_q12 += dsx;
-                        sy_q12 += dsy;
-
-                        uint16_t rl, gl, bl;
-                        bayer_ring_sample_wb12(sx_q4, sy_q4, s_ring_rows, s_mod50, &rl, &gl, &bl);
-
-                        /* Apply FixVignetteRadial in original (pre-warp) source lens coordinates (4px step) */
-                        if (vig_scale != 0UL)
-                        {
-                            if ((dx & 3U) == 0U)
-                            {
-                                vig_gq8 = c3m1_lens_vig_gain_q8((uint16_t)(sx_q4 >> 4),
-                                                                (uint16_t)(sy_q4 >> 4), vig_scale);
-                            }
-                            uint32_t rr  = ((uint32_t)rl * vig_gq8 + 128UL) >> 8;
-                            uint32_t gg  = ((uint32_t)gl * vig_gq8 + 128UL) >> 8;
-                            uint32_t bb  = ((uint32_t)bl * vig_gq8 + 128UL) >> 8;
-                            rl = (rr > 32767UL) ? 32767U : (uint16_t)rr;
-                            gl = (gg > 32767UL) ? 32767U : (uint16_t)gg;
-                            bl = (bb > 32767UL) ? 32767U : (uint16_t)bb;
-                        }
-
-                        uint8_t sr, sg, sb;
-                        color_cam12_to_srgb8_norm(rl, gl, bl, 256U, 256U, 256U, srgb, &sr, &sg, &sb);
-
-                        int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
-                        int32_t cbv = ((-43 * (int32_t)sr -  85 * (int32_t)sg + 128 * (int32_t)sb + 128) >> 8);
-                        int32_t crv = ((128 * (int32_t)sr - 107 * (int32_t)sg -  21 * (int32_t)sb + 128) >> 8);
-
-                        y_mcu[dy][dx] = clamp_i8(yv);
-                        uint8_t cx = (uint8_t)(dx >> 1);
-                        if (!odd_dy)
-                        {
-                            if ((dx & 1U) == 0U) { cb_row[cx] = (int16_t)cbv; cr_row[cx] = (int16_t)crv; }
-                            else                 { cb_row[cx] = (int16_t)(cb_row[cx] + cbv); cr_row[cx] = (int16_t)(cr_row[cx] + crv); }
-                        }
-                        else
-                        {
-                            if ((dx & 1U) == 0U) { cb_row[cx] = (int16_t)(cb_row[cx] + cbv); cr_row[cx] = (int16_t)(cr_row[cx] + crv); }
-                            else
-                            {
-                                cb_mcu[cy][cx] = clamp_i8(((int32_t)cb_row[cx] + cbv + 2) >> 2);
-                                cr_mcu[cy][cx] = clamp_i8(((int32_t)cr_row[cx] + crv + 2) >> 2);
-                            }
-                        }
-                    }
-                }
+                jpeg_warp_fill_mcu_color(xtl, ytl, xtr, ytr, xbl, ybl, xbr, ybr,
+                                         vig_scale, srgb, y_mcu, cb_mcu, cr_mcu);
 
                 jpeg_nr_and_encode_mcu(&js, &nr, &nr_brd, mcu_x, mcu_y,
                                        y_mcu, cb_mcu, cr_mcu,
