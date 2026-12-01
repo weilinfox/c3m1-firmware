@@ -1,381 +1,383 @@
-# OV7725 RAW 模式片内压扩、黑电平温漂与机内多帧 HDR 实机实验记录
+# OV7725 RAW On-Chip Companding, Black-Level Thermal Drift, and In-Camera Multi-Frame HDR Hardware Experiments
 
-本文档记录在 **C3M1 (C3MarkI) 量产硬件** 上进行的关键底层画质、显示与电源实测实验（原始测试 DNG 文件不入库，可通过对应实验 commit 复现，并配合 `scripts/` 下分析脚本复算）：
+> **Language**: **English** | [中文](./ov7725_experiments_cn.md)
 
-1. **实验一**：OV7725 片内 10-bit → 8-bit Gamma 压扩可行性与真 10-bit 域证明（实验 commit `1e1efaf` / 回退 `4e06fbb`）
-2. **实验二**：OV7725 片内硬件 ABLC（`COM13`）冷机 vs 热机黑电平温漂标定（实验 commit `46ba9e8` / 回退 `d20b845`）
-3. **实验三**：机内 `12B 2F` / `14B 3F` / `16B 4F` 多帧流式 HDR 动态范围与信噪比实拍对比（固件 commit `7990b33`）
-4. **实验四**：取景斜纹撕裂机理与 ST7789V3 刷新率 / 消隐同步实机对比（固件 commit `22b080b`）
-5. **实验五**：电池满电带载 vs 休眠轻载实测电压与双电量曲线标定（`Core/Src/adc.c`）
-6. **实验六**：C3M1 原装定焦镜头几何畸变标定、光学中心偏心分析与 DNG 1.4 `OpcodeList3 (0xC74E)` 实测验证（固件 commit `216dcac`）
+This document records the key low-level image quality, display, and power experiments conducted on **production C3M1 (C3MarkI) hardware** (raw test DNG files are not checked into the repository; they can be reproduced from the corresponding experiment commits and recomputed using the analysis scripts under `scripts/`):
 
-### 数据来源约定
-为明确各项数值的可信度与可复现方式，本文档各实验均按三类来源清晰区分：
-- **`[实测]`**：直接在 C3M1 真机硬件/环境上观测或读取的原始数据（如真机实拍 DNG、机内 ADC 电压读数、HUD 帧率读数、室温计读数、真机目视观感、ACR 验片结果）。
-- **`[脚本统计]`**：由分析脚本（`scripts/*.py` 或 Python 离线分析脚本）对真机实拍 DNG 原始像元数据统计、拟合得到的客观计算值。
-- **`[估算/理论]`**：未经专用仪器（如电流表、示波器、标准平场积分球）直接测量，而是由芯片手册公式、原理图功耗预算、单点外推或经验曲线插值得到的数值。
+1. **Experiment 1**: Feasibility of OV7725 on-chip 10-bit → 8-bit Gamma companding and proof of true 10-bit domain operation (experiment commit `1e1efaf` / revert `4e06fbb`)
+2. **Experiment 2**: Cold-start vs. warm-up black-level thermal drift characterization of OV7725 hardware ABLC (`COM13`) (experiment commit `46ba9e8` / revert `d20b845`)
+3. **Experiment 3**: Real-world dynamic range and SNR comparison of in-camera `12B 2F` / `14B 3F` / `16B 4F` streaming multi-frame HDR (firmware commit `7990b33`)
+4. **Experiment 4**: Mechanism of diagonal viewfinder tearing and hardware comparison of ST7789V3 refresh rate / blanking synchronization (firmware commit `22b080b`)
+5. **Experiment 5**: Measured battery voltage under full operating load vs. light sleep load and dual state-of-charge curve calibration (`Core/Src/adc.c`)
+6. **Experiment 6**: Geometric distortion calibration of the stock C3M1 prime lens, optical center decentering analysis, and DNG 1.4 `OpcodeList3 (0xC74E)` verification (firmware commit `216dcac`)
+
+### Data Provenance Convention
+To make the confidence level and reproducibility of every value explicit, all experiments in this document classify numbers into three provenance categories:
+- **`[Measured]`**: Raw observations or readings taken directly on C3M1 hardware or in the physical test environment (e.g., on-device DNG captures, on-chip ADC voltage readings, HUD frame-rate readouts, room thermometer readings, visual inspection on hardware, Adobe Camera Raw verification).
+- **`[Script Stats]`**: Objective statistics and curve fits computed from raw pixel data of on-device DNG captures using analysis scripts (`scripts/*.py` or offline Python scripts).
+- **`[Estimated/Theoretical]`**: Values not measured directly with dedicated bench instruments (such as an ammeter, oscilloscope, or integrating sphere flat-field source), but derived from datasheet formulas, schematic power budgets, single-point extrapolations, or empirical curve interpolation.
 
 ---
 
-## 实验一：OV7725 片内 10-bit → 8-bit Gamma 压扩验证
+## Experiment 1: OV7725 On-Chip 10-bit → 8-bit Gamma Companding Verification
 
-### 1.1 实验目的与方法
-验证 OV7725 在 VGA RAW 输出模式下能否启用片内分段线性 Gamma（`GAM1..GAM15` + `SLOP`），并判断该 Gamma 究竟作用在 **10-bit ADC 线性域**（可救回 8-bit 截断丢失的暗部低 2 bit）还是仅作用在 **8-bit 域**（会出现直方图梳状空洞）。
+### 1.1 Objective and Methodology
+Verify whether the OV7725 can enable its on-chip piecewise-linear Gamma curve (`GAM1..GAM15` + `SLOP`) in VGA RAW output mode, and determine whether the Gamma operates in the **10-bit ADC linear domain** (recovering the low 2 shadow bits lost to 8-bit truncation) or only in the **8-bit domain** (which would produce comb-like histogram gaps).
 
-- **实验固件**：`git cherry-pick 1e1efaf`（按一次快门在完全锁定曝光下连续输出 `GAM_G0.dng` ~ `GAM_G6.dng` 共 7 组寄存器组合）。
-- **分析脚本**：[scripts/analyze_gamma_exp.py](../scripts/analyze_gamma_exp.py)
+- **Experiment firmware**: `git cherry-pick 1e1efaf` (a single shutter press with fully locked exposure captures 7 consecutive register configurations: `GAM_G0.dng` ~ `GAM_G6.dng`).
+- **Analysis script**: [scripts/analyze_gamma_exp.py](../scripts/analyze_gamma_exp.py)
   ```bash
-  python3 scripts/analyze_gamma_exp.py <含 GAM_G*.dng 的目录> --export-dng GAM_G4_linearized.dng
+  python3 scripts/analyze_gamma_exp.py <directory containing GAM_G*.dng> --export-dng GAM_G4_linearized.dng
   ```
-- **数据来源**：`[实测]` 真机拍摄 `GAM_G0..G6.dng`、文件体积 `310 KB`、Adobe Camera Raw 实开验片；`[脚本统计]` 下表全图均值、四通道均值、`G4` 中位数、直方图 `hist[0..24]`、42 级灰阶统计与反表还原均值（均由 `scripts/analyze_gamma_exp.py` 计算）；`[估算/理论]` 理论分段输出列及 `G0` 截断低 2 bit 均值偏移 `+0.375 × 2.5 ≈ +0.94`。
+- **Data provenance**: `[Measured]` on-device captures `GAM_G0..G6.dng`, `310 KB` file size, Adobe Camera Raw inspection; `[Script Stats]` full-frame means, four-channel means, `G4` medians, histograms `hist[0..24]`, 42-level shadow grayscale statistics, and inverse-LUT reconstructed means in the tables below (all computed by `scripts/analyze_gamma_exp.py`); `[Estimated/Theoretical]` theoretical piecewise output column and the `+0.375 × 2.5 ≈ +0.94` mean offset from `G0` low-2-bit truncation.
 
-### 1.2 第一轮（常规亮度场景，7 组全覆盖）
+### 1.2 Round 1 (Normal Brightness Scene, All 7 Configurations)
 
-| 文件 | `COM7` (`0x12`) | `DSP_Ctrl1` (`0x64`) | `DSP_Ctrl4` (`0x67`) | 全图均值 | `GRBG` 四通道均值 (`G0 / R / B / G1`) | 结论 |
+| File | `COM7` (`0x12`) | `DSP_Ctrl1` (`0x64`) | `DSP_Ctrl4` (`0x67`) | Full-Frame Mean | `GRBG` 4-Channel Means (`G0 / R / B / G1`) | Conclusion |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `GAM_G0.dng` | `0x13` | `0x83` | `0x03` | `82.52` | `88.39 / 96.79 / 57.74 / 88.03` | 线性 RAW10 基准 |
-| `GAM_G1.dng` | `0x13` | `0x87` | `0x03` | `82.75` | `88.61 / 97.06 / 57.94 / 88.25` | 与 `G0` 一致（`COM7 Bit4=1` 旁路 DSP） |
-| `GAM_G2.dng` | `0x13` | `0x87` | `0x02` | `82.63` | `88.49 / 96.92 / 57.83 / 88.12` | 与 `G0` 一致（`COM7 Bit4=1` 旁路 DSP） |
-| `GAM_G3.dng` | `0x11` | `0x87` | `0x02` | `82.51` | `88.34 / 96.79 / 57.77 / 87.98` | 与 `G0` 一致（`COM7 Bit4=1` 旁路 DSP） |
-| **`GAM_G4.dng`** | **`0x01`** | **`0x87`** | **`0x02`** | **`120.43`** | **`128.25 / 137.81 / 89.23 / 127.59`** | **Gamma 生效，保持 `644×480` 与 `GRBG`** |
-| `GAM_G5.dng` | `0x01` | `0x87` | `0x03` | `120.07` | `127.84 / 137.41 / 88.92 / 127.22` | 与 `G4` 一致 |
-| `GAM_G6.dng` | `0x03` | `0x87` | `0x02` | `119.80` | `127.59 / 137.12 / 88.60 / 126.96` | 与 `G4` 一致 |
+| `GAM_G0.dng` | `0x13` | `0x83` | `0x03` | `82.52` | `88.39 / 96.79 / 57.74 / 88.03` | Linear RAW10 baseline |
+| `GAM_G1.dng` | `0x13` | `0x87` | `0x03` | `82.75` | `88.61 / 97.06 / 57.94 / 88.25` | Matches `G0` (`COM7 Bit4=1` bypasses DSP) |
+| `GAM_G2.dng` | `0x13` | `0x87` | `0x02` | `82.63` | `88.49 / 96.92 / 57.83 / 88.12` | Matches `G0` (`COM7 Bit4=1` bypasses DSP) |
+| `GAM_G3.dng` | `0x11` | `0x87` | `0x02` | `82.51` | `88.34 / 96.79 / 57.77 / 87.98` | Matches `G0` (`COM7 Bit4=1` bypasses DSP) |
+| **`GAM_G4.dng`** | **`0x01`** | **`0x87`** | **`0x02`** | **`120.43`** | **`128.25 / 137.81 / 89.23 / 127.59`** | **Gamma active; preserves `644×480` and `GRBG`** |
+| `GAM_G5.dng` | `0x01` | `0x87` | `0x03` | `120.07` | `127.84 / 137.41 / 88.92 / 127.22` | Matches `G4` |
+| `GAM_G6.dng` | `0x03` | `0x87` | `0x02` | `119.80` | `127.59 / 137.12 / 88.60 / 126.96` | Matches `G4` |
 
-**与 `ov7725cfg.h` 内置 `GAM1..GAM15` 理论分段线性曲线逐点比对（`GAM_G0` → `GAM_G4`）**：
+**Point-by-point comparison against the theoretical `GAM1..GAM15` piecewise-linear curve in `ov7725cfg.h` (`GAM_G0` → `GAM_G4`)**:
 
-| 线性输入 `G0` | 理论分段输出 | 实测 `G4` 中位数 | 误差 (`emp - theo`) | 说明 |
+| Linear Input `G0` | Theoretical Piecewise Output | Measured `G4` Median | Error (`emp - theo`) | Notes |
 | :---: | :---: | :---: | :---: | :--- |
-| `8` (`0x08`) | `22.00` | `23` | `+1.00` | `G0` 截断低 2 bit 均值 `+0.375 × 2.5 ≈ +0.94` |
-| `12` (`0x0C`) | `32.00` | `33` | `+1.00` | 同上（子像素低 2 bit 还原证据） |
-| `16` (`0x10`) | `42.00` | `43` | `+1.00` | 同上 |
-| `20` (`0x14`) | `51.00` | `51` | **`0.00`** | 严格吻合 |
-| `24` (`0x18`) | `60.00` | `60` | **`0.00`** | 严格吻合 |
-| `32` (`0x20`) | `78.00` | `78` | **`0.00`** | 严格吻合（`GAM4 = 0x4E = 78`） |
-| `40` (`0x28`) | `97.00` | `97` | **`0.00`** | 严格吻合（`GAM5 = 0x61 = 97`） |
-| `48` (`0x30`) | `111.00` | `111` | **`0.00`** | 严格吻合（`GAM6 = 0x6F = 111`） |
-| `64` (`0x40`) | `134.00` | `134` | **`0.00`** | 严格吻合（`GAM8 = 0x86 = 134`） |
-| `80` (`0x50`) | `151.00` | `151` | **`0.00`** | 严格吻合（`GAM10 = 0x97 = 151`） |
+| `8` (`0x08`) | `22.00` | `23` | `+1.00` | `G0` truncated low-2-bit mean `+0.375 × 2.5 ≈ +0.94` |
+| `12` (`0x0C`) | `32.00` | `33` | `+1.00` | Same as above (evidence of sub-LSB low-2-bit recovery) |
+| `16` (`0x10`) | `42.00` | `43` | `+1.00` | Same as above |
+| `20` (`0x14`) | `51.00` | `51` | **`0.00`** | Exact match |
+| `24` (`0x18`) | `60.00` | `60` | **`0.00`** | Exact match |
+| `32` (`0x20`) | `78.00` | `78` | **`0.00`** | Exact match (`GAM4 = 0x4E = 78`) |
+| `40` (`0x28`) | `97.00` | `97` | **`0.00`** | Exact match (`GAM5 = 0x61 = 97`) |
+| `48` (`0x30`) | `111.00` | `111` | **`0.00`** | Exact match (`GAM6 = 0x6F = 111`) |
+| `64` (`0x40`) | `134.00` | `134` | **`0.00`** | Exact match (`GAM8 = 0x86 = 134`) |
+| `80` (`0x50`) | `151.00` | `151` | **`0.00`** | Exact match (`GAM10 = 0x97 = 151`) |
 
-- 理论反表还原校验：`GAM_G0` 均值 **`82.52`** vs `GAM_G4` 过 `s_inv_gamma_10 / 4` 均值 **`81.97`**。
+- Inverse-LUT reconstruction check: `GAM_G0` mean **`82.52`** vs. `GAM_G4` through `s_inv_gamma_10 / 4` mean **`81.97`**.
 
-### 1.3 第二轮（欠曝暗部极限场景，`GAM_G0` vs `GAM_G4`）
-手动 `ISO 100` 刻意压暗 2~3 档以测试暗部极低灰度区间：
+### 1.3 Round 2 (Underexposed Deep-Shadow Stress Scene, `GAM_G0` vs. `GAM_G4`)
+Deliberately underexposed by 2–3 stops at manual `ISO 100` to probe the lowest shadow tonal range:
 
-- **`GAM_G0.dng`（线性 8-bit）**：全图均值 `36.75`，中位数仅 `6`；其中 **`114,700` 像素（全图 37%）** 挤在 `0, 1, 2, 3` 仅 4 级；暗部 `1..16` 仅有 **16 级**离散灰阶：
+- **`GAM_G0.dng` (linear 8-bit)**: Full-frame mean `36.75`, median only `6`; **`114,700` pixels (37% of the frame)** are crushed into just 4 levels (`0, 1, 2, 3`); the shadow range `1..16` contains only **16 discrete tonal levels**:
   - `hist[0..16]`: `[4769, 37177, 47146, 25608, 15617, 13497, 12416, 9490, 7962, 8511, 7331, 5702, 5365, 5032, 4236, 3471, 3053]`
-- **`GAM_G4.dng`（10-bit 片内 Gamma 压扩）**：全图均值 `53.82`，中位数 `18`；原 `0..3` 展开为 `0..12` 连续 **13 级**；暗部对应区间 `1..42` 拥有 **42 级连续零空洞灰阶（2.62× 精细度）**：
+- **`GAM_G4.dng` (on-chip 10-bit Gamma companding)**: Full-frame mean `53.82`, median `18`; the original `0..3` band expands into **13 continuous levels** (`0..12`); the corresponding shadow range `1..42` has **42 continuous gap-free tonal levels (2.62× finer resolution)**:
   - `hist[0..24]`: `[809, 996, 1915, 11554, 11833, 10994, 26523, 13332, 9010, 15424, 6702, 4325, 8649, 7361, 3927, 6805, 3009, 6413, 5920, 3041, 4623, 1758, 4067, 3909, 2409]`
-- 理论反表还原校验：`GAM_G0` 均值 **`36.75`** vs `GAM_G4` 线性还原（÷4）均值 **`36.92`**（偏差仅 `0.17` LSB）。
-- **结论落地**（commit `c361b94`）：采用 `COM7=0x01 / DSP_Ctrl1=0x87 / DSP_Ctrl4=0x02` + 紧凑 8-bit 封装 + DNG Tag `0xC618 LinearizationTable`，单张文件从原厂 618 KB（含一半无效 `0x00` 填充）降至 **310 KB**（写卡提速 2×），同时暗部精度反超原厂至 **2.62×**；经 Adobe Camera Raw 实测拉曝光/阴影验证通过。
+- Inverse-LUT reconstruction check: `GAM_G0` mean **`36.75`** vs. `GAM_G4` linearized (÷4) mean **`36.92`** (deviation of only `0.17` LSB).
+- **Production adoption** (commit `c361b94`): Adopted `COM7=0x01 / DSP_Ctrl1=0x87 / DSP_Ctrl4=0x02` + compact 8-bit packing + DNG Tag `0xC618 LinearizationTable`, cutting single-shot file size from the stock 618 KB (half wasted `0x00` padding) down to **310 KB** (2× faster SD writes) while surpassing stock shadow precision by **2.62×**; verified in Adobe Camera Raw with exposure/shadow pushes.
 
 ---
 
-## 实验二：OV7725 片内 ABLC（`COM13`）冷机 vs 热机黑电平温漂标定
+## Experiment 2: OV7725 On-Chip ABLC (`COM13`) Cold vs. Warm Black-Level Thermal Drift Calibration
 
-### 2.1 实验目的与方法
-OV7725 上电默认 `COM13 (0x3E) = 0xE2`（片内光学暗像元自动黑电平校准），而原厂 RAW 配置将其写为 `0x00`（全部关闭）。本实验在严实遮光条件下，分别采集 **18.4°C 冷机（`test_blk_0`）** 与 **连续开机并升温后的热机（`test_blk_1`）** 暗帧，对比 `COM13 = 0x00` 与 `COM13 = 0xE6`（`Bit7/6/5/2` 全开）的暗电流漂移与通道一致性。
+### 2.1 Objective and Methodology
+At power-up the OV7725 defaults to `COM13 (0x3E) = 0xE2` (on-chip optical black pixel Automatic Black Level Calibration), whereas the stock RAW configuration overwrote it to `0x00` (all disabled). Under strict light-tight sealing, dark frames were captured from a **cold camera at 18.4°C (`test_blk_0`)** and a **warmed-up camera after continuous operation (`test_blk_1`)**, comparing dark-current drift and channel balance between `COM13 = 0x00` and `COM13 = 0xE6` (`Bit7/6/5/2` enabled).
 
-- **实验固件**：`git cherry-pick 46ba9e8`（按一次快门在全黑环境下连续拍 6 张 310 KB 自动还原 DNG，均在 10-bit 线性域 `0..1016` 统计 640×480 有效区四通道）。
-- **分析脚本**：[scripts/analyze_blc_exp.py](../scripts/analyze_blc_exp.py)
+- **Experiment firmware**: `git cherry-pick 46ba9e8` (one shutter press in total darkness captures 6 consecutive 310 KB auto-linearized DNGs; all four channels are evaluated over the active 640×480 region in the 10-bit linear domain `0..1016`).
+- **Analysis script**: [scripts/analyze_blc_exp.py](../scripts/analyze_blc_exp.py)
   ```bash
   python3 scripts/analyze_blc_exp.py test_blk_0 test_blk_1
   ```
-- **数据来源**：`[实测]` 冷机环境温度 `18.4°C`、真机冷/热机全黑暗帧与 `CDI00570.dng` 实拍、ACR `+5 EV` 复测验片；`[脚本统计]` 下表及 2.3 节各通道均值/`med`/`std`/`zero%`/温漂差（由 `scripts/analyze_blc_exp.py` 及 Python 离线脚本统计）；`[估算/理论]` 12-bit 动态黑电平公式 $`\text{BL}_G = 21 + 4\times\text{gain}_x`$ 与 $`\text{BL}_{RB} = 19 + \lfloor 4.5\times\text{gain}_x\rfloor`$ 系由 `ISO 100 (1×)` 与 `ISO 1600 (16×)` 两端脚本统计结果两点线性拟合得到，中间档位（`ISO 200 / 400 / 800`）为线性插值估计。
+- **Data provenance**: `[Measured]` cold ambient temperature `18.4°C`, cold/warm total-darkness frames and `CDI00570.dng` capture, ACR `+5 EV` re-verification; `[Script Stats]` per-channel mean/`med`/`std`/`zero%`/thermal drift deltas in the tables below and Section 2.3 (computed by `scripts/analyze_blc_exp.py` and offline Python scripts); `[Estimated/Theoretical]` the 12-bit dynamic black-level formulas $`\text{BL}_G = 21 + 4\times\text{gain}_x`$ and $`\text{BL}_{RB} = 19 + \lfloor 4.5\times\text{gain}_x\rfloor`$ are two-point linear fits across the `ISO 100 (1×)` and `ISO 1600 (16×)` script statistics, with intermediate stops (`ISO 200 / 400 / 800`) linearly interpolated.
 
-> 注：该次临时实验脚本中 `1S_100` 紧接在 `50_1600` 之后仅等待 2 次 VSYNC（少于正式慢门流程的 3 次），因此 `BLC_*_1S_100` 实际复测了 `ISO 1600` 稳定后的第二帧（可作为 `ISO 1600` 稳态对照）。
+> Note: In this temporary experiment script, `1S_100` immediately followed `50_1600` with only 2 VSYNC waits (fewer than the 3 VSYNC waits of the production slow-shutter sequence), so `BLC_*_1S_100` effectively re-sampled a second settled `ISO 1600` frame (serving as a steady-state `ISO 1600` control).
 
-### 2.2 冷机（18.4°C）vs 热机实测数据（10-bit 线性域 `0..1016`）
+### 2.2 Cold (18.4°C) vs. Warm Measured Data (10-bit Linear Domain `0..1016`)
 
-#### (A) `1/50s, ISO 100`（`GAIN = 0x00`, 1×）
+#### (A) `1/50s, ISO 100` (`GAIN = 0x00`, 1×)
 
-| 模式 | 通道 | 冷机均值 (`std` / `zero%`) | 热机均值 (`std` / `zero%`) | 温漂变化 |
+| Mode | Channel | Cold Mean (`std` / `zero%`) | Warm Mean (`std` / `zero%`) | Thermal Drift |
 | :--- | :---: | :---: | :---: | :---: |
-| **`COM13 = 0x00`**（关 BLC） | `G0` | `3.58` (`1.20` / `1.5%`) | `6.14` (`1.52` / `0.0%`) | `+2.56` |
+| **`COM13 = 0x00`** (BLC off) | `G0` | `3.58` (`1.20` / `1.5%`) | `6.14` (`1.52` / `0.0%`) | `+2.56` |
 | | `R` | `3.90` (`1.12` / `0.6%`) | `5.92` (`1.52` / `0.0%`) | `+2.02` |
 | | `B` | `3.90` (`1.11` / `0.7%`) | `7.03` (`1.39` / `0.0%`) | `+3.13` |
 | | `G1` | `3.57` (`1.19` / `1.5%`) | `6.73` (`1.45` / `0.0%`) | `+3.16` |
-| **`COM13 = 0xE6`**（开 ABLC） | `G0` | `6.36` (`1.50` / `0.0%`) | `6.15` (`1.52` / `0.0%`) | **`-0.20`** |
+| **`COM13 = 0xE6`** (ABLC on) | `G0` | `6.36` (`1.50` / `0.0%`) | `6.15` (`1.52` / `0.0%`) | **`-0.20`** |
 | | `R` | `5.65` (`1.49` / `0.0%`) | `5.91` (`1.52` / `0.0%`) | **`+0.26`** |
 | | `B` | `6.08` (`1.52` / `0.0%`) | `6.02` (`1.52` / `0.0%`) | **`-0.06`** |
 | | `G1` | `5.71` (`1.49` / `0.0%`) | `6.21` (`1.52` / `0.0%`) | **`+0.50`** |
 
-#### (B) `1/50s, ISO 1600`（`GAIN = 0x7F`, 16×）
+#### (B) `1/50s, ISO 1600` (`GAIN = 0x7F`, 16×)
 
-| 模式 | 通道 | 冷机均值 (`med` / `std` / `zero%`) | 热机均值 (`med` / `std` / `zero%`) | 温漂变化 |
+| Mode | Channel | Cold Mean (`med` / `std` / `zero%`) | Warm Mean (`med` / `std` / `zero%`) | Thermal Drift |
 | :--- | :---: | :---: | :---: | :---: |
-| **`COM13 = 0x00`**（关 BLC） | `G0` | `2.47` (`0` / `4.95` / `70.3%`) | **`85.23`** (`85` / `12.60` / `0.0%`) | **`+82.75`** |
+| **`COM13 = 0x00`** (BLC off) | `G0` | `2.47` (`0` / `4.95` / `70.3%`) | **`85.23`** (`85` / `12.60` / `0.0%`) | **`+82.75`** |
 | | `R` | `6.25` (`3` / `7.94` / `44.6%`) | **`125.63`** (`126` / `12.65` / `0.0%`) | **`+119.38`** |
 | | `B` | `6.11` (`3` / `7.87` / `45.3%`) | **`125.90`** (`126` / `12.60` / `0.0%`) | **`+119.79`** |
 | | `G1` | `2.45` (`0` / `4.96` / `70.8%`) | **`78.32`** (`78` / `12.59` / `0.0%`) | **`+75.87`** |
-| **`COM13 = 0xE6`**（开 ABLC） | `G0` | `19.35` (`19` / `11.60` / `7.1%`) | `23.89` (`24` / `12.22` / `3.4%`) | `+4.54` |
+| **`COM13 = 0xE6`** (ABLC on) | `G0` | `19.35` (`19` / `11.60` / `7.1%`) | `23.89` (`24` / `12.22` / `3.4%`) | `+4.54` |
 | | `R` | `17.99` (`18` / `11.47` / `9.1%`) | `24.08` (`24` / `12.16` / `3.3%`) | `+6.09` |
 | | `B` | `22.16` (`22` / `11.89` / `4.5%`) | `20.76` (`21` / `11.93` / `5.9%`) | `-1.40` |
 | | `G1` | `21.14` (`21` / `11.85` / `5.4%`) | `23.69` (`24` / `12.17` / `3.6%`) | `+2.55` |
-| **`COM13 = 0xE6`**（稳态复测帧） | `G0` | `22.29` (`22` / `11.94` / `4.4%`) | `21.53` (`21` / `12.28` / `5.8%`) | **`-0.76`** |
+| **`COM13 = 0xE6`** (steady-state control frame) | `G0` | `22.29` (`22` / `11.94` / `4.4%`) | `21.53` (`21` / `12.28` / `5.8%`) | **`-0.76`** |
 | | `R` | `23.25` (`24` / `12.09` / `3.8%`) | `22.85` (`24` / `12.21` / `4.3%`) | **`-0.39`** |
 | | `B` | `21.96` (`21` / `11.91` / `4.7%`) | `22.83` (`22` / `12.21` / `4.3%`) | **`+0.86`** |
 | | `G1` | `20.76` (`21` / `11.86` / `5.8%`) | `22.28` (`22` / `12.22` / `4.9%`) | **`+1.52`** |
 
-### 2.3 核心结论与工程参数
-1. **原厂关闭 BLC（`COM13 = 0x00`）存在严重热机高 ISO 温漂**：冷机 `ISO 1600` 下 `G` 通道 70% 被截断为 `0` 且 `R/B` 偏高导致暗部发紫；热机后更恶化至 `G ≈ 82`、`R = B ≈ 126`（吞噬 ~12% 动态范围并产生严重洋红暗部雾霾）。
-2. **开启片内硬件 ABLC（`COM13 = 0xE6`）彻底稳住暗电流温漂**：硬件光学暗像元在 10-bit Gamma **之前**完成减除，冷热温漂从 `+120` LSB 压缩到 **`±1.5` LSB 以内**，且 `G0/R/B/G1` 四通道完全均衡无偏色。
-3. **动态黑电平标定模型（升级至 12-bit 精度 `0..4064`，消除极端拉曝光偏绿）**：
-   - 在 10-bit 整数域下用统一 `BlackLevel = (6, 6, 6, 6)` 实拍 `ISO 100` 全黑暗帧（`CDI00570.dng`）时，四通道均值实测为 `G0=6.20, R=5.82, B=5.81, G1=6.25`：`G` 略高于 `6`（`+0.22`），而 `R/B` 略低于 `6`（`-0.18`，在有符号扣黑后归零），导致在 Camera Raw 里极端拉 `+5 EV` 时呈现轻微绿雾。
-   - 将 `LinearizationTable` 整体放大 4 倍至 **12-bit 精度（`0..4064`，`WhiteLevel = 4064`，0.25-LSB 精细度，不增加 1 字节 DNG 体积）** 后，全部 6 组冷/热/实拍样本的四通道均值呈现稳定规律：
-     - `ISO 100 (1×)`：`G ≈ 24.8`，`R/B ≈ 23.4`（`G - RB ≈ +1.0`）
-     - `ISO 1600 (16×)`：`G ≈ 86`，`R/B ≈ 91`（`G - RB ≈ -4.5`）
-   - 最终采用分通道动态模型（按 `GRBG` 写入 Tag `0xC61A` 并同步用于取景 LUT 与 AE/AWB）：
-     - $`\text{BL}_{G} = 21 + 4 \times \text{gain}_x`$（`ISO 100 → 25`，`ISO 1600 → 85`）
-     - $`\text{BL}_{RB} = 19 + \lfloor 4.5 \times \text{gain}_x \rfloor`$（`ISO 100 → 23`，`ISO 1600 → 91`）
-   - 经 `CDI00570_neutral.dng` 在 Adobe Camera Raw `+5 EV` 复测验证，暗部绿雾彻底消失。
+### 2.3 Key Conclusions and Engineering Parameters
+1. **Stock BLC disabled (`COM13 = 0x00`) suffers severe high-ISO thermal drift**: At cold `ISO 1600`, 70% of `G` pixels clip to `0` while elevated `R/B` creates purple shadows; once warmed up, this worsens to `G ≈ 82`, `R = B ≈ 126` (consuming ~12% of dynamic range and introducing heavy magenta shadow haze).
+2. **Enabling hardware ABLC (`COM13 = 0xE6`) locks down dark-current drift**: Hardware optical-black subtraction runs **before** the 10-bit Gamma stage, compressing cold-to-warm drift from `+120` LSB down to **within `±1.5` LSB**, with all four `G0/R/B/G1` channels balanced and cast-free.
+3. **Dynamic black-level calibration model (upgraded to 12-bit precision `0..4064` to eliminate green tint on extreme pushes)**:
+   - Using a uniform 10-bit integer `BlackLevel = (6, 6, 6, 6)` on a total-darkness `ISO 100` frame (`CDI00570.dng`), the four-channel means measured `G0=6.20, R=5.82, B=5.81, G1=6.25`: `G` sat slightly above `6` (`+0.22`) while `R/B` sat slightly below `6` (`-0.18`, clamping to zero after signed subtraction), leaving a faint green haze when pushed `+5 EV` in Camera Raw.
+   - Scaling `LinearizationTable` uniformly by 4× to **12-bit precision (`0..4064`, `WhiteLevel = 4064`, 0.25-LSB granularity, 0 extra bytes in DNG size)** revealed a consistent four-channel trend across all 6 cold/warm/real-world sample sets:
+     - `ISO 100 (1×)`: `G ≈ 24.8`, `R/B ≈ 23.4` (`G - RB ≈ +1.0`)
+     - `ISO 1600 (16×)`: `G ≈ 86`, `R/B ≈ 91` (`G - RB ≈ -4.5`)
+   - Adopted a per-channel dynamic model (written in `GRBG` order to Tag `0xC61A` and applied consistently across viewfinder LUTs and AE/AWB):
+     - $`\text{BL}_{G} = 21 + 4 \times \text{gain}_x`$ (`ISO 100 → 25`, `ISO 1600 → 85`)
+     - $`\text{BL}_{RB} = 19 + \lfloor 4.5 \times \text{gain}_x \rfloor`$ (`ISO 100 → 23`, `ISO 1600 → 91`)
+   - Verified with `CDI00570_neutral.dng` pushed `+5 EV` in Adobe Camera Raw: the shadow green haze disappeared completely.
 
-### 2.4 稳态高 ISO / 高快门复标定与 `ISO 3200` 4 通道分段黑电平 + 无偏 AWB（`v0.1.16+`）
+### 2.4 Steady-State High-ISO / Fast-Shutter Recalibration, 4-Channel Piecewise `ISO 3200` Black Level, and Unbiased AWB (`v0.1.16+`)
 
-#### (A) `ISO 1600` 稳态复标定（消除原 8 帧未收敛过扣）
-- **复现与发现**：实验二原突发脚本在 `ISO 100 → ISO 1600` 切换后仅等待 8 帧（`~180 ms`），彼时 `COM13 = 0xE6` 硬件 ABLC 闭环尚未完全收敛（均值停在 `86–91 ADU`）。实拍 `~2700K` 暖光电梯厅对照（`CDI01171` `1/2s ISO 125` vs `CDI01170/1172/1173` `1/25s ISO 1600`）发现高 ISO 成片明显发黄绿；随后在严密遮光下**静置 3 秒**实拍稳态全黑暗帧复测：
-  - **`1/50s, ISO 1600`（`CDI01252.dng`）**：`G0/G1` 中位数 `53`（均值 `57.8`，归零率 `15.8%`，未截断高斯中心 `μ ≈ 51`），`R/B` 中位数 `64`（均值 `63.3`，归零率 `12.9%`，`μ ≈ 57`），`σ ≈ 51`；
-  - **`1/4000s, ISO 1600`（`CDI01251.dng`）**：`G0/B/G1` 中位数 `48`（均值 `51`，归零率 `19.5%`，`μ ≈ 44`），`R` 中位数 `53`（均值 `57.7`，归零率 `15.7%`，`μ ≈ 50`），`σ ≈ 51`。
-  - 原线性模型在 `ISO 1600` 过扣 `+34 ~ +47 ADU`（暖光弱蓝通道被砍掉 ~30%），叠加原 `AUTO WB` 蓝增益上限卡死在 `680 (2.65×)` 导致发黄绿。
+#### (A) Steady-State `ISO 1600` Recalibration (Eliminating Over-Subtraction from Unsettled 8-Frame Burst)
+- **Reproduction and finding**: The original Experiment 2 burst script waited only 8 frames (`~180 ms`) after switching `ISO 100 → ISO 1600`, before the `COM13 = 0xE6` hardware ABLC feedback loop had fully converged (means were still at `86–91 ADU`). Warm-light (`~2700K`) elevator-lobby comparison shots (`CDI01171` `1/2s ISO 125` vs. `CDI01170/1172/1173` `1/25s ISO 1600`) revealed a clear yellow-green cast at high ISO; steady-state dark frames captured after **3 seconds of settling** in strict darkness showed:
+  - **`1/50s, ISO 1600` (`CDI01252.dng`)**: `G0/G1` median `53` (mean `57.8`, zero rate `15.8%`, unclipped Gaussian center `μ ≈ 51`), `R/B` median `64` (mean `63.3`, zero rate `12.9%`, `μ ≈ 57`), `σ ≈ 51`;
+  - **`1/4000s, ISO 1600` (`CDI01251.dng`)**: `G0/B/G1` median `48` (mean `51`, zero rate `19.5%`, `μ ≈ 44`), `R` median `53` (mean `57.7`, zero rate `15.7%`, `μ ≈ 50`), `σ ≈ 51`.
+  - The original linear model over-subtracted by `+34 ~ +47 ADU` at `ISO 1600` (wiping out ~30% of the weak warm-light blue channel), compounded by the previous `AUTO WB` blue-gain ceiling capped at `680 (2.65×)`, producing the yellow-green cast.
 
-#### (B) `ISO 3200` 稳态暗帧标定：发现全画面奇偶行 `+16 ~ +23 ADU` 暗电平分裂
-在 `ISO 3200`（`GAIN = 0xFF`，`31×`，开启 `1.9375×` 精细增益段）下静置实拍全黑暗帧（`CDI01257` `1/4000s`、`CDI01258` `1/50s`）与实拍暖光场景（`CDI01254` `1/1000s`），统计结果如下（12-bit 线性域 `0..4064`，`[实测/脚本统计]`）：
+#### (B) Steady-State `ISO 3200` Dark-Frame Calibration: Discovery of Full-Frame Even/Odd Row `+16 ~ +23 ADU` Black-Level Split
+Steady-state total-darkness frames (`CDI01257` `1/4000s`, `CDI01258` `1/50s`) and a warm-light shot (`CDI01254` `1/1000s`) captured at `ISO 3200` (`GAIN = 0xFF`, `31×`, enabling the `1.9375×` fine-gain stage) produced the following statistics (12-bit linear domain `0..4064`, `[Measured / Script Stats]`):
 
-| 样本 | 快门 / 场景 | `G0` 均值 / 中位数 / `μ` (`zero%`) | `R` 均值 / 中位数 / `μ` (`zero%`) | `B` 均值 / 中位数 / `μ` (`zero%`) | `G1` 均值 / 中位数 / `μ` (`zero%`) | 偶行 - 奇行差值 |
+| Sample | Shutter / Scene | `G0` Mean / Median / `μ` (`zero%`) | `R` Mean / Median / `μ` (`zero%`) | `B` Mean / Median / `μ` (`zero%`) | `G1` Mean / Median / `μ` (`zero%`) | Even − Odd Row Delta |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`CDI01257.dng`** | `1/4000s` 全黑暗帧 | `109.5 / 102 / 99.7` (`14.7%`) | `108.0 / 102 / 98.6` (`15.1%`) | `90.9 / 83 / 76.0` (`20.8%`) | `91.5 / 83 / 77.0` (`20.4%`) | **`G0-G1=+22.7`, `R-B=+22.6`** |
-| **`CDI01258.dng`** | `1/50s` 全黑暗帧 | `122.6 / 115 / 114.5` (`11.3%`) | `128.6 / 128 / 118.9` (`9.8%`) | `111.0 / 102 / 101.5` (`14.0%`) | `111.0 / 102 / 101.2` (`14.1%`) | **`G0-G1=+13.3`, `R-B=+17.4`** |
-| **`CDI01254.dng`** | `1/1000s` 暖光实拍暗角 (`240..315, 5..70`) | `120.7` (`11.1%`) | `122.5` (`10.8%`) | `87.6` (`21.9%`) | `99.4` (`15.8%`) | **`G0-G1=+21.3`, `R-B=+34.8`** |
+| **`CDI01257.dng`** | `1/4000s` total dark frame | `109.5 / 102 / 99.7` (`14.7%`) | `108.0 / 102 / 98.6` (`15.1%`) | `90.9 / 83 / 76.0` (`20.8%`) | `91.5 / 83 / 77.0` (`20.4%`) | **`G0-G1=+22.7`, `R-B=+22.6`** |
+| **`CDI01258.dng`** | `1/50s` total dark frame | `122.6 / 115 / 114.5` (`11.3%`) | `128.6 / 128 / 118.9` (`9.8%`) | `111.0 / 102 / 101.5` (`14.0%`) | `111.0 / 102 / 101.2` (`14.1%`) | **`G0-G1=+13.3`, `R-B=+17.4`** |
+| **`CDI01254.dng`** | `1/1000s` warm-light dark corner (`240..315, 5..70`) | `120.7` (`11.1%`) | `122.5` (`10.8%`) | `87.6` (`21.9%`) | `99.4` (`15.8%`) | **`G0-G1=+21.3`, `R-B=+34.8`** |
 
-- **逐行验证**：`CDI01257` / `CDI01258` 从第 `0` 行到第 `479` 行全部 8 个 60 行分段均稳定呈现 `G0/R > B/G1`（`+15 ~ +20 ADU`），排除瞬态梯度，系 OV7725 `0xF1..0xFF` 精细模拟增益段对偶/奇行 ADC 基底差（在 `ISO 1600 1/4000s` 已有 `R-B ≈ +6 ADU` 苗头）的放大效应。若继续用对称 2 通道黑电平 `[70, 75, 75, 70]`，扣黑后 `CDI01257` 残余 `R=+23.6, G=+18.4, B=+1.0`，暗部直接偏黄。
+- **Row-by-row verification**: Across all eight 60-row bands from row `0` to row `479`, both `CDI01257` and `CDI01258` consistently exhibit `G0/R > B/G1` (`+15 ~ +20 ADU`), ruling out transient gradients. This is an amplification of the even/odd-row ADC pedestal offset (already hinted at `R-B ≈ +6 ADU` at `ISO 1600 1/4000s`) by the OV7725 `0xF1..0xFF` fine analog gain stage. Keeping a symmetric 2-channel black level `[70, 75, 75, 70]` leaves residual `R=+23.6, G=+18.4, B=+1.0` on `CDI01257`, directly yellowing the shadows.
 
-#### (C) `CDI01254.dng`（`ISO 3200, 1/1000s`）定位 AWB 噪声选择偏置
-- 尽管初步修正已将 `tb` 上限放宽到 `1024 (4.00×)`，实拍 `CDI01254.dng` 的 `AsShotNeutral` 仍卡在 `wb_r = 0.859, wb_b = 2.465 (631)`（实测图左白条纹真实中性白平衡需 `wb_r = 0.888, wb_b = 4.123 (1055)`），整图与缩略图仍明显偏黄绿。
-- **根因**：原取景器 AWB 采样条件 `rl >= 8 && gl >= 8 && bl >= 8` 要求 `b12 >= BL_B + 128 = 203 ADU`；而在 `CDI01254` 中 `B` 通道中位数仅 `128`、75% 分位仅 `205`（全图 75% 像元 `< 203`），叠加 `ISO 3200` 读出噪声 `σ ≈ 94 ADU`，该门限丢弃了 78% 像素（`wc` 从 `19,440` 跌至 `4,251`），只保留了**正向蓝噪声尖峰冲过 `203` 的像元**，将 `B` 统计均值人为抬高近一倍，直接把 `wb_b` 腰斩至 `2.46×`；且逐像素 `max(0, b12 - bl)` 截断还会引入半正态整流偏置。
+#### (C) Diagnosing AWB Noise-Selection Bias on `CDI01254.dng` (`ISO 3200, 1/1000s`)
+- Even after initially raising the `tb` cap to `1024 (4.00×)`, `AsShotNeutral` on `CDI01254.dng` stayed stuck at `wb_r = 0.859, wb_b = 2.465 (631)` (whereas neutralizing the white stripe on the left side of the frame requires `wb_r = 0.888, wb_b = 4.123 (1055)`), leaving both the image and thumbnail distinctly yellow-green.
+- **Root cause**: The old viewfinder AWB inclusion threshold `rl >= 8 && gl >= 8 && bl >= 8` required `b12 >= BL_B + 128 = 203 ADU`. In `CDI01254`, the `B` channel median was only `128` and the 75th percentile was `205` (75% of the frame `< 203`). Combined with `ISO 3200` read noise `σ ≈ 94 ADU`, that threshold discarded 78% of pixels (`wc` dropped from `19,440` to `4,251`) and kept only **pixels where positive blue noise spikes crossed `203`**, artificially nearly doubling the measured `B` mean and cutting `wb_b` in half to `2.46×`. Furthermore, per-pixel `max(0, b12 - bl)` clamping introduced half-normal rectification bias.
 
-#### (D) 最终落地：4 通道 `GRBG` 分段黑电平 + 无偏有符号灰世界 AWB
-1. **4 通道 `GRBG` 分段黑电平 `c3m1_black_level_grbg12(gain_x, bl4[4])`**（全链路贯通取景器 LUT、AWB/AE、DNG Tag `0xC61A` 及缩略图、JPEG 3×3/5×5/畸变重采样、HDR、DNG 1X/4X 回放）：
-   - 粗增益段（`gain_x <= 16`）：`G0 = G1 = 23 + ⌊(3·gain_x + 1)/2⌋`，`R = 21 + ⌊(15·gain_x + 4)/8⌋`，`B = 21 + ⌊(25·gain_x + 8)/16⌋`
-   - 精细增益段（`16 < gain_x <= 31`，记 `d = gain_x - 16`）：`G0 = 47 + ⌊(48d + 7)/15⌋`，`R = 51 + ⌊(45d + 7)/15⌋`，`B = 46 + ⌊(29d + 7)/15⌋`，`G1 = 47 + ⌊(29d + 7)/15⌋`
-   - 典型档位：`ISO 100 → [25, 23, 23, 25]`、`ISO 800 → [35, 36, 34, 35]`、`ISO 1600 → [47, 51, 46, 47]`、`ISO 3200 → [95, 96, 75, 76]`（1× 取景器仅采奇行 `G1`，其绿 LUT 与 AWB 精准使用 `bl4[3]`）。
-2. **无偏有符号灰世界 AWB**：移除逐像素 `rl/gl/bl >= 8` 下限与逐像素归零截断，对全部未过曝像素（`< 3920`）直接累加原始 12-bit `r12 / g12 / b12`，帧末一次性有符号减去 `wb_cnt × bl_x`（19,200 像素上零均值读出噪声精确抵消至 `< 1 ADU`）；仅在净均值满足 `avg_r >= 48 && avg_g >= 48 && avg_b >= 32` 时更新白平衡（全黑暗帧自动保持原值不漂移），暖光蓝增益上限放宽至 `1152 (4.50×)`（回放解析上限同步放宽至 `1536`）。
-3. **10 张实拍/暗帧 DNG 离线复测**：
-   - 4 张暗帧（`CDI01251/1252/1257/1258`）全部触发 `HOLD` 不漂移，且扣黑后三通道均值差 `≤ 3 ADU`；
-   - `CDI01254`（`ISO 3200, 1/1000s`）：AWB 由 `(0.86, 2.46)` 恢复至 `(0.86, 4.50)`，白条纹回归中性白；
-   - 同场景暖光对照 `CDI01171` (`ISO 125`) vs `CDI01173` (`ISO 1600`)：`(1.04, 3.63)` vs `(1.01, 3.75)` 高度一致；日光 `CDI01179` (`ISO 100`) 保持 `(1.30, 1.96)` 零回归。
+#### (D) Final Implementation: 4-Channel `GRBG` Piecewise Black Level + Unbiased Signed Gray-World AWB
+1. **4-channel `GRBG` piecewise black level `c3m1_black_level_grbg12(gain_x, bl4[4])`** (unified end-to-end across viewfinder LUTs, AWB/AE, DNG Tag `0xC61A` and thumbnails, JPEG 3×3/5×5/distortion resampling, HDR, and DNG 1X/4X playback):
+   - Coarse gain range (`gain_x <= 16`): `G0 = G1 = 23 + ⌊(3·gain_x + 1)/2⌋`, `R = 21 + ⌊(15·gain_x + 4)/8⌋`, `B = 21 + ⌊(25·gain_x + 8)/16⌋`
+   - Fine gain range (`16 < gain_x <= 31`, let `d = gain_x - 16`): `G0 = 47 + ⌊(48d + 7)/15⌋`, `R = 51 + ⌊(45d + 7)/15⌋`, `B = 46 + ⌊(29d + 7)/15⌋`, `G1 = 47 + ⌊(29d + 7)/15⌋`
+   - Typical stops: `ISO 100 → [25, 23, 23, 25]`, `ISO 800 → [35, 36, 34, 35]`, `ISO 1600 → [47, 51, 46, 47]`, `ISO 3200 → [95, 96, 75, 76]` (the 1× viewfinder samples only odd-row `G1`, so its green LUT and AWB precisely use `bl4[3]`).
+2. **Unbiased signed Gray-World AWB**: Removed the per-pixel `rl/gl/bl >= 8` floor and per-pixel zero clamping; raw 12-bit `r12 / g12 / b12` values are accumulated directly over all non-clipped pixels (`< 3920`), with `wb_cnt × bl_x` subtracted once in signed arithmetic at end of frame (zero-mean read noise averages out to `< 1 ADU` over 19,200 pixels). White balance only updates when net means satisfy `avg_r >= 48 && avg_g >= 48 && avg_b >= 32` (automatically holding without drift on total dark frames), and the warm-light blue-gain cap is widened to `1152 (4.50×)` (playback parser ceiling raised to `1536`).
+3. **Offline re-verification on 10 real-world / dark DNGs**:
+   - All 4 dark frames (`CDI01251/1252/1257/1258`) trigger `HOLD` with zero drift, and post-subtraction RGB channel mean deltas stay `≤ 3 ADU`;
+   - `CDI01254` (`ISO 3200, 1/1000s`): AWB recovers from `(0.86, 2.46)` to `(0.86, 4.50)`, restoring the white stripe to neutral white;
+   - Same-scene warm-light pair `CDI01171` (`ISO 125`) vs. `CDI01173` (`ISO 1600`): `(1.04, 3.63)` vs. `(1.01, 3.75)` closely match; daylight `CDI01179` (`ISO 100`) stays `(1.30, 1.96)` with zero regression.
 
-#### (E) 户外同景阶梯 ISO / 快门实拍验收（`CDI01268`–`CDI01272`，`v0.1.17`）
-- **测试方法**：使用已合入 4 通道分段黑电平与无偏 AWB 的 `v0.1.17` 固件，在户外水泥墙与白底警示牌同一机位，由极暗高快门满增益 `ISO 3200, 1/1000s` 逐档放宽快门至常规 `ISO 320, 1/58s` 连续实拍 5 组 `DNG+JPG`（`[实测/脚本统计]`）：
+#### (E) Outdoor Same-Scene Stepped ISO / Shutter Acceptance Test (`CDI01268`–`CDI01272`, `v0.1.17`)
+- **Test method**: Using `v0.1.17` firmware with the 4-channel piecewise black level and unbiased AWB integrated, captured 5 consecutive `DNG+JPG` pairs of the same outdoor concrete wall and white warning sign from one tripod position, stepping from dark fast-shutter max-gain `ISO 3200, 1/1000s` down to normal `ISO 320, 1/58s` (`[Measured / Script Stats]`):
 
-| 实拍样本 | 曝光参数 | DNG 4 通道 `BL` | 相机 `WB (R / B)`（相对理想 GW 比） | 同水泥墙 JPEG RGB（`R-G / B-G`） | 实拍观感结论 |
+| Sample | Exposure | DNG 4-Ch `BL` | Camera `WB (R / B)` (vs. Ideal GW Ratio) | Same Concrete Wall JPEG RGB (`R-G / B-G`) | Visual Assessment |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`CDI01272`** | `ISO 320, 1/58s` | `[29, 29, 27, 29]` | `1.19 / 2.41`（`1.00 / 1.00`） | `(180.9, 176.9, 171.1)`（`+4.0 / -5.9`） | 正常基准，墙面与白牌中性自然 |
-| **`CDI01271`** | `ISO 800, 1/100s` | `[35, 36, 34, 35]` | `1.19 / 2.46`（`1.00 / 1.00`） | `(195.3, 191.9, 186.9)`（`+3.4 / -5.0`） | 与 `ISO 320` 色彩几乎完全一致 |
-| **`CDI01270`** | `ISO 2500, 1/300s` | `[79, 81, 65, 66]` | `1.24 / 2.60`（`1.03 / 0.97`） | `(212.8, 204.1, 198.3)`（`+8.6 / -5.8`） | 无冷蓝/紫雾，白平衡一致 |
-| **`CDI01269`** | `ISO 3200, 1/500s` | `[95, 96, 75, 76]` | `1.28 / 2.81`（`1.03 / 0.98`） | `(171.0, 160.2, 154.7)`（`+10.9 / -5.4`） | **验收通过**：满增益 `ISO 3200` 墙面 `B-G = -5.4` 与 `ISO 320` 持平 |
-| **`CDI01268`** | `ISO 3200, 1/1000s`（欠曝 ~2 EV） | `[95, 96, 75, 76]` | `1.23 / 2.88`（`1.03 / 0.79`） | `(116.1, 111.3, 90.0)`（`+4.8 / -21.3`） | 无蓝紫崩坏，整体轻微偏暖黄 |
+| **`CDI01272`** | `ISO 320, 1/58s` | `[29, 29, 27, 29]` | `1.19 / 2.41` (`1.00 / 1.00`) | `(180.9, 176.9, 171.1)` (`+4.0 / -5.9`) | Clean baseline; neutral wall and white sign |
+| **`CDI01271`** | `ISO 800, 1/100s` | `[35, 36, 34, 35]` | `1.19 / 2.46` (`1.00 / 1.00`) | `(195.3, 191.9, 186.9)` (`+3.4 / -5.0`) | Color virtually identical to `ISO 320` |
+| **`CDI01270`** | `ISO 2500, 1/300s` | `[79, 81, 65, 66]` | `1.24 / 2.60` (`1.03 / 0.97`) | `(212.8, 204.1, 198.3)` (`+8.6 / -5.8`) | No cold blue/purple haze; consistent WB |
+| **`CDI01269`** | `ISO 3200, 1/500s` | `[95, 96, 75, 76]` | `1.28 / 2.81` (`1.03 / 0.98`) | `(171.0, 160.2, 154.7)` (`+10.9 / -5.4`) | **PASS**: max-gain `ISO 3200` wall `B-G = -5.4` matches `ISO 320` |
+| **`CDI01268`** | `ISO 3200, 1/1000s` (~2 EV underexposed) | `[95, 96, 75, 76]` | `1.23 / 2.88` (`1.03 / 0.79`) | `(116.1, 111.3, 90.0)` (`+4.8 / -21.3`) | No blue/purple collapse; slight overall warm-yellow tint |
 
-- **验收结论与 OV7725 `ISO 3200` 有光 ABLC 附带发现**：
-  1. 此前低照度高 ISO 高快门下的冷蓝/发紫/失控偏色已彻底解决，`ISO 320` 至满增益 `ISO 3200 (1/500s)` 四档白平衡高度一致；
-  2. 对同增益双帧（`CDI01268` `1/1000s` vs `CDI01269` `1/500s`）同一水泥墙块做线性差分，增量斜率 $`\Delta B / \Delta G = (524 - 271)/(1391 - 749) = 0.394`$ 与 `ISO 320` 真实色度（`0.396`）严格一致，但外推回黑电平时，`ISO 3200` 有光场景下 OV7725 硬件 ABLC（`COM13 = 0xE6`）会将 `B` 通道基底向下钳位至约 `10 ADU`（低于全黑暗帧测得的 `75 ADU`，两帧 `B` 通道各多扣约 `67–68 ADU`、`CDI01268` 暗部有 `8,543` 个 `B` 像素归零）；正常曝光（`CDI01269`）中无偏 `AUTO WB` 通过将 `WB_B` 抬升至 `2.81×` 自动补平，仅在欠曝约 `2 EV` 的 `CDI01268` 中因 `WB_B` 停在 `2.88×`（理想完全补平需 `3.65×`）残留轻微暖黄。
+- **Acceptance conclusions and incidental OV7725 `ISO 3200` lit-scene ABLC finding**:
+  1. The previous cold-blue / purple / runaway color cast under low-light high-ISO fast-shutter shooting is completely resolved; white balance is tightly consistent across all four stops from `ISO 320` up to max-gain `ISO 3200 (1/500s)`.
+  2. Taking a linear difference across the same concrete-wall patch between the equal-gain pair (`CDI01268` `1/1000s` vs. `CDI01269` `1/500s`) yields a slope $`\Delta B / \Delta G = (524 - 271)/(1391 - 749) = 0.394`$, matching the true `ISO 320` chromaticity (`0.396`). However, extrapolating back to zero exposure reveals that in illuminated `ISO 3200` scenes, the OV7725 hardware ABLC (`COM13 = 0xE6`) clamps the `B` pedestal downward to ~`10 ADU` (below the `75 ADU` measured in total darkness, causing ~`67–68 ADU` extra subtraction on `B` in both frames and `8,543` zeroed `B` pixels in the shadows of `CDI01268`). At normal exposure (`CDI01269`), the unbiased `AUTO WB` automatically compensates by raising `WB_B` to `2.81×`; only in the ~`2 EV` underexposed `CDI01268`, where `WB_B` stops at `2.88×` (vs. `3.65×` ideal full compensation), does a mild warm-yellow residual remain.
 
 ---
 
-## 实验三：机内 `12B 2F` / `14B 3F` / `16B 4F` 多帧 HDR 动态范围实拍对比
+## Experiment 3: In-Camera `12B 2F` / `14B 3F` / `16B 4F` Multi-Frame HDR Dynamic Range Comparison
 
-### 3.1 实验条件与方法
-- **验证固件**：commit `7990b33`（`v0.1.11` + `16B 4F`），`ISO 100` 三脚架固定大光比室内桌面场景（顶部高亮度冷白 LED 灯条 + 暗部黑色键盘/机身边框）。
-- **测试分组**（共 22 个 DNG）：
-  - **场景 1（基准快门 `1/100s`）**：单帧 10-bit（`CDI00704`）、`12B 2F`（`CDI00705`）、`14B 3F`（`CDI00707`）、`16B 4F`（`CDI00710`）。
-  - **场景 2（基准快门 `1/50s`，整体偏亮 `+1 EV` 压测高光）**：`14B 3F`（`CDI00714`）、`16B 4F`（`CDI00717`）。
-- **噪声与动态范围度量**：在相同 150 个 `8×8` 暗部块及最平滑 5% 暗块内，以同行相邻同色绿像素差分 $`\sigma_G = \sqrt{\frac{1}{2N}\sum (G_{x+2} - G_x)^2}`$ 估算实测噪声底，计算有效动态范围 $`\mathrm{DR} = \log_2(\mathrm{WhiteLevel}_{\text{eff}} / \sigma_G)`$ 与同暗区信噪比 $`\mathrm{SNR} = 20\log_{10}(\mu_G / \sigma_G)`$。
-- **数据来源**：
-  - `[实测]`：真机固定三脚架实拍的 22 个 DNG，以及固件机内采集并写入 DNG 头的 `WhiteLevel`、`BaselineExposure`、EXIF 实际分帧快门与相邻帧增益比（`~4.10×`）。
-  - `[脚本统计]`：下表同暗区中位 SNR、有效 DR、峰值像素、高光死白率，以及 `CDI00704.dng` / `CDI00710_3.dng` 绿通道平滑 `8×8` 块局域方差斜率（$`\Delta\mathrm{Var}_{12}/\Delta\mu_{12} \approx 0.223`$），均由 Python 离线分析脚本对实拍 DNG 像元直接统计得到。
-  - `[估算/理论]`：由单图平滑块方差斜率反推的转化增益 $`K_{12} \approx 4.5\ e^-/\text{ADU}_{12}`$ 与 $`\text{FWC}_{\text{ISO 100}} \approx 18,000\ e^-`$（尚未通过均匀白墙双帧差分消除 PRNU，系结合 OV7725 手册标称 `17,000–26,000 e⁻` 交叉印证的估算值）；[architecture.md §3.12](./architecture.md) 中其余 ISO 与多帧 HDR 满阱电子数均为基于该单点估算按公式外推；极暗夜景 `16B 4F` 增量趋近 `+1.8 ~ +1.9 EV` 亦为理论外推。
+### 3.1 Conditions and Methodology
+- **Firmware verified**: commit `7990b33` (`v0.1.11` + `16B 4F`), tripod-mounted high-contrast indoor desktop scene at `ISO 100` (bright cool-white overhead LED strip + dark black keyboard/chassis bezel).
+- **Test groups** (22 DNGs total):
+  - **Scene 1 (base shutter `1/100s`)**: Single-frame 10-bit (`CDI00704`), `12B 2F` (`CDI00705`), `14B 3F` (`CDI00707`), `16B 4F` (`CDI00710`).
+  - **Scene 2 (base shutter `1/50s`, `+1 EV` brighter overall to stress highlights)**: `14B 3F` (`CDI00714`), `16B 4F` (`CDI00717`).
+- **Noise and dynamic range metrics**: Across the same 150 dark `8×8` patches and the smoothest 5% of dark patches, the measured noise floor is estimated from horizontal adjacent same-color green pixel differences $`\sigma_G = \sqrt{\frac{1}{2N}\sum (G_{x+2} - G_x)^2}`$, yielding effective dynamic range $`\mathrm{DR} = \log_2(\mathrm{WhiteLevel}_{\text{eff}} / \sigma_G)`$ and dark-region SNR $`\mathrm{SNR} = 20\log_{10}(\mu_G / \sigma_G)`$.
+- **Data provenance**:
+  - `[Measured]`: 22 tripod-mounted on-device DNG captures, plus `WhiteLevel`, `BaselineExposure`, actual EXIF bracket shutter speeds, and adjacent-frame gain ratios (`~4.10×`) measured and written into DNG headers by firmware.
+  - `[Script Stats]`: Dark-region median SNR, effective DR, peak pixel value, highlight clip percentage in the tables below, and the green-channel smooth `8×8` patch local variance slope on `CDI00704.dng` / `CDI00710_3.dng` ($`\Delta\mathrm{Var}_{12}/\Delta\mu_{12} \approx 0.223`$), all computed directly from real DNG pixels by offline Python analysis scripts.
+  - `[Estimated/Theoretical]`: Conversion gain $`K_{12} \approx 4.5\ e^-/\text{ADU}_{12}`$ and $`\text{FWC}_{\text{ISO 100}} \approx 18,000\ e^-`$ inverted from single-frame smooth-patch variance slope (PRNU not yet removed via uniform flat-field two-frame differencing; cross-checked against the OV7725 datasheet spec of `17,000–26,000 e⁻`). All other ISO and multi-frame HDR full-well electron figures in [architecture.md §3.12](./architecture.md) are extrapolated by formula from this single-point estimate; the `+1.8 ~ +1.9 EV` `16B 4F` gain in extreme read-noise-limited night scenes is likewise a theoretical extrapolation.
 
-### 3.2 场景 1（`1/100s, ISO 100`）四档实拍对比
+### 3.2 Scene 1 (`1/100s, ISO 100`) Four-Mode Real-World Comparison
 
-| 模式 | 文件 | 实际分帧快门（EXIF EV 偏移） | `WhiteLevel` | `BaselineExposure` | 同暗区中位 SNR | 实测有效 DR（暗区中位 / 最平滑 5% 暗块） | 高光死白率 |
+| Mode | File | Actual Bracket Shutters (EXIF EV Offsets) | `WhiteLevel` | `BaselineExposure` | Dark-Region Median SNR | Measured Effective DR (Dark Median / Smoothest 5% Dark Patches) | Highlight Clip Rate |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **10-bit 单帧** | `CDI00704.dng` | `1/100s`（`+0.0EV`） | `4,064` | — | `13.11 dB` | `9.32 EV` | `4.29%` |
-| **12B 2F HDR** | `CDI00705_hdr.dng` | `1/200, 1/50s`（`-1.0 / +1.0EV`） | `4,162` | `+1.00 EV` | `19.17 dB`（`+6.06 dB`） | `11.16 EV` / `11.47 EV`（`+1.84 EV`） | `1.04%` |
-| **14B 3F HDR** | `CDI00707_hdr.dng` | `1/400, 1/100, 1/25s`（`-2.0 / 0 / +2.0EV`） | `17,121` | `+2.03 EV` | `22.60 dB`（`+3.68 dB`） | `12.69 EV` / `13.15 EV`（`+1.51 EV`） | `0.00%` |
-| **16B 4F HDR** | `CDI00710_hdr.dng` | `1/790, 1/200, 1/49, 1/12s`（`-3 / -1 / +1 / +3EV`） | `65,535` | `+2.99 EV` | `26.15 dB`（`+3.55 dB`） | **`14.13 EV` / `14.60 EV`**（**`+1.45 EV`**） | **`0.00%`** |
+| **10-bit Single** | `CDI00704.dng` | `1/100s` (`+0.0EV`) | `4,064` | — | `13.11 dB` | `9.32 EV` | `4.29%` |
+| **12B 2F HDR** | `CDI00705_hdr.dng` | `1/200, 1/50s` (`-1.0 / +1.0EV`) | `4,162` | `+1.00 EV` | `19.17 dB` (`+6.06 dB`) | `11.16 EV` / `11.47 EV` (`+1.84 EV`) | `1.04%` |
+| **14B 3F HDR** | `CDI00707_hdr.dng` | `1/400, 1/100, 1/25s` (`-2.0 / 0 / +2.0EV`) | `17,121` | `+2.03 EV` | `22.60 dB` (`+3.68 dB`) | `12.69 EV` / `13.15 EV` (`+1.51 EV`) | `0.00%` |
+| **16B 4F HDR** | `CDI00710_hdr.dng` | `1/790, 1/200, 1/49, 1/12s` (`-3 / -1 / +1 / +3EV`) | `65,535` | `+2.99 EV` | `26.15 dB` (`+3.55 dB`) | **`14.13 EV` / `14.60 EV`** (**`+1.45 EV`**) | **`0.00%`** |
 
-### 3.3 场景 2（`1/50s, ISO 100`）高光压测对比（`14B 3F` vs `16B 4F`）
+### 3.3 Scene 2 (`1/50s, ISO 100`) Highlight Stress Comparison (`14B 3F` vs. `16B 4F`)
 
-| 模式 | 文件 | 实际分帧快门（EXIF EV 偏移） | `WhiteLevel` | `BaselineExposure` | 峰值像素 / `WL` | 同暗区中位 SNR | 实测有效 DR（暗区中位 / 最平滑 5% 暗块） | 高光死白率 |
+| Mode | File | Actual Bracket Shutters (EXIF EV Offsets) | `WhiteLevel` | `BaselineExposure` | Peak Pixel / `WL` | Dark-Region Median SNR | Measured Effective DR (Dark Median / Smoothest 5% Dark Patches) | Highlight Clip Rate |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **14B 3F HDR** | `CDI00714_hdr.dng` | `1/200, 1/50, 1/13s`（`-2.0 / 0 / +2.0EV`） | `17,252` | `+2.04 EV` | `17,252 / 17,252` | `27.49 dB` | `12.30 EV` / `12.59 EV` | `0.88%` |
-| **16B 4F HDR** | `CDI00717_hdr.dng` | `1/400, 1/100, 1/25, 1/6s`（`-3 / -1 / +1 / +3EV`） | `65,535` | `+3.00 EV` | `50,550 / 65,535` | `29.67 dB`（`+2.18 dB`） | **`13.51 EV` / `13.89 EV`**（**`+1.21 EV`**） | **`0.00%`** |
+| **14B 3F HDR** | `CDI00714_hdr.dng` | `1/200, 1/50, 1/13s` (`-2.0 / 0 / +2.0EV`) | `17,252` | `+2.04 EV` | `17,252 / 17,252` | `27.49 dB` | `12.30 EV` / `12.59 EV` | `0.88%` |
+| **16B 4F HDR** | `CDI00717_hdr.dng` | `1/400, 1/100, 1/25, 1/6s` (`-3 / -1 / +1 / +3EV`) | `65,535` | `+3.00 EV` | `50,550 / 65,535` | `29.67 dB` (`+2.18 dB`) | **`13.51 EV` / `13.89 EV`** (**`+1.21 EV`**) | **`0.00%`** |
 
-### 3.4 关键结论
-1. **逐档动态范围增益符合传感器物理规律**：
-   - `10-bit → 12B 2F`：暗部读出噪声主导，暗部 SNR 实涨 `+6.06 dB`（`+1.01 EV`）+ 高光 `+1.00 EV`，总有效 DR 实涨 **`+1.84 EV`**；
-   - `12B 2F → 14B 3F`：高光再增 `+1.03 EV`，暗部进入散粒噪声过渡区（`+3.68 dB`），总有效 DR 再涨 **`+1.51 EV`**；
-   - `14B 3F → 16B 4F`：理论容器跨度再增 **`+1.94 ~ +2.00 EV`**（`16× → 64×`），实拍高光实得 **`+0.96 EV`**（场景 2 将 `14B 3F` 仍残留的 `0.88%` 灯条死白完全拉回至 `0.00%` 并余留 `0.37 EV` 余量），暗部在散粒噪声主导区再增 **`+3.55 dB`（`+0.49 EV`）**，常规室内实测总有效 DR 净增 **`+1.21 ~ +1.45 EV`**（`1/100s` 组实测达 **`14.13 ~ 14.60 EV`**）；极暗夜景等读出噪声主导场景下暗部增益可进一步逼近满额 `+1.0 EV`（总增量趋近 `+1.8 ~ +1.9 EV`）。
-2. **`WhiteLevel = 65535` 饱和边界表现正常**：OV7725 实测相邻帧有效增益比略高于名义 `4.00×`（约 `4.10×`，三步连乘约 `69×`），`1009 × 69` 触发 `UINT16_MAX = 65535` 钳位（仅裁掉 `-3 EV` 最顶部约 `0.09 EV`），`BaselineExposure` 仍精确锚定 `+2.99 ~ +3.00 EV`，全图无溢出、无色偏、无接缝。
-3. **OV7725 实机有效满阱容量估算（供 JSR 超分噪声模型配置）**：对 `CDI00704.dng` 与 `CDI00710_3.dng`（`ISO 100`，`WL_eff = 4039`）绿通道平滑 `8×8` 块统计局域方差斜率（扣除读出噪声后 $`\Delta \mathrm{Var}_{12} / \Delta \mu_{12} \approx 0.223`$），估算转化增益 $`K_{12} \approx 4.5\ e^-/\text{ADU}_{12}`$、有效满阱容量 $`\text{FWC}_{\text{ISO 100}} \approx \mathbf{18,000\ e^-}`$（与 OV7725 手册标称 `17,000–26,000 e⁻` 高度一致）；不同 ISO 与多帧 HDR 合成后的完整等效电子数换算见 [architecture.md §3.12](./architecture.md)。
+### 3.4 Key Conclusions
+1. **Per-step DR gains follow sensor physics**:
+   - `10-bit → 12B 2F`: Shadows are read-noise-dominated, so shadow SNR jumps `+6.06 dB` (`+1.01 EV`) plus `+1.00 EV` highlight headroom, giving **`+1.84 EV`** net effective DR;
+   - `12B 2F → 14B 3F`: Highlights gain another `+1.03 EV` while shadows enter the shot-noise transition regime (`+3.68 dB`), giving **`+1.51 EV`** additional effective DR;
+   - `14B 3F → 16B 4F`: Theoretical container span grows another **`+1.94 ~ +2.00 EV`** (`16× → 64×`); real captures gain **`+0.96 EV`** highlight headroom (in Scene 2, pulling the `0.88%` clipped LED strip remaining in `14B 3F` all the way down to `0.00%` with `0.37 EV` headroom to spare) and **`+3.55 dB` (`+0.49 EV`)** in the shot-noise-dominated shadow region, yielding **`+1.21 ~ +1.45 EV`** net effective DR in typical indoor scenes (**`14.13 ~ 14.60 EV`** measured in the `1/100s` group). In very dark read-noise-limited night scenes, shadow gains can approach the full `+1.0 EV` (total gain approaching `+1.8 ~ +1.9 EV`).
+2. **`WhiteLevel = 65535` saturation boundary behaves cleanly**: Measured OV7725 adjacent-frame effective gain ratio is slightly above nominal `4.00×` (~`4.10×`, three-step product ~`69×`), so `1009 × 69` triggers `UINT16_MAX = 65535` clamping (trimming only the top ~`0.09 EV` of the `-3 EV` frame). `BaselineExposure` stays accurately anchored at `+2.99 ~ +3.00 EV`, with zero overflow, color cast, or blend seams across the entire image.
+3. **Estimated effective OV7725 full-well capacity (for JSR super-resolution noise-model configuration)**: Measuring the local variance slope over smooth `8×8` green patches on `CDI00704.dng` and `CDI00710_3.dng` (`ISO 100`, `WL_eff = 4039`) yields $`\Delta \mathrm{Var}_{12} / \Delta \mu_{12} \approx 0.223`$ after removing read noise, implying a conversion gain of $`K_{12} \approx 4.5\ e^-/\text{ADU}_{12}`$ and an effective full-well capacity of $`\text{FWC}_{\text{ISO 100}} \approx \mathbf{18,000\ e^-}`$ (closely consistent with the OV7725 datasheet rating of `17,000–26,000 e⁻`). Full equivalent electron tables across ISO stops and multi-frame HDR modes are given in [architecture.md §3.12](./architecture.md).
 
 ---
 
-## 实验四：取景斜纹撕裂机理与 ST7789V3 刷新率 / 消隐同步实机对比
+## Experiment 4: Diagonal Viewfinder Tearing Mechanism and ST7789V3 Refresh Rate / Blanking Sync Comparison
 
-### 4.1 现象与成因
-- **实机现象**：平移相机时取景画面出现稳定的斜向分层撕裂（基线 60 Hz 下 `1X` 约 4 层，`4X` 约 1 层）。
-- **物理根因**：
-  1. **90° 扫描正交**：2.0" `ZJY200K-IF09`（`ST7789V3`）原生为 `240×320` 竖屏玻璃，硬件 Gate 驱动沿 320 长边扫描；横屏显示（`320×240`, `MADCTL MV=1`）时，屏幕刷新方向为**水平左右扫**，而 MCU 取景渲染为**垂直逐行写**（`y = 0 → 239`）。两条互相垂直的扫描前沿交汇轨迹即为斜线。
-  2. **硬件架构硬约束**：彻底消除正交撕裂需全帧 SRAM 双缓冲（`320×240` RGB565 需 `150 KB`，远超 STM32F103ZET6 `64 KB` SRAM 且 ST7789V3 无双页 GRAM）或把整帧读取+解码+写屏压入 LCD V-Blank（`≤ 12–18 ms`），而 72 MHz 下仅 GPIO 读/跳过 AL422B 309 KB RAW 即超 `20 ms`。
+### 4.1 Phenomenon and Root Cause
+- **Hardware observation**: Panning the camera produces consistent diagonal layered tearing in the live viewfinder (at baseline 60 Hz: ~4 bands in `1X`, ~1 band in `4X`).
+- **Physical root causes**:
+  1. **90° orthogonal scan axes**: The 2.0" `ZJY200K-IF09` (`ST7789V3`) is natively a `240×320` portrait glass panel whose hardware gate driver scans along the 320-pixel long edge. In landscape orientation (`320×240`, `MADCTL MV=1`), the panel refreshes **horizontally left-to-right**, whereas the MCU renders the viewfinder **vertically row-by-row** (`y = 0 → 239`). The intersection locus of two mutually perpendicular scan fronts is a diagonal line.
+  2. **Hard architectural constraints**: Eliminating orthogonal tearing completely requires either full-frame SRAM double buffering (`320×240` RGB565 needs `150 KB`, far exceeding STM32F103ZET6's `64 KB` SRAM, and ST7789V3 has no dual-page GRAM) or squeezing an entire FIFO read + demosaic + LCD write cycle into LCD V-Blank (`≤ 12–18 ms`), whereas at 72 MHz simply reading/skipping 309 KB of RAW from the AL422B over GPIO already exceeds `20 ms`.
 
-### 4.2 三组实机对照测试（同一硬件 `ST7789V3` + `OV7725`）
-- **数据来源**：`[实测]` 各组实机 HUD 帧率读数（`~10 / 7 fps`）与平移相机目视撕裂层数/观感；`[估算/理论]` “理论刷新率 / 周期”（`~59.3 / 109.3 / 40.8 Hz`）、`8.8 ms` V-Blank、TFT 充电时间缩短 `46%` 均由 ST7789V3 数据手册标称 `10 MHz` 内部振荡器与 `FRCTRL2`/`PORCTRL` 寄存器公式推导（未用示波器实测面板帧同步频率），`>20 ms` GPIO 读 FIFO 下限为基于 72 MHz 指令周期估算。
+### 4.2 Controlled Hardware Comparison (Same `ST7789V3` + `OV7725` Board)
+- **Data provenance**: `[Measured]` HUD frame rates (`~10 / 7 fps`) and visual tearing band count / subjective quality during panning; `[Estimated/Theoretical]` "Theoretical Refresh Rate / Period" (`~59.3 / 109.3 / 40.8 Hz`), `8.8 ms` V-Blank, and `46%` shorter TFT charging time are derived from the ST7789V3 datasheet nominal `10 MHz` internal oscillator and `FRCTRL2`/`PORCTRL` register formulas (not measured with an oscilloscope on the panel sync pin), and the `>20 ms` GPIO FIFO read lower bound is estimated from 72 MHz instruction cycles.
 
-| 实验组 | ST7789V3 配置与软件改动 | 理论刷新率 / 周期 `[估算/理论]` | 实测帧率（`1X / 4X`）`[实测]` | 实机主观观感与撕裂层数 `[实测]` |
+| Test Group | ST7789V3 Config & Software Changes | Theoretical Refresh Rate / Period `[Estimated/Theoretical]` | Measured FPS (`1X / 4X`) `[Measured]` | Visual Impression & Tearing Bands `[Measured]` |
 | :--- | :--- | :---: | :---: | :--- |
-| **基线（最终保留）** | `FRCTRL2 (0xC6) = 0x0F`, `PORCTRL (0xB2) = 0x0C/0x0C`（原厂 490 clks/line） | `~59.3 Hz` / `16.9 ms` | `~10 / 7 fps`（室内） | **`1X` 约 4 层，`4X` 仅 1 层**；综合观感最自然稳定，面板对比度正常 |
-| **方案 1（高频高刷）** | `FRCTRL2 (0xC6) = 0x01`（266 clks/line） | `~109.3 Hz` / `9.15 ms` | `~10 / 7 fps` | 单条斜纹略变细，但一帧内被横扫次数翻倍，**时间刷新层纹明显加重、`4X` 观感显著变差**（且每行 TFT 充电时间缩短 46%） |
-| **方案 2（热循环提速叠加）** | 在方案 1 上叠加 `raw_demosaic` `noinline/O3` + 融合 `USAT` + 32-bit `__REV16` 写 + 去 `FIFO_SKIP_1` `__NOP()` | `~109.3 Hz` / `9.15 ms` | `10 / 7 fps` | 仅轻微改变切分节拍，未能抵消高频层纹，观感仍不如原版 60 Hz |
-| **方案 3（降刷长消隐 + 扫描线同步）** | 恢复 `0xC6 = 0x0F`，`PORCTRL (0xB2) = 0x5A/0x5A`（90/90 Porch，8.8 ms V-Blank）+ 帧首 `0x45 (GSCAN)` 等待进入消隐期 | `~40.8 Hz` / `24.5 ms` | `~10 / 7 fps` | 仅改变了撕裂层数分布，**相对原版 60 Hz 无明显观感提升**，且 `4X` 不如原版单层干净 |
+| **Baseline (Kept)** | `FRCTRL2 (0xC6) = 0x0F`, `PORCTRL (0xB2) = 0x0C/0x0C` (stock 490 clks/line) | `~59.3 Hz` / `16.9 ms` | `~10 / 7 fps` (indoor) | **~4 bands in `1X`, only 1 band in `4X`**; most natural and stable overall look, normal panel contrast |
+| **Option 1 (High Refresh)** | `FRCTRL2 (0xC6) = 0x01` (266 clks/line) | `~109.3 Hz` / `9.15 ms` | `~10 / 7 fps` | Individual diagonal lines slightly thinner, but panel sweeps twice as often per frame; **temporal refresh banding noticeably worse, `4X` visibly degraded** (and per-line TFT charging time cut by 46%) |
+| **Option 2 (High Refresh + Hot-Loop Speedup)** | Option 1 plus `raw_demosaic` `noinline/O3` + fused `USAT` + 32-bit `__REV16` writes + removing `FIFO_SKIP_1` `__NOP()` | `~109.3 Hz` / `9.15 ms` | `10 / 7 fps` | Slightly alters slice cadence, fails to offset high-frequency banding; still visually worse than stock 60 Hz |
+| **Option 3 (Low Refresh Long V-Blank + Scanline Sync)** | Restore `0xC6 = 0x0F`, `PORCTRL (0xB2) = 0x5A/0x5A` (90/90 Porch, 8.8 ms V-Blank) + start-of-frame `0x45 (GSCAN)` wait for blanking | `~40.8 Hz` / `24.5 ms` | `~10 / 7 fps` | Only rearranges tearing band positions; **no meaningful visual improvement over stock 60 Hz**, and `4X` less clean than stock single-band |
 
-### 4.3 结论
-- **不合入代码改动，固件保持原厂 `60 Hz`（`0xC6 = 0x0F`, `0xB2 = 0x0C/0x0C`）配置**：在无全帧双缓冲且 $`T_{\text{paint}} > T_{\text{lcd}}`$ 的前提下，单纯调整 ST7789V3 刷新率或引入 `GSCAN` 消隐同步仅改变撕裂层数切分，无法带来实质性观感改善；原版 60 Hz 下 `1X`（~4 层）与 `4X`（1 层）反而是当前硬件条件下的最佳平衡点。
+### 4.3 Conclusion
+- **No code changes merged; firmware retains the stock `60 Hz` (`0xC6 = 0x0F`, `0xB2 = 0x0C/0x0C`) configuration**: Without full-frame double buffering and while $`T_{\text{paint}} > T_{\text{lcd}}`$, merely tuning ST7789V3 refresh rate or adding `GSCAN` blanking sync only redistributes tear bands without delivering a substantive visual gain; stock 60 Hz (`1X` ~4 bands, `4X` 1 band) remains the best balance under the current hardware constraints.
 
 ---
 
-## 实验五：电池满电带载 vs 休眠轻载实测电压与双电量曲线标定
+## Experiment 5: Measured Battery Voltage Under Operating Load vs. Light Sleep Load & Dual SoC Curve Calibration
 
-### 5.1 测试方法与电路条件
-- **硬件链路**：单节锂电池经 `HC-1.25-2PWT Pin 2 → R17 (10k) → PA1 (ADC1_IN1) → R18 (10k) || C16 (100nF) → GND`，固件使用 STM32F103 内部 `1.20V VREFINT (CH17)` 自校准采样（8 次平均）。
-- **两档负载状态与采样口径**：
-  - **工作带载（估算 `~350–420 mA` `[估算/理论]`）**：72 MHz 运行、ST7789V3 背光全亮、OV7725 常驻取景或写卡拍摄。
-  - **休眠最轻载（估算 `~70 mA` `[估算/理论]`）**：稳定工作一段时间后立即长按 `ASA` 切入普通休眠并按非唤醒键触发电量速览（保持 OV7725 休眠且在点亮背光前完成 ADC 采样；**全部成对数据均采用“稳定工作 → 立即休眠”口径，而非休眠刚唤醒瞬态的未压降电压**）。
-- **数据来源**：
-  - `[实测]`：表 5.2 中全部 26 组工作电压 $`V_{\text{work}}`$ 与休眠电压 $`V_{\text{sleep}}`$（含 24 组拔电工作→休眠实测及满电外接 `≥4.15V`、强休眠静置 `3.20V` 两组端点）均为真机屏幕机内 ADC（`1.20V VREFINT` 自校准）直接观测读数；$`\Delta V`$ 为对应实测值直接求差。
-  - `[估算/理论]`：工作 `~350–420 mA` 与休眠 `~70 mA` 电流为按主板器件手册估算（**未经串联电流表实测**）；5.3 节工作曲线 `10%–90%` 拐点结合典型单节锂电带载放电形态标定，休眠轻载曲线 `s_light_mv_tbl` 的各分段压差则直接锚定表 5.2 的全工作段真机成对实测；表 5.2 最右列“标定后显示百分比”为将实测电压代入 `adc.c` 分段插值公式的确定性计算值。
+### 5.1 Test Method and Circuit Conditions
+- **Hardware path**: Single-cell Li-ion battery via `HC-1.25-2PWT Pin 2 → R17 (10k) → PA1 (ADC1_IN1) → R18 (10k) || C16 (100nF) → GND`. Firmware self-calibrates using the STM32F103 internal `1.20V VREFINT (CH17)` reference (8-sample average).
+- **Two load states and sampling protocol**:
+  - **Active operating load (estimated `~350–420 mA` `[Estimated/Theoretical]`)**: 72 MHz active, ST7789V3 backlight at full brightness, OV7725 live viewfinder or SD capture.
+  - **Lightest sleep load (estimated `~70 mA` `[Estimated/Theoretical]`)**: After steady active operation, immediately long-press `ASA` to enter normal sleep and press a non-wake key to trigger Battery Peek (keeping OV7725 asleep and completing ADC sampling before turning on the backlight; **all paired measurements use the "steady active → immediate sleep" protocol rather than unloaded wake-transient voltages**).
+- **Data provenance**:
+  - `[Measured]`: All 26 pairs of active voltage $`V_{\text{work}}`$ and sleep voltage $`V_{\text{sleep}}`$ in Table 5.2 (24 unplugged active→sleep pairs plus the two endpoints: full-charge USB-plugged `≥4.15V` and forced-sleep rested `3.20V`) are direct on-screen readings from the on-chip ADC (`1.20V VREFINT` self-calibrated); $`\Delta V`$ is the direct difference of each measured pair.
+  - `[Estimated/Theoretical]`: Active `~350–420 mA` and sleep `~70 mA` currents are estimated from board component datasheets (**not measured with an in-series ammeter**). The `10%–90%` knees of the active curve in Section 5.3 follow a typical loaded single-cell Li-ion discharge profile, while the piecewise voltage offsets of the light-load sleep curve `s_light_mv_tbl` are anchored directly to the full-range paired measurements in Table 5.2. The rightmost column of Table 5.2 ("Calibrated Displayed %") is the deterministic output of plugging the measured voltages into the piecewise interpolation tables in `adc.c`.
 
-### 5.2 完整实测电压记录（满电至低电截止）
+### 5.2 Complete Measured Voltage Log (Full Charge to Low-Battery Cutoff)
 
-| 阶段 / 负载工况 | 工作带载电压 ($`V_{\text{work}}`$) `[实测]` | 休眠轻载电压 ($`V_{\text{sleep}}`$) `[实测]` | 压差 ($`\Delta V = V_{\text{sleep}} - V_{\text{work}}`$) `[实测差值]` | 标定后显示百分比（工作 / 休眠）`[公式计算]` |
+| Stage / Load Condition | Active Load Voltage ($`V_{\text{work}}`$) `[Measured]` | Light Sleep Voltage ($`V_{\text{sleep}}`$) `[Measured]` | Voltage Delta ($`\Delta V = V_{\text{sleep}} - V_{\text{work}}`$) `[Measured Diff]` | Calibrated Displayed % (Active / Sleep) `[Formula]` |
 | :--- | :---: | :---: | :---: | :---: |
-| 充满且仍插着 USB 电源 | `≥ 4.15 V`（前测 `4.14 V`） | `4.15 V` | `+10 mV` | `100%` / `100%` |
-| 绿灯自动停充后拔电 | `4.05 V` | `4.09 V` | `+40 mV`（`4.05→4.00V` 过渡段 `+30~+50 mV` 不稳） | `100%` / `100%` |
-| 满电稳态（`100%` 基准） | **`4.00 V`** | **`4.05 V`** | **`+50 mV`** | **`100%` / `100%`** |
-| 高电段稳态 | `3.99 V` | `4.04 V` | `+50 mV` | `98%` / `98%` |
-| 高电段稳态 | `3.98 V` | `4.03 V` | `+50 mV` | `97%` / `97%` |
-| 高电段（切低功耗即回升 `+20 mV`） | `3.92 V` | `3.95 V`（回升后 `3.97 V`） | `+30 mV`（按 `+50 mV` 标定） | `91%` / `91%`（回升后） |
-| 高电段（切低功耗即回升 `+20 mV`） | **`3.91 V`** | **`3.94 V`**（回升后 **`3.96 V`**） | `+30 mV`（按 **`+50 mV`** 标定） | **`90%` / `90%`**（回升后） |
-| 高→中段过渡 | `3.90 V` | `3.93 V` | `+30 mV` | `88%` / `87%` |
-| 高→中段过渡（稳定） | `3.86 V` | `3.90 V` | `+40 mV` | `84%` / `84%` |
-| 中段放电平台（稳定工作→休眠） | `3.84 V` | `3.87 V` | `+30 mV` | `82%` / `81%` |
-| 中段放电平台（稳定工作→休眠） | **`3.82 V`** | **`3.85 V`** | **`+30 mV`** | **`80%` / `80%`** |
-| 中段放电平台（稳定工作→休眠） | `3.79 V` | `3.82 V` | `+30 mV` | `76%` / `76%` |
-| 中段放电平台（稳定工作→休眠） | `3.69 V` | `3.72 V` | `+30 mV` | `61%` / `61%` |
-| 中段放电平台（稳定工作→休眠） | `3.67 V` | `3.70 V` | `+30 mV` | `58%` / `58%` |
-| 中段放电平台（稳定工作→休眠） | `3.66 V` | `3.69 V` | `+30 mV` | `56%` / `56%` |
-| 中段放电平台（稳定工作→休眠） | **`3.59 V`** | **`3.62 V`** | **`+30 mV`** | **`40%` / `40%`** |
-| 中段放电平台（稳定工作→休眠） | `3.54 V` | `3.57 V` | `+30 mV` | `28%` / `28%` |
-| 低电休眠插电重新开机 | **`3.53 V`** | **`3.57 V`** | `+40 mV` | **`26%` / `28%`**（`≥ 25%` 退出低电休眠） |
-| 中→低段过渡（稳定工作→休眠） | `3.50 V` | `3.53 V` | `+30 mV` | `21%` / `20%` |
-| 低电红警临界（内阻抬升） | **`3.45 V`** | **`3.50 V`** | **`+50 mV`** | **`16%` / `17%`**（同黄） |
-| 低电预警段（稳定工作→休眠） | **`3.44 V`** | **`3.49 V`** | **`+50 mV`** | **`15%` / `16%`**（同红） |
-| 低电预警段（前期实测） | `3.43 V` | `3.48 V` | `+50 mV` | `14%` / `15%` |
-| 低电预警段（前期实测） | `3.41 V` | `3.46 V` | `+50 mV` | `12%` / `13%` |
-| 低电近截止段（前期实测） | `3.30 V` | `3.35 V` | `+50 mV` | `3%` / `3%` |
-| 低电禁写 SD 临界（`0%` 基准） | **`3.25 V`**（唤醒瞬态 `3.27 V`） | **`3.31 V`** | **`+60 mV`**（均值 `+50 mV`） | **`0%` / `0%`** |
-| 低电强制休眠静置回弹端（前期实测） | **`3.20 V`** | **`3.29–3.30 V`**（静置极化恢复） | `+90 ~ +100 mV` | **`0%` / `0%`** |
+| Full charge, USB still connected | `≥ 4.15 V` (earlier `4.14 V`) | `4.15 V` | `+10 mV` | `100%` / `100%` |
+| Unplugged right after green-LED auto-termination | `4.05 V` | `4.09 V` | `+40 mV` (`4.05→4.00V` transient swings `+30~+50 mV`) | `100%` / `100%` |
+| Steady full charge (`100%` reference) | **`4.00 V`** | **`4.05 V`** | **`+50 mV`** | **`100%` / `100%`** |
+| High-SoC steady state | `3.99 V` | `4.04 V` | `+50 mV` | `98%` / `98%` |
+| High-SoC steady state | `3.98 V` | `4.03 V` | `+50 mV` | `97%` / `97%` |
+| High-SoC (rebounds `+20 mV` on entering low-power) | `3.92 V` | `3.95 V` (`3.97 V` after rebound) | `+30 mV` (calibrated at `+50 mV`) | `91%` / `91%` (post-rebound) |
+| High-SoC (rebounds `+20 mV` on entering low-power) | **`3.91 V`** | **`3.94 V`** (**`3.96 V`** after rebound) | `+30 mV` (calibrated at **`+50 mV`**) | **`90%` / `90%`** (post-rebound) |
+| High → mid transition | `3.90 V` | `3.93 V` | `+30 mV` | `88%` / `87%` |
+| High → mid transition (settled) | `3.86 V` | `3.90 V` | `+40 mV` | `84%` / `84%` |
+| Mid discharge plateau (steady active → sleep) | `3.84 V` | `3.87 V` | `+30 mV` | `82%` / `81%` |
+| Mid discharge plateau (steady active → sleep) | **`3.82 V`** | **`3.85 V`** | **`+30 mV`** | **`80%` / `80%`** |
+| Mid discharge plateau (steady active → sleep) | `3.79 V` | `3.82 V` | `+30 mV` | `76%` / `76%` |
+| Mid discharge plateau (steady active → sleep) | `3.69 V` | `3.72 V` | `+30 mV` | `61%` / `61%` |
+| Mid discharge plateau (steady active → sleep) | `3.67 V` | `3.70 V` | `+30 mV` | `58%` / `58%` |
+| Mid discharge plateau (steady active → sleep) | `3.66 V` | `3.69 V` | `+30 mV` | `56%` / `56%` |
+| Mid discharge plateau (steady active → sleep) | **`3.59 V`** | **`3.62 V`** | **`+30 mV`** | **`40%` / `40%`** |
+| Mid discharge plateau (steady active → sleep) | `3.54 V` | `3.57 V` | `+30 mV` | `28%` / `28%` |
+| Low-bat sleep plugged in & rebooted | **`3.53 V`** | **`3.57 V`** | `+40 mV` | **`26%` / `28%`** (`≥ 25%` exits low-bat sleep) |
+| Mid → low transition (steady active → sleep) | `3.50 V` | `3.53 V` | `+30 mV` | `21%` / `20%` |
+| Low-bat red-warning threshold (IR rising) | **`3.45 V`** | **`3.50 V`** | **`+50 mV`** | **`16%` / `17%`** (both yellow) |
+| Low-bat warning region (steady active → sleep) | **`3.44 V`** | **`3.49 V`** | **`+50 mV`** | **`15%` / `16%`** (both red) |
+| Low-bat warning region (earlier measurement) | `3.43 V` | `3.48 V` | `+50 mV` | `14%` / `15%` |
+| Low-bat warning region (earlier measurement) | `3.41 V` | `3.46 V` | `+50 mV` | `12%` / `13%` |
+| Near-cutoff low-bat region (earlier measurement) | `3.30 V` | `3.35 V` | `+50 mV` | `3%` / `3%` |
+| Low-bat SD write-lock threshold (`0%` reference) | **`3.25 V`** (wake transient `3.27 V`) | **`3.31 V`** | **`+60 mV`** (mean `+50 mV`) | **`0%` / `0%`** |
+| Forced low-bat sleep rested rebound (earlier measurement) | **`3.20 V`** | **`3.29–3.30 V`** (rested polarization recovery) | `+90 ~ +100 mV` | **`0%` / `0%`** |
 
-### 5.3 标定结论与固件实现（`Core/Src/adc.c`）
-1. **满电与 `0%` 基准选取**：充电满电插电达 `≥ 4.15V`，绿灯自动停充拔电呈 `4.05/4.09V`（`4.05→4.00V` 虚电段压差在 `30–50 mV` 波动）；故继续以稳定后的 **`4.00V`（工作）/ `4.05V`（休眠）** 作为 `100%` 满电基准；底端以 SD 卡写保护禁拍阈值 **`3.25V`（工作）/ `3.30V`（休眠）** 标定为 **`0%`**，使“电量归零”与“无法继续拍存照片”严格一致（强休眠 `3.20V` 及静置回弹 `3.29–3.30V` 亦稳定显示 `0%`）。
-2. **典型锂电 U 型内阻分段双曲线（取代原固定 `+50 mV` 偏移）**：24 组稳定工作→立即休眠实测完整揭示了单节锂电池的 **U 型直流内阻特征**——高电端（`≥ 3.91V`，含 `3.91/3.94V` 切低功耗即回升 `+20 mV`）与低电端（`≤ 3.45V`）压差均为 **`+50 mV`**，而中段放电平台（`3.50–3.84V`，`30%–80%`）直流内阻最低、压差稳定收窄至 **`+30 mV`**。`adc_mv_to_percent_light()` 改为独立 11 点标定表（全段实测误差 `≤ ±1%`、中位误差 **`0%`**）：
-   - **工作带载曲线 `adc_mv_to_percent()`**：`3250 / 3380 / 3490 / 3550 / 3590 / 3630 / 3680 / 3740 / 3820 / 3910 / 4000 mV`（`0%..100%`）
-   - **休眠轻载曲线 `adc_mv_to_percent_light()`**：`3300 / 3430 / 3530 / 3580 / 3620 / 3660 / 3710 / 3770 / 3850 / 3960 / 4050 mV`（`0%..100%`，两端 `+50 mV`、`20%` 过渡 `+40 mV`、`30%–80%` 中段 `+30 mV`）
-3. **休眠速览配色与低电恢复阈值对齐**：
-   - `sleep_show_battery_peek()` 使用 `adc_mv_to_percent_light()` 并以 `≤ 25%`（黄）、`≤ 16%`（红）对齐工作态 `3.52V / 3.45V` 预警边界（实测 `3.45/3.50V` 同为黄、`3.44/3.49V` 同为红），消除工作与休眠之间的百分比及颜色跳变；
-   - 低电休眠插电重启实测 `3.53/3.57V`，将亏电休眠自动切回普通休眠的阈值设为 **`BAT_RECOVER_PCT = 25%`**（对应轻载 `~3.56 V`，`3.57 V` 显示 `28%` 稳定达标并留有 `≥ 360 mV` 滞回）。
+### 5.3 Calibration Conclusions and Firmware Implementation (`Core/Src/adc.c`)
+1. **Selection of `100%` and `0%` reference points**: Full charge reads `≥ 4.15V` on USB and `4.05/4.09V` right after green-LED auto-termination unplug (surface-charge region `4.05→4.00V` fluctuates by `30–50 mV`), so **`4.00V` (active) / `4.05V` (sleep)** is retained as the settled `100%` full-charge reference. At the bottom end, **`3.25V` (active) / `3.30V` (sleep)**—the SD write-protection shoot-lock threshold—is anchored as **`0%`**, aligning "battery depleted" strictly with "unable to save photos" (forced sleep at `3.20V` and its rested rebound at `3.29–3.30V` also read cleanly as `0%`).
+2. **U-shaped Li-ion DC internal-resistance piecewise dual curves (replacing the old fixed `+50 mV` offset)**: The 24 steady active→sleep pairs clearly reveal the classic **U-shaped DC internal resistance** of a single Li-ion cell—both the high-SoC end (`≥ 3.91V`, including the `+20 mV` rebound at `3.91/3.94V` upon entering low-power) and low-SoC end (`≤ 3.45V`) show a **`+50 mV`** sag delta, whereas the mid-discharge plateau (`3.50–3.84V`, `30%–80%`) has the lowest internal resistance and narrows consistently to **`+30 mV`**. `adc_mv_to_percent_light()` was upgraded to an independent 11-point lookup table (measured error across the full range `≤ ±1%`, median error **`0%`**):
+   - **Active load curve `adc_mv_to_percent()`**: `3250 / 3380 / 3490 / 3550 / 3590 / 3630 / 3680 / 3740 / 3820 / 3910 / 4000 mV` (`0%..100%`)
+   - **Light sleep curve `adc_mv_to_percent_light()`**: `3300 / 3430 / 3530 / 3580 / 3620 / 3660 / 3710 / 3770 / 3850 / 3960 / 4050 mV` (`0%..100%`, `+50 mV` at both ends, `+40 mV` transition at `20%`, `+30 mV` across `30%–80%`)
+3. **Sleep peek color thresholds and low-battery recovery alignment**:
+   - `sleep_show_battery_peek()` uses `adc_mv_to_percent_light()` with `≤ 25%` (yellow) and `≤ 16%` (red) aligned to the active-mode `3.52V / 3.45V` warning boundaries (measured `3.45/3.50V` both yellow, `3.44/3.49V` both red), eliminating percentage and color jumps between active and sleep modes.
+   - Plugging in from low-battery sleep and rebooting measured `3.53/3.57V`, so the auto-recovery threshold from low-battery sleep back to normal sleep is set to **`BAT_RECOVER_PCT = 25%`** (~`3.56 V` light-load; `3.57 V` reads `28%`, clearing cleanly with `≥ 360 mV` hysteresis).
 
-### 5.4 `v0.1.16+` 两阶段 `500 kHz / 20 Hz` 深度休眠通宵实测（`[实测]` + `[估算/理论]`）
-- **实测条件**：`v0.1.17` 正式固件（两阶段 `500 kHz / 20 Hz` 深度休眠 + 休眠关 SD `CMD0/DeInit` + 关 OV7725 6× PLL），机身物理电源开关 `SW4` 保持闭合，由凌晨 `02:47` 静置待机至次日 `09:00`（共 **`6 小时 13 分钟 = 6.22 h`**）。
-- **观测读数 `[实测]`**（均为休眠轻载速览读数）：起始 **`3.99 V`（`93%`）** → 次日 `09:00` **`3.92 V`（`86%`）**，整夜压降 **`-70 mV`**。
-- **等效掉电与续航折算 `[估算/理论]`**：
-  - 按休眠轻载曲线（`adc_mv_to_percent_light`）：`6.22 h` 仅耗电 **`~7%`**（约 **`1.13% / h`**）；
-  - 折算 `1000 mAh` 电池端实际深度休眠平均底流约 **`~11–18 mA`**（显著优于此前按器件手册最坏值估算的 `~45 mA`），满电深度休眠理论总待机续航约 **`3 ~ 3.5 天（~70–85 小时）`**，已完全满足全天外拍与隔夜待机需求（多日存放或充电仍建议先长按 `ASA` 落盘再拨断 `SW4`）。
+### 5.4 `v0.1.16+` Two-Stage `500 kHz / 20 Hz` Deep Sleep Overnight Measurement (`[Measured]` + `[Estimated/Theoretical]`)
+- **Test conditions**: Production `v0.1.17` firmware (two-stage `500 kHz / 20 Hz` deep sleep + SD `CMD0/DeInit` in sleep + OV7725 6× PLL powered down), physical power switch `SW4` kept closed, resting idle from `02:47` to `09:00` the next morning (**`6 hours 13 minutes = 6.22 h`**).
+- **Observed readings `[Measured]`** (light-load sleep Battery Peek readings): Start **`3.99 V` (`93%`)** → `09:00` **`3.92 V` (`86%`)**, overnight voltage drop **`-70 mV`**.
+- **Equivalent drain and standby runtime conversion `[Estimated/Theoretical]`**:
+  - On the light-load sleep curve (`adc_mv_to_percent_light`): `6.22 h` consumed only **`~7%`** (~**`1.13% / h`**);
+  - Scaled to the `1000 mAh` cell, actual average battery-side deep-sleep quiescent current is **`~11–18 mA`** (substantially better than the earlier ~`45 mA` worst-case datasheet estimate), giving a theoretical full-charge deep-sleep standby life of **`~3 to 3.5 days (~70–85 hours)`**—more than enough for full-day outings and overnight standby (for multi-day storage or charging, long-pressing `ASA` to persist state and flipping `SW4` off is still recommended).
 
 ---
 
-## 实验六：C3M1 原装定焦镜头几何畸变标定与 DNG `OpcodeList3 (0xC74E)` 验证
+## Experiment 6: Stock C3M1 Prime Lens Geometric Distortion Calibration & DNG `OpcodeList3 (0xC74E)` Verification
 
-### 6.1 实验目的、方法与数据来源
-验证 C3M1 原装等效 50mm 定焦手动镜头在不同物距下的几何畸变特性，标定固件 DNG 1.4 `OpcodeList3 (0xC74E)` 单平面 `WarpRectilinear`（$`r_{\text{src}} = r(k_{r0} + k_{r1} r^2)`$，归一化半径 $`m = \sqrt{320^2 + 240^2} = 400\text{ px}`$，默认居中中心 `(0.5, 0.5)`）的最佳 `kr1` 参数，并在 Adobe Lightroom Classic / Camera Raw 中实机验片。
+### 6.1 Objective, Methodology, and Data Provenance
+Characterize the geometric distortion of the stock C3M1 ~50mm-equivalent manual prime lens across focusing distances, calibrate the optimal `kr1` coefficient for firmware DNG 1.4 `OpcodeList3 (0xC74E)` single-plane `WarpRectilinear` ($`r_{\text{src}} = r(k_{r0} + k_{r1} r^2)`$, normalized radius $`m = \sqrt{320^2 + 240^2} = 400\text{ px}`$, default centered `(0.5, 0.5)`), and verify the output directly in Adobe Lightroom Classic / Camera Raw.
 
-- **测试样本**（6 张 C3M1 真机实拍 DNG，不入库）：
-  - 远景 `CDI00623.dng`（~20 m+，桥面水平护栏与竖直灯杆）
-  - 中远景 `CDI00621.dng`（~10 m，路面标线与路缘）
-  - 中距 `CDI00629.dng`（~3–5 m，公交站台左右整高立柱）
-  - 近距 `CDI00628.dng`（~0.3 m，汽车头枕竖直金属柱）
-  - 近距标准矩形框 `CDI00817.dng`（笔记本四边边框）与 `CDI00819.dng`（高反差大显示器上下白边 + 左右黑边，四边对称覆盖画面四周）
-- **数据来源**：
-  - `[实测]`：全部 6 张真机实拍 DNG，以及将不同候选 `kr1`（`-0.02 .. -0.10` 与 `+0.04/+0.08`，步进细至 `0.001`）注入标准 DNG `OpcodeList3 (0xC74E)` 后在 Adobe Lightroom / Camera Raw 中的逐档肉眼对比结论（确认 `0xC74E` 自动生效、识别 `-0.080..-0.090` 过矫偏枕形、识别上下边缘畸变不对称、选定甜点 **`kr1 = -0.072`**）。
-  - `[脚本统计]`：Python 离线 Plumb-line 直线拟合脚本基于实拍 DNG 亚像素边缘提取计算的各条直线与联合拟合 `kr1`、矫正前后直线 RMS 残差、二阶 `kr2` 检验及自由光学中心 `(cx, cy)` 拟合值。
-  - `[估算/理论]`：视野留存百分比及 `kr0 = 1 - 0.36·kr1` 最大内接无黑边缩放的几何推算；物距从 `∞` 调焦至 `0.5 m` 像距伸出量 `< 0.08 mm`（按实焦 $`f \approx 5\text{–}6\text{ mm}`$ 薄透镜公式估算）。
+- **Test samples** (6 on-device C3M1 DNG captures, not checked into git):
+  - Far distance `CDI00623.dng` (~20 m+, horizontal bridge guardrails and vertical lamp post)
+  - Mid-far distance `CDI00621.dng` (~10 m, road markings and curb)
+  - Mid distance `CDI00629.dng` (~3–5 m, full-height left/right bus-stop pillars)
+  - Close distance `CDI00628.dng` (~0.3 m, vertical metal car-headrest post)
+  - Close standard rectangular frames `CDI00817.dng` (four-sided laptop bezel) and `CDI00819.dng` (high-contrast large monitor top/bottom white edges + left/right black bezels symmetrically framing all four edges)
+- **Data provenance**:
+  - `[Measured]`: All 6 on-device DNG captures, plus step-by-step visual comparisons in Adobe Lightroom / Camera Raw after injecting candidate `kr1` values (`-0.02 .. -0.10` and `+0.04/+0.08`, down to `0.001` steps) into standard DNG `OpcodeList3 (0xC74E)` (confirming automatic `0xC74E` activation, spotting pincushion over-correction at `-0.080..-0.090`, spotting top/bottom distortion asymmetry, and selecting the sweet spot **`kr1 = -0.072`**).
+  - `[Script Stats]`: Offline Python plumb-line straight-line fitting using sub-pixel edge extraction on real DNGs to compute per-line and joint `kr1`, pre/post-correction line RMS residuals, 2nd-order `kr2` tests, and free optical-center `(cx, cy)` fits.
+  - `[Estimated/Theoretical]`: Field-of-view retention percentages and geometric derivation of `kr0 = 1 - 0.36·kr1` maximum inscribed borderless scaling; focus-throw image-distance extension `< 0.08 mm` from `∞` to `0.5 m` (thin-lens estimate using real focal length $`f \approx 5\text{–}6\text{ mm}`$).
 
-### 6.2 跨物距 Plumb-line 拟合结果（`[脚本统计]`，固定居中 `(320, 240)`）
+### 6.2 Cross-Distance Plumb-Line Fit Results (`[Script Stats]`, Fixed Center `(320, 240)`)
 
-| 实拍样本与物距 | 拟合干净直线 | 单项 / 联合拟合 `kr1` | 矫正前 → 后直线 RMS 残差 |
+| Sample & Distance | Clean Fitted Lines | Individual / Joint `kr1` | Pre → Post Line RMS Residual |
 | :--- | :--- | :---: | :---: |
-| `CDI00623.dng`（远景 ~20 m+） | 画面下方 3 条水平护栏 + 左侧竖直灯杆中心线（4 条） | `-0.0866`（灯杆 `-0.0711` / 底栏 `-0.0854`） | `2.08 px` → `0.29 px` |
-| `CDI00621.dng`（中远景 ~10 m） | 画面下方 3 条路面标线（3 条） | `-0.0900`（下边线 `-0.0752`） | `0.83 px` → `0.16 px` |
-| `CDI00629.dng`（中距 ~3–5 m） | 站台左右两侧整高立柱（2 条） | `-0.0867`（左柱 `-0.0926` / 右柱 `-0.0663`） | `1.21 px` → `0.44 px` |
-| `CDI00819.dng`（大显示器四框） | **上白边**（`n=159`） | **`-0.0524`** | `0.93 px` → **`0.086 px`** |
-| `CDI00819.dng`（大显示器四框） | **下白边**（`n=161`） | **`-0.0963`** | `1.62 px` → **`0.096 px`** |
-| `CDI00819.dng`（大显示器四框） | **左边框 / 右边框**（`n=46 / 63`） | `-0.0390` / **`-0.0726`** | `0.56→0.46 px` / `0.53→0.24 px` |
-| **`CDI00819.dng` 四边联合（居中）** | 上下左右完整四框（`cx=320, cy=240`） | **`-0.0708`**（`-0.072` 处同为 `0.436 px`） | `1.17 px` → **`0.436 px`** |
-| **`CDI00819.dng` 四边联合（自由中心）** | 释放 `(cx, cy)` 搜得 **`(280, 200)`**（向左上偏心 ~40 px） | **`-0.0721`** | `1.17 px` → **`0.214 px`** |
+| `CDI00623.dng` (far ~20 m+) | 3 lower horizontal guardrails + left vertical lamp-post centerline (4 lines) | `-0.0866` (post `-0.0711` / bottom rail `-0.0854`) | `2.08 px` → `0.29 px` |
+| `CDI00621.dng` (mid-far ~10 m) | 3 lower road-surface markings (3 lines) | `-0.0900` (bottom edge `-0.0752`) | `0.83 px` → `0.16 px` |
+| `CDI00629.dng` (mid ~3–5 m) | Left & right full-height bus-stop pillars (2 lines) | `-0.0867` (left pillar `-0.0926` / right pillar `-0.0663`) | `1.21 px` → `0.44 px` |
+| `CDI00819.dng` (monitor 4 edges) | **Top white edge** (`n=159`) | **`-0.0524`** | `0.93 px` → **`0.086 px`** |
+| `CDI00819.dng` (monitor 4 edges) | **Bottom white edge** (`n=161`) | **`-0.0963`** | `1.62 px` → **`0.096 px`** |
+| `CDI00819.dng` (monitor 4 edges) | **Left / right bezel** (`n=46 / 63`) | `-0.0390` / **`-0.0726`** | `0.56→0.46 px` / `0.53→0.24 px` |
+| **`CDI00819.dng` 4-edge joint (centered)** | Full top/bottom/left/right frame (`cx=320, cy=240`) | **`-0.0708`** (identical `0.436 px` at `-0.072`) | `1.17 px` → **`0.436 px`** |
+| **`CDI00819.dng` 4-edge joint (free center)** | Free `(cx, cy)` converges to **`(280, 200)`** (~40 px upper-left decentering) | **`-0.0721`** | `1.17 px` → **`0.214 px`** |
 
-> 注：在远景组（`623 / 621 / 629`）上叠加二阶项 `kr2` 的拟合结果为 `kr2 = +0.0000`（RMS 0 改善），说明该镜头在单轴上基本为纯三阶径向桶形畸变，无需二阶项。
+> Note: Adding a second-order term `kr2` across the far-distance set (`623 / 621 / 629`) converged to `kr2 = +0.0000` (zero RMS improvement), confirming the lens has essentially pure 3rd-order radial barrel distortion along each axis with no need for higher-order terms.
 
-### 6.3 关键发现与固件落地
-1. **定位并修复了 DNG `OpcodeList3` Tag 号 Bug**：早期固件误写为 `0xC742`，导致 Lightroom / Camera Raw 完全忽略；依据 DNG 1.3/1.4 规范修正为 **`0xC74E`（51022）** 后，Lightroom 与 Camera Raw 打开 DNG 即自动应用畸变矫正。
-2. **揭示了上下畸变不对称的物理根因（镜头装配偏心）**：
-   - Lightroom 肉眼对比与 `CDI00819.dng` 四框脚本拟合高度一致：上白边单独拟合仅 `-0.0524`（`0.086 px` RMS），而下白边高达 `-0.0963`（`0.096 px` RMS）；释放光学中心后拟合出 **`(cx, cy) ≈ (280, 200)`**，四框总残差直接减半至 `0.214 px`，且此时真实径向系数恰为 **`kr1 = -0.0721`**。
-   - 这也完美解释了为何早期仅靠画面下半部护栏/路面标线（`CDI00623` / `CDI00621`）按居中 `(320, 240)` 拟合时偏高至 `-0.087 ~ -0.090`，在全画面目视下出现轻微过矫枕形，而全画面综合甜点精准落在 **`kr1 = -0.072`**（`[实测]` Lightroom 肉眼定标 `-0.072` 与 `[脚本统计]` 自由中心拟合 `-0.0721` 吻合至 `0.0001`）。
-3. **最大内接无黑边缩放 `maxfov` 对比验收（`kr1 = -0.072`）**：
-   - 在全部 6 张实拍样本上以 Lightroom / Camera Raw 实测对比 `kr0 = 1.0` 与 `maxfov`（4:3 画面上下边中点 $`r^2 = 0.36`$，桶形畸变取 $`k_{r0} = 1 - 0.36 k_{r1} = 1.02592`$；枕形畸变取 $`k_{r0} = 1 - k_{r1}`$）：
+### 6.3 Key Findings and Firmware Adoption
+1. **Located and fixed a DNG `OpcodeList3` Tag ID bug**: Early firmware mistakenly wrote `0xC742`, causing Lightroom / Camera Raw to ignore it silently. Correcting the tag to **`0xC74E` (51022)** per the DNG 1.3/1.4 specification made Lightroom and Camera Raw apply lens distortion correction automatically on open.
+2. **Identified the physical cause of top/bottom distortion asymmetry (lens assembly decentering)**:
+   - Visual Lightroom checks matched the `CDI00819.dng` four-edge script fit closely: the top white edge alone fits `-0.0524` (`0.086 px` RMS), while the bottom white edge reaches `-0.0963` (`0.096 px` RMS). Releasing the optical center yields **`(cx, cy) ≈ (280, 200)`**, halving the 4-edge residual to `0.214 px`, with the true radial coefficient landing right at **`kr1 = -0.0721`**.
+   - This fully explains why early centered `(320, 240)` fits relying solely on lower-half guardrails/road lines (`CDI00623` / `CDI00621`) skewed high to `-0.087 ~ -0.090` and looked mildly pincushion-overcorrected full-frame, whereas the full-frame sweet spot lands precisely at **`kr1 = -0.072`** (`[Measured]` visual Lightroom calibration `-0.072` matches `[Script Stats]` free-center fit `-0.0721` to `0.0001`).
+3. **Maximum inscribed borderless scaling `maxfov` acceptance test (`kr1 = -0.072`)**:
+   - Compared `kr0 = 1.0` vs. `maxfov` across all 6 real captures in Lightroom / Camera Raw (for 4:3 frames the top/bottom edge midpoints lie at $`r^2 = 0.36`$, so barrel distortion uses $`k_{r0} = 1 - 0.36 k_{r1} = 1.02592`$ while pincushion uses $`k_{r0} = 1 - k_{r1}`$):
 
-| 方案（`kr1 = -0.072`） | 上下边中点视野留存 `[估算/理论]` | 左右边中点视野留存 `[估算/理论]` | 四角对角线留存 `[估算/理论]` | Lightroom / ACR 实测观感 `[实测]` |
+| Option (`kr1 = -0.072`) | Top/Bottom Midpoint FoV Retention `[Estimated/Theoretical]` | Left/Right Midpoint FoV Retention `[Estimated/Theoretical]` | Corner Diagonal Retention `[Estimated/Theoretical]` | Lightroom / ACR Visual Result `[Measured]` |
 | :--- | :---: | :---: | :---: | :--- |
-| 普通缩放（`kr0 = 1.0000`） | `97.4%`（上下各裁 `6.2 px`） | `95.4%`（左右各裁 `14.7 px`） | `92.8%`（对角裁 `28.8 px`） | 直线拉直，但上下左右边缘裁切感较明显 |
-| **`maxfov`（`kr0 = 1.0259`）** | **`100.0%`（上下 0 裁切）** | **`98.0%`（左右仅裁 `6.5 px`）** | **`95.4%`（对角裁 `18.4 px`）** | **视野明显更宽、像素损失减半、四周完全无黑边，选定合入固件** |
+| Standard scaling (`kr0 = 1.0000`) | `97.4%` (`6.2 px` cropped top & bottom) | `95.4%` (`14.7 px` cropped left & right) | `92.8%` (`28.8 px` diagonal crop) | Straight lines corrected, but noticeable edge cropping on all four sides |
+| **`maxfov` (`kr0 = 1.0259`)** | **`100.0%` (0 top/bottom crop)** | **`98.0%` (only `6.5 px` cropped left & right)** | **`95.4%` (`18.4 px` diagonal crop)** | **Visibly wider FoV, pixel loss halved, zero black borders on all sides; selected for firmware** |
 
-4. **固件菜单与配置细化（`c3m1.cfg` schema v14 → v16）**：
-   - 将 `LENS DIST` 步进由 `0.01` 细化为 **`0.002`**（范围 `-0.200 .. +0.200`，仍占原 `1 B` `int8_t`，无损迁移 v13 配置），使实机可直接精准设定 **`-0.072`**；
-   - `c3m1_dng.c` 的 `WarpRectilinear` 默认启用 `maxfov` 内接缩放（$`k_{r1} < 0`$ 时 $`k_{r0} = 1 - 0.36 k_{r1}`$，$`k_{r1} > 0`$ 时 $`k_{r0} = 1 - k_{r1}`$），在零黑边前提下最大限度保留 640×480 边缘像素；
-   - 保持居中 `(0.5, 0.5)` 以兼顾不同机身装配偏心公差（单机实测发现已同步记入批次漂移核对清单）；暗角 `LENS VIG` 保持 `0.05` 步进（对应四角约 `0.024–0.07 EV`/格），标定结果详见下方实验 7。
-5. **机内实时矫正（1X 监看 & 直出 JPEG）与取景热循环实测性能及已知权衡（`[实测]`）**：
-   - 初版机内畸变（4× 完整 3×3 解马赛克 + 逐像素非线性重采样，未并行 DMA1）在 STM32F103ZET6 上实测 1X 监看 **`7 fps`**、直出 JPEG 编码写卡耗时 **`6 s`**；
-   - 第一轮优化（`272ee41`：JPEG 改为 MCU 四角分段双线性步进 + 单遍 12 次查表 Bayer 通道/菱形绿晶格双线性与零 `% 50` 除法；1X 监看改为 20 段 16 px 分段线性无分支半字拷贝 + DMA1 行发送期并行预取 AL422B）后，实测 1X 开启/关闭畸变均为 **`8 fps`**、`4X` 为 **`6–7 fps`**，直出 JPEG 速度亦明显改善；
-   - 第二轮取景热循环优化（`871c5a4`：1.75× 色度增强代数化简并融合 Cortex-M3 单周期 `USAT ASR` + 32-bit `REV16` 双像素写、去冗余 `FIFO_SKIP_1` `__NOP()`、`fifo_read_r_320` / `raw_demosaic_320_sampled` / `vf_apply_focus_peaking` 4× 展开与无跳转主路径、HUD 32-bit SWAR 暗化，0 新增 `.bss`）后，实机复测帧率进一步提升至：**`1X (INCAM DISTORT = OFF)` `9–10 fps`**、**`1X (INCAM DISTORT = ON)` `8 fps`**、**`4X` 原生 1:1 放大 `8 fps`**（`4X` 较前版 `6–7 fps` 明显顺滑）；
-   - **1X 监看“错位边界”现象记录（`[实测]`）**：开启机内实时畸变后，1X 监看画面中靠近边缘的直线可明显看到 **2 px 高的水平阶梯状错位边界**。成因是 1X 取景为保流畅底层采用 `320×120` 逐对行渲染（纵向 2× 复制至 `320×240` LCD）并配合最近邻重采样，每当拉直映射跨过一行源行对即产生 2 LCD 像素的离散跳变；该现象仅存在于 1X 监看预览，不影响采用双线性插值的直出 JPEG 与 DNG 嵌入缩略图，更不影响无损 DNG RAW；
-   - **独立机内开关 `INCAM DISTORT`（schema v16，位于 `LENS VIG` 下方，默认 `OFF`）**：关闭时仅向 DNG 写入 `OpcodeList3 (0xC74E)` 矫正信息，1X 监看、直出 JPEG 与缩略图均不做几何重采样；后续叠加 U1 行间抗锯齿优化（`15b824c`）与 64 级融合暗角优化（`9a0b1e3`）后，实机 **`INCAM DISTORT (ON/OFF) × ANTI-ALIASING (ON/OFF)` 全部组合在 `LENS VIG = +1.15` 下均稳跑 `9–10 fps`**（`4X` 维持 `8 fps`）。
+4. **Firmware menu and config refinement (`c3m1.cfg` schema v14 → v16)**:
+   - Refined `LENS DIST` step size from `0.01` to **`0.002`** (range `-0.200 .. +0.200`, still fitting in the same `1 B` `int8_t`, lossless migration from v13 configs), allowing exact in-camera selection of **`-0.072`**;
+   - `c3m1_dng.c` enables `maxfov` inscribed scaling by default in `WarpRectilinear` ($`k_{r0} = 1 - 0.36 k_{r1}`$ for $`k_{r1} < 0`$, $`k_{r0} = 1 - k_{r1}`$ for $`k_{r1} > 0`$), maximizing retained 640×480 edge pixels with zero black borders;
+   - Retained centered `(0.5, 0.5)` to accommodate unit-to-unit lens assembly tolerances across bodies (single-unit decentering finding recorded in the batch-variance checklist); `LENS VIG` retains `0.05` steps (~`0.024–0.07 EV`/step at corners), with full calibration results detailed in Experiment 7 below.
+5. **In-camera real-time correction (1X live view & straight-out-of-camera JPEG) performance measurements and known trade-offs (`[Measured]`)**:
+   - Initial in-camera distortion prototype (4× full 3×3 demosaic + per-pixel nonlinear resampling, without DMA1 overlap) measured **`7 fps`** in 1X live view and **`6 s`** for JPEG encode + SD write on STM32F103ZET6;
+   - After Round 1 optimization (`272ee41`: JPEG switched to MCU four-corner piecewise-bilinear stepping + single-pass 12-LUT Bayer channel / diamond-green bilinear interpolation with zero `% 50` division; 1X live view switched to 20-segment 16-px piecewise-linear branchless halfword copy + AL422B prefetch overlapped with DMA1 row transfer), both distortion ON and OFF measured **`8 fps`** at 1X and **`6–7 fps`** at `4X`, with noticeably faster JPEG writes;
+   - After Round 2 viewfinder hot-loop optimization (`871c5a4`: algebraically simplified 1.75× chroma boost fused with single-cycle Cortex-M3 `USAT ASR` + 32-bit `REV16` dual-pixel writes, removed redundant `FIFO_SKIP_1` `__NOP()`, 4× unrolled branchless main paths in `fifo_read_r_320` / `raw_demosaic_320_sampled` / `vf_apply_focus_peaking`, 32-bit SWAR HUD darkening, 0 new `.bss`), hardware re-tests improved to: **`1X (INCAM DISTORT = OFF)` `9–10 fps`**, **`1X (INCAM DISTORT = ON)` `8 fps`**, **`4X` native 1:1 zoom `8 fps`** (`4X` visibly smoother than the earlier `6–7 fps`);
+   - **Record of 1X live-view "stair-stepped edge" artifact (`[Measured]`)**: With in-camera real-time distortion enabled, straight lines near frame edges in 1X live view show visible **2-px-tall horizontal stair-step discontinuities**. This occurs because 1X live view renders `320×120` paired rows (2× vertically duplicated to the `320×240` LCD) with nearest-neighbor resampling for speed, so whenever the warp crosses a source row-pair boundary it steps by 2 LCD pixels. The artifact exists only in 1X live preview—neither bilinear-interpolated straight-out-of-camera JPEGs, nor embedded DNG thumbnails, nor lossless DNG RAWs are affected;
+   - **Dedicated `INCAM DISTORT` toggle (schema v16, below `LENS VIG`, default `OFF`)**: When `OFF`, firmware only writes `OpcodeList3 (0xC74E)` metadata to DNG without geometrically resampling 1X live view, JPEGs, or thumbnails. After subsequently adding U1 inter-row anti-aliasing optimization (`15b824c`) and 64-level fused vignetting (`9a0b1e3`), **all four combinations of `INCAM DISTORT (ON/OFF) × ANTI-ALIASING (ON/OFF)` run steadily at `9–10 fps` even with `LENS VIG = +1.15`** (`4X` holds `8 fps`).
 
 ---
 
-## 实验 7：标配 6mm f/1.6 镜头平场暗角标定与 `FixVignetteRadial` 定标
+## Experiment 7: Stock 6mm f/1.6 Lens Flat-Field Vignetting & `FixVignetteRadial` Calibration
 
-- **数据来源**：`[实测]` 标配 6mm f/1.6 镜头实拍平场 DNG 对照组（裸拍显示器白屏 `CDI00994/996/997`、白墙/纸面 `CDI00995/999`、白屏垫纸漫射全对焦行程 4 组 `CDI01001–01004`、`LENS VIG = +1.05` 复测 4 组 `CDI01005–01008`、`LENS VIG = +1.15` 复测 4 组 `CDI01009–01012`）；`[脚本统计]` 线性化（查 `0xC618` 扣 `BL`）后按 32×32 分块 70% 分位避开格线，并联合 2D 线性光照倾斜与 DNG 1.4 `FixVignetteRadial`（$`g(r) = 1 + k_0 r^2`$，$`r = \sqrt{(x-320)^2 + (y-240)^2} / 400`$）最小二乘拟合，同时在叠合 `WarpRectilinear (kr1 = -0.072, kr0 = 1.02592)` 后的最终输出画幅上评估径向平整度。
+- **Data provenance**: `[Measured]` flat-field DNG control sets captured with the stock 6mm f/1.6 lens (bare white LCD monitor `CDI00994/996/997`, white wall/paper `CDI00995/999`, paper-diffused white screen across 4 focus stops `CDI01001–01004`, `LENS VIG = +1.05` re-test `CDI01005–01008`, `LENS VIG = +1.15` re-test `CDI01009–01012`); `[Script Stats]` linearized (via `0xC618` LUT minus `BL`), binned into 32×32 tiles taking the 70th percentile to reject grid lines, and jointly least-squares fitted against a 2D linear illumination tilt plus DNG 1.4 `FixVignetteRadial` ($`g(r) = 1 + k_0 r^2`$, $`r = \sqrt{(x-320)^2 + (y-240)^2} / 400`$), then evaluated for radial flatness on the final output frame after composing `WarpRectilinear (kr1 = -0.072, kr0 = 1.02592)`.
 
-### 7.1 光源陷阱对照与漫射平场拟合结果
+### 7.1 Light-Source Pitfall Controls & Diffused Flat-Field Fit Results
 
-| 样本组 | 拍摄条件 | 最优 1 阶 `k0`（2D 去倾斜） | 四角原始亮度 (`r=0.97`) | 2D 拟合 RMS | 结论 |
+| Sample Group | Shooting Condition | Optimal 1st-Order `k0` (2D Detilted) | Raw Corner Brightness (`r=0.97`) | 2D Fit RMS | Conclusion |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| `CDI00994 / 996 / 997` | **裸拍电脑显示器白屏**（ISO 100） | `+1.96 ~ +2.25` | `0.30 ~ 0.32` | — | **不可用**：混入液晶背光增亮膜/偏光片大视角亮度衰减与 `B/G` 视角色偏，表观暗角被高估约 2× |
-| `CDI00995 / 999` | 室内白纸 / 白墙（ISO 100 / 500） | `+1.07` / `+1.25` | `0.46 ~ 0.55` | `2.67%` | 真实范围参考；单张存在明显室内顶灯上下梯度（最高 15%） |
-| `CDI01001–01004` | **白屏垫纸漫射**（4 档对焦：近摄 → 无穷远，ISO 160） | **`+0.98 → +0.99 → +1.02 → +1.14`** | `0.55 ~ 0.58` | `2.60–3.18%` | 垫纸成功消除屏幕视角衰减与视角色偏；清晰反映镜头由近摄伸出到无穷远缩回时暗角由 `+0.99` 平滑增至 `+1.14` |
-| `CDI01005–01008` | 白屏垫纸漫射（ISO 100，机内 `LENS VIG = +1.05` 复测） | `+0.92`（最近） / **`+1.07 ~ +1.10`**（中远） | `0.55 ~ 0.61` | `3.08–3.56%` | 独立复测高度可重复；中远焦段 `k0` 稳定收敛于 `+1.07 ~ +1.14` |
+| `CDI00994 / 996 / 997` | **Bare white computer monitor** (ISO 100) | `+1.96 ~ +2.25` | `0.30 ~ 0.32` | — | **Invalid**: contaminated by LCD BEF/polarizer off-axis falloff and `B/G` viewing-angle color shift, overestimating apparent vignetting by ~2× |
+| `CDI00995 / 999` | Indoor white paper / wall (ISO 100 / 500) | `+1.07` / `+1.25` | `0.46 ~ 0.55` | `2.67%` | True-range reference; individual shots contain strong overhead-lamp vertical gradients (up to 15%) |
+| `CDI01001–01004` | **Paper-diffused white monitor** (4 focus stops: close → ∞, ISO 160) | **`+0.98 → +0.99 → +1.02 → +1.14`** | `0.55 ~ 0.58` | `2.60–3.18%` | Paper diffuser cleanly removes LCD off-axis falloff and color shift; accurately tracks vignetting rising smoothly from `+0.99` (extended close focus) to `+1.14` (retracted infinity focus) |
+| `CDI01005–01008` | Paper-diffused white monitor (ISO 100, in-camera `LENS VIG = +1.05` re-test) | `+0.92` (closest) / **`+1.07 ~ +1.10`** (mid–far) | `0.55 ~ 0.61` | `3.08–3.56%` | Highly repeatable independent re-test; mid-to-far focus `k0` converges reliably to `+1.07 ~ +1.14` |
 
-### 7.2 叠合 `WarpRectilinear (-0.072)` 后的 `k0 = +1.05` vs `+1.15` 验收
+### 7.2 Composed `WarpRectilinear (-0.072)` Verification: `k0 = +1.05` vs. `+1.15`
 
-- 色彩暗角核查：全组漫射样本在 `r = 0.97` 处 `R/G` 仅降 `2–4%`、`B/G` 仅升 `4–5%`，说明无需独立 RGB 分通道暗角表，单通道共享 `FixVignetteRadial` 即可满足精度要求。
-- 叠合实机 `WarpRectilinear (kr1 = -0.072)` 裁切极角（$`r > 0.954`$）后的最终成片径向平整度对比（`CDI01007 / 1008` 线性 `G/G0`，`r = 0.05 → 0.95`）：
-  - **`k0 = +1.05`（21 格）**：`r = 0.55–0.75` 中外圈仍残留 `-4% ~ -5%`（`0.95–0.96`）轻微发暗环；
-  - **`k0 = +1.15`（23 格）**：`r = 0.05–0.85` 全部压平至 **`0.98 ~ 1.01`**（`±1–2%`），中外圈发暗环彻底消失，最角尖 `r = 0.95` 线性仅 `+7%`（sRGB 约 `+3%` 肉眼无感），且与无穷远平场实测 `+1.14` 及 `CDI01009–01012` 实拍目视验收一致。
-- **固件落地**：将 [c3m1_cfg.c](../Core/Src/c3m1_cfg.c) 中 `6mm F1.6` 镜头预设的 `.vignette` 由 `0U` 更新为 **`23U`（`+1.15`）**；选中 `6mm F1.6` 预设时自动联动 `FOCAL=6mm / F1.6 / DIST=-0.072 / VIG=+1.15`，仍支持用户在菜单中按需手动微调或关闭。
+- Color vignetting check: Across all diffused samples at `r = 0.97`, `R/G` drops by only `2–4%` and `B/G` rises by only `4–5%`, confirming that a single shared `FixVignetteRadial` plane is sufficient without per-channel RGB vignetting tables.
+- Radial flatness on the final output frame after `WarpRectilinear (kr1 = -0.072)` crops the extreme corners ($`r > 0.954`$) (`CDI01007 / 1008` linear `G/G0`, `r = 0.05 → 0.95`):
+  - **`k0 = +1.05` (21 steps)**: A faint `-4% ~ -5%` (`0.95–0.96`) darkened ring remains in the outer-mid zone `r = 0.55–0.75`;
+  - **`k0 = +1.15` (23 steps)**: Flattens `r = 0.05–0.85` completely to **`0.98 ~ 1.01`** (`±1–2%`), eliminating the outer-mid dark ring; the very corner tip `r = 0.95` is only `+7%` linear (~`+3%` sRGB, visually imperceptible), matching both the infinity flat-field measurement (`+1.14`) and visual inspection of `CDI01009–01012`.
+- **Firmware adoption**: Updated `.vignette` of the `6mm F1.6` lens preset in [c3m1_cfg.c](../Core/Src/c3m1_cfg.c) from `0U` to **`23U` (`+1.15`)**. Selecting the `6mm F1.6` preset automatically populates `FOCAL=6mm / F1.6 / DIST=-0.072 / VIG=+1.15`, while still allowing manual adjustment or disabling in the menu.

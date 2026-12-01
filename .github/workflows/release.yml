@@ -82,14 +82,14 @@ jobs:
             echo ""
             echo "---"
             echo ""
-            echo "## CI 构建信息与产物校验"
+            echo "## CI Build Info & Checksums"
             echo ""
-            echo "- **编译器**：\`${GCC_VER}\`"
-            echo "- **固件体积**："
+            echo "- **Compiler**: \`${GCC_VER}\`"
+            echo "- **Firmware Size**:"
             echo '```text'
             arm-none-eabi-size build/bootloader/c3m1_bootloader.elf build/app/c3m1_app.elf
             echo '```'
-            echo "- **SHA-256 校验**："
+            echo "- **SHA-256 Checksums**:"
             echo '```text'
             cat dist/SHA256SUMS.txt
             echo '```'
