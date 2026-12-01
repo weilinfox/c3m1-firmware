@@ -6,6 +6,30 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-01
+
+See [docs/releases/v0.2.0.md](./docs/releases/v0.2.0.md) for detailed release notes.
+
+### Added
+- **Dual-partition Bootloader + App architecture & card-based `.c3fw` self-updater (`0x08000000` / `0x08010000`)**:
+  - Split STM32F103ZET6 512 KB Flash into a `64 KB` Bootloader (`0x08000000`, `50.0 KB` used) with a fixed `C3BL` service jump table at `0x08000200` (sharing FatFs, 24 MHz 4-bit SDIO DMA2, ST7789V3 LCD, and font routines) and a `384 KB` updatable App (`0x08010000`, `181.8 KB` used) with a `C3AP` CRC-32 metadata header at `0x08010200`, strictly preserving the `0x08070000` persistent `ShutterCount` sector;
+  - Added automatic SD card firmware update from `/CAYE_FW/c3m1_app.c3fw` with pre-flash battery guard (`>= 3.45V`), full IEEE CRC-32 validation prior to erase, post-write flash verification, automatic `.c3fw.done` rename on success, and `4X`-hold boot rescue mode (`ASA` returns to App);
+  - Added unified `Makefile` + `scripts/c3m1_pack_fw.py` generating `c3m1_full.{hex,bin}`, `c3m1_app.{hex,bin,c3fw}`, and `c3m1_bootloader.hex` with zero viewfinder performance regression (`1X 76 ms / 4X 94 ms`).
+- **Bidirectional SWD RTT file upload & one-command firmware push (`put` / `push-fw`)**:
+  - Added flow-controlled RTT upload in `c3m1_rtt.c` (`1024 B` Down ring, `512 B` chunks, `_swd.tmp` atomic rename + end-to-end IEEE CRC-32) and `scripts/c3m1_swd.py put` / `push-fw` subcommands (`37.9 KB/s` measured on hardware; deploys `.c3fw` directly into `/CAYE_FW/c3m1_app.c3fw` without removing the SD card);
+  - Hardened upload path validation, `f_close` error handling, `_swd.tmp` self-unlink protection, and error-path RX ring flushing (4-model audit PASS).
+- **Bilingual English-default documentation**:
+  - Translated all 26 documentation files (README, BUILD, CHANGELOG, architecture, experiments, milestones, and release notes) to English by default while archiving full Chinese versions as `*_cn.md` with top-of-page language switchers.
+
+### Changed
+- **Major SOOC JPEG sharpness, highlight handling, and color-accuracy overhaul (`Core/Src/c3m1_jpeg.c`)**:
+  - Upgraded the `INCAM DISTORT = ON` warp path from coarse 2-px bilinear / diamond-G resampling to **white-balanced Hamilton-Adams edge-directed 5×5 Green-guided constant-hue resampling** (`s_wb_lut[4][256]` unclipped WB LUT + `median4` color-difference + local 2×2 `[min, max]` chroma overshoot clamping), recovering full optical resolution in both Color and B&W (especially `B&W RED`);
+  - Added **ISO-adaptive cored 3×3 Gaussian luma capture sharpening (USM)** (`s_usm_bot_y[640]` border cache, noise coring deadzone, shadow protection, and `±22` halo clamping) across Color and B&W paths, and kept full 5×5 demosaicing acuity across all ISOs (`100–3200`) with refined detail-preserving high-ISO luma NR;
+  - Added **chromaticity-preserving highlight roll-off + 2-channel clipped highlight desaturation** and recalibrated the linear OV7725 CCM (`[312,-84,28; -28,324,-40; -16,-48,320]/256`, exact row sums `256`), eliminating cyan/blue-green catchlight halos and blue-iris color casts under warm tungsten WB; verified across 160 host ASan + UBSan mode combinations (`0 OOB, 0 UB`).
+
+### Fixed
+- **Fixed signed left-shift UB in warped color MCU stepping**: Replaced negative-value `<< 8` shifts in `jpeg_encode_bayer_vga_color` edge-increment calculation under extreme positive pincushion distortion (`+100`) with exact arithmetic scaling (`* 2185L >> 7`).
+
 ## [v0.1.18] - 2026-11-29
 
 See [docs/releases/v0.1.18.md](./docs/releases/v0.1.18.md) for detailed release notes.

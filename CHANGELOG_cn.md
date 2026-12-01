@@ -6,6 +6,30 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-01
+
+详细发布说明见 [docs/releases/v0.2.0_cn.md](./docs/releases/v0.2.0_cn.md)。
+
+### Added
+- **Bootloader + App 双分区架构与 SD 卡 `.c3fw` 自升级（`0x08000000` / `0x08010000`）**：
+  - 将 STM32F103ZET6 512 KB Flash 拆分为 `64 KB` Bootloader（`0x08000000`，已用 `50.0 KB`，`0x08000200` 固定 `C3BL` 服务跳转表供 App 零冗余复用 FatFs、24 MHz 4-bit SDIO DMA2、ST7789V3 LCD 与字库）与 `384 KB` 可升级 App（`0x08010000`，已用 `181.8 KB`，`0x08010200` 嵌 `C3AP` CRC-32 元数据头），严格保护 `0x08070000` 持久 `ShutterCount` 快门计数扇区永不擦写；
+  - 新增开机自动检测 `/CAYE_FW/c3m1_app.c3fw` 升级流程：内置电量门槛（`>= 3.45V`）、擦除前全包 IEEE CRC-32 预检、逐页写后回读校验、成功后自动改名 `.c3fw.done` 及按住 `4X` 开机救砖模式（`ASA` 返回 App）；
+  - 新增统一 `Makefile` 与 `scripts/c3m1_pack_fw.py`，一键打包 `c3m1_full.{hex,bin}`、`c3m1_app.{hex,bin,c3fw}` 与 `c3m1_bootloader.hex`，取景器零性能回退（`1X 76 ms / 4X 94 ms`）。
+- **SWD RTT 双向文件上传与一键推送升级包（`put` / `push-fw`）**：
+  - 在 `c3m1_rtt.c` 中新增带流控的 RTT 下行上传通道（`1024 B` 下行环缓、`512 B` 分块、`_swd.tmp` 原子重命名与全链路 IEEE CRC-32 校验）及 `scripts/c3m1_swd.py put` / `push-fw` 子命令（实机实测 `37.9 KB/s`，免拔卡一键将 `.c3fw` 写入 `/CAYE_FW/c3m1_app.c3fw`）；
+  - 经四模型审查加固上传路径校验、`f_close` 返回值检查、`_swd.tmp` 自删保护与异常路径 RX 环缓清空。
+- **全仓库双语文档（英文默认 + `*_cn.md` 中文归档）**：
+  - 将全部 26 份文档（README、BUILD、CHANGELOG、架构、实验记录、里程碑与全部 Release Notes）译为默认英文，并保留完整中文版本为 `*_cn.md` 且互加顶部语言切换栏。
+
+### Changed
+- **机内直出 JPEG 清晰度、高光滚降与色彩还原全面升级（`Core/Src/c3m1_jpeg.c`）**：
+  - `INCAM DISTORT = ON` 畸变矫正路径由粗粒度 2 px 双线性/菱形绿采样升级为 **白平衡域 Hamilton-Adams 边缘定向 5×5 绿通道引导恒色调重采样**（无削顶 `s_wb_lut[4][256]` + `median4` 色差 + 局部 2×2 同通道 `[min, max]` 防色溢钳位），彩色与黑白（尤其是 `B&W RED`）分辨率大幅提升；
+  - 彩色与黑白直出全链路新增 **ISO 自适应带噪点死区 3×3 高斯亮度采集锐化（USM）**（`s_usm_bot_y[640]` 跨 MCU 边界缓存、暗部保护与 `±22` 白边钳位），并在全部 ISO（`100–3200`）保持 5×5 高解析度解马赛克与保细节高感亮度降噪；
+  - 新增 **保色相高光滚降 + 双通道饱和高光平滑归白**，并将线性 OV7725 CCM 校准为精确行和 256 的 `[312,-84,28; -28,324,-40; -16,-48,320]/256`，彻底消除暖光白平衡下眼神光青绿镶边与蓝瞳偏青绿现象；通过 160 组主机 ASan + UBSan 全组合测试（`0 OOB, 0 UB`）。
+
+### Fixed
+- **修复畸变彩色编码边缘步进负值左移 UB**：将 `jpeg_encode_bayer_vga_color` 在极端正枕形畸变（`+100`）下可能触发负数 `<< 8` 的计算改为精确整数乘法缩放（`* 2185L >> 7`）。
+
 ## [v0.1.18] - 2026-11-29
 
 详细发布说明见 [docs/releases/v0.1.18.md](./docs/releases/v0.1.18_cn.md)。
