@@ -6,6 +6,25 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.1] - 2026-12-01
+
+See [docs/releases/v0.2.1.md](./docs/releases/v0.2.1.md) for detailed release notes.
+
+### Breaking Changes
+- **Incompatible with `v0.2.0` Bootloader (`C3BL ABI 1.0` → `2.0`)**:
+  - Upgraded `C3M1_BL_ABI_MAJOR` from `1` to `2` and updated the SRAM partition map (`BL_RAM` expanded from `3,040 B` to `5,600 B` at `0x20000000..0x200015DF` to host the single system-wide `_SEGGER_RTT` control block + 3 KB rings; `BL_MBOX` moved `0x20000BE0 → 0x200015E0`; `APP_RAM` moved `0x20000C00 → 0x20001600`, `58.5 KB`);
+  - **`v0.2.1` App (`.c3fw`) CANNOT be installed via SD card over a `v0.2.0` Bootloader** (the `v0.2.0` Bootloader will safely reject it with `BL ABI TOO OLD` before erasing Flash). Users upgrading from `v0.2.0` (or `v0.1.x`) must flash **`c3m1_full_v0.2.1.hex` once via SWD** (preserves the `0x08070000` shutter counter).
+
+### Added
+- **Shared Bootloader/App SEGGER RTT transport & Bootloader Rescue Mode RTT (`C3BL ABI 2.0`)**:
+  - Moved the single `_SEGGER_RTT` control block (`0x20000044`) and zero-stdio `ls` / `get` / `put` file-transfer engine into the Bootloader and exported 9 RTT service pointers via `C3BL` (`rtt_init`, `rtt_has_data`, `rtt_read`, `rtt_flush_rx`, `rtt_write_nonblock`, `rtt_write_blocking`, `rtt_cmd_ls`, `rtt_cmd_get`, `rtt_cmd_put`), removing the duplicate RTT block and ~325 lines of duplicate file-transfer code from the App (`-3.0 KB` App Flash, `+584 B` App stack headroom to `12.4 KB`);
+  - Enabled SEGGER RTT directly inside Bootloader Rescue Mode (`4X` held at power-on or `APP CRC INVALID`), supporting `ping`, `help`, `status`, `ls`, `get`, `put`, `flash`, and `boot` over ST-Link SWD even when the App is missing or corrupted;
+  - Added `push-fw --flash`, `flash`, and `boot` subcommands to `scripts/c3m1_swd.py` (`39.2 KB/s` upload + in-place verified flash + automatic jump to App; `81.0 KB/s` App `get` verified on hardware);
+  - Hardened Bootloader→App handoff and RTT edge cases after multi-model audit: idempotent `c3m1_rtt_init()`, unconditional `f_mount(NULL)` teardown on mount failure and before App jump, 300 B `ls` line buffer with guaranteed `\n`, 8-byte `FILINFO` alignment, strict `get`/`put` path/trailing-slash/`_swd.tmp` guards, `ERR TOO_LONG` overflow handling, and pre-`HAL_Init()` App `C3BL` ABI verification.
+
+### Fixed
+- **Deep-sleep SWD flashing reliability (`Makefile` / `BUILD.md`)**: Updated `make flash-stlink` and `make flash-app-stlink` OpenOCD sequences to attach at `50 kHz` before `reset halt`, then ramp to `1000 kHz` for programming, eliminating attach failures when the camera is in `500 kHz` deep sleep.
+
 ## [v0.2.0] - 2026-12-01
 
 See [docs/releases/v0.2.0.md](./docs/releases/v0.2.0.md) for detailed release notes.

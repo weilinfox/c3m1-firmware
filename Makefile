@@ -18,7 +18,7 @@ DEBUG     ?= -g3
 DEBUG_LOG ?= 0
 
 # Firmware version (override via `make FW_VERSION=vX.Y.Z`) & short git hash (-dirty if modified)
-FW_VERSION     ?= v0.2.0
+FW_VERSION     ?= v0.2.1
 FW_VER_NUM     := $(patsubst v%,%,$(FW_VERSION))
 FW_VER_PARTS   := $(subst ., ,$(FW_VER_NUM))
 FW_VER_MAJOR   := $(or $(word 1,$(FW_VER_PARTS)),0)

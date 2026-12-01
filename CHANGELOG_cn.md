@@ -6,6 +6,25 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.1] - 2026-12-01
+
+详细发布说明见 [docs/releases/v0.2.1_cn.md](./docs/releases/v0.2.1_cn.md)。
+
+### Breaking Changes（不兼容变更）
+- **与 `v0.2.0` Bootloader 不兼容（`C3BL ABI 1.0` → `2.0`）**：
+  - 将 `C3M1_BL_ABI_MAJOR` 由 `1` 升级为 `2`，并调整 SRAM 三段布局（`BL_RAM` 由 `3,040 B` 扩至 `5,600 B`（`0x20000000..0x200015DF`）以常驻全局唯一 `_SEGGER_RTT` 控制块与 3 KB 环缓；`BL_MBOX` 由 `0x20000BE0` 移至 `0x200015E0`；`APP_RAM` 由 `0x20000C00` 移至 `0x20001600`，`58.5 KB`）；
+  - **`v0.2.1` 的 App 升级包（`.c3fw`）无法在 `v0.2.0` Bootloader 上直接通过 SD 卡升级**（`v0.2.0` Bootloader 会在擦除 Flash 前安全拦截并提示 `BL ABI TOO OLD`）。从 `v0.2.0`（或 `v0.1.x`）升级必须先通过 SWD 整机刷入一次 **`c3m1_full_v0.2.1.hex`**（不触碰 `0x08070000` 快门计数页）。
+
+### Added
+- **Bootloader/App 共享 SEGGER RTT 传输层与 Bootloader 救砖 RTT 引擎（`C3BL ABI 2.0`）**：
+  - 将全局唯一 `_SEGGER_RTT` 控制块（`0x20000044`）与零 stdio `ls` / `get` / `put` 文件传输引擎下沉至 Bootloader 并通过 `C3BL` 跳转表导出 9 项 RTT 服务指针（`rtt_init`、`rtt_has_data`、`rtt_read`、`rtt_flush_rx`、`rtt_write_nonblock`、`rtt_write_blocking`、`rtt_cmd_ls`、`rtt_cmd_get`、`rtt_cmd_put`），移除 App 重复 RTT 控制块及约 325 行重复文件传输代码（App Flash 净省 `3.0 KB`，栈余量增至 `12.4 KB`）；
+  - 在 Bootloader 救砖模式（开机按住 `4X` 或 `APP CRC INVALID`）内置 SEGGER RTT 服务端，即使 App 损坏或缺失也可直接经 ST-Link SWD 执行 `ping`、`help`、`status`、`ls`、`get`、`put`、`flash`、`boot`；
+  - `scripts/c3m1_swd.py` 新增 `push-fw --flash`、`flash`、`boot` 子命令（实机实测救砖态 `39.2 KB/s` 一键推送 + 原地刷写自动进 App，App 态共享引擎 `get` 实测 `81.0 KB/s`）；
+  - 经多模型审查加固跨分区跳转与边界安全：幂等 `c3m1_rtt_init()`、挂载失败与跳转前无条件 `f_mount(NULL)` 清理、`300 B` `ls` 缓冲保底换行、8 字节对齐 `FILINFO`、严格 `get`/`put` 空路径/尾 `'/'`/`_swd.tmp` 防护、`ERR TOO_LONG` 超长命令拦截及 `HAL_Init()` 前的 App `C3BL` ABI 预检。
+
+### Fixed
+- **修复深度休眠状态下 SWD 烧录连接失败（`Makefile` / `BUILD_cn.md`）**：`make flash-stlink` 与 `make flash-app-stlink` 改为先以 `50 kHz` 接入并 `reset halt`，再提速至 `1000 kHz` 编程，彻底解决相机处于 `500 kHz` 深度休眠时 OpenOCD 接入失败的问题。
+
 ## [v0.2.0] - 2026-12-01
 
 详细发布说明见 [docs/releases/v0.2.0_cn.md](./docs/releases/v0.2.0_cn.md)。
