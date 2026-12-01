@@ -6,8 +6,10 @@
 
 #include "c3m1_rtt.h"
 #include "stm32f1xx_hal.h"
+#if !defined(C3M1_BL_BUILD)
 #include <stdarg.h>
 #include <stdio.h>
+#endif
 #include <string.h>
 
 typedef struct
@@ -35,11 +37,43 @@ _Static_assert(sizeof(c3m1_rtt_cb_t) == 72U,   "SEGGER RTT CB ABI must be 72 byt
 static char s_rtt_up_buf[C3M1_RTT_UP_BUF_SIZE] __attribute__((aligned(4)));
 static char s_rtt_down_buf[C3M1_RTT_DOWN_BUF_SIZE] __attribute__((aligned(4)));
 
-/* Exported symbol matching standard SEGGER RTT naming for OpenOCD auto-discovery */
+/* Single system-wide SEGGER RTT control block in persistent BL_RAM (shared with App via C3BL) */
 c3m1_rtt_cb_t _SEGGER_RTT __attribute__((used, aligned(4)));
+
+static uint8_t rtt_cb_is_valid(void)
+{
+    return (_SEGGER_RTT.acID[0] == 'S' &&
+            _SEGGER_RTT.acID[1] == 'E' &&
+            _SEGGER_RTT.acID[2] == 'G' &&
+            _SEGGER_RTT.acID[3] == 'G' &&
+            _SEGGER_RTT.acID[4] == 'E' &&
+            _SEGGER_RTT.acID[5] == 'R' &&
+            _SEGGER_RTT.acID[6] == ' ' &&
+            _SEGGER_RTT.acID[7] == 'R' &&
+            _SEGGER_RTT.acID[8] == 'T' &&
+            _SEGGER_RTT.acID[9] == 'T' &&
+            _SEGGER_RTT.acID[10] == '\0' &&
+            _SEGGER_RTT.MaxNumUpBuffers == 1 &&
+            _SEGGER_RTT.MaxNumDownBuffers == 1 &&
+            _SEGGER_RTT.aUp[0].pBuffer == s_rtt_up_buf &&
+            _SEGGER_RTT.aUp[0].SizeOfBuffer == C3M1_RTT_UP_BUF_SIZE &&
+            _SEGGER_RTT.aDown[0].pBuffer == s_rtt_down_buf &&
+            _SEGGER_RTT.aDown[0].SizeOfBuffer == C3M1_RTT_DOWN_BUF_SIZE &&
+            _SEGGER_RTT.aUp[0].WrOff < C3M1_RTT_UP_BUF_SIZE &&
+            _SEGGER_RTT.aUp[0].RdOff < C3M1_RTT_UP_BUF_SIZE &&
+            _SEGGER_RTT.aDown[0].WrOff < C3M1_RTT_DOWN_BUF_SIZE &&
+            _SEGGER_RTT.aDown[0].RdOff < C3M1_RTT_DOWN_BUF_SIZE) ? 1U : 0U;
+}
 
 void c3m1_rtt_init(void)
 {
+    /* Preserve an already-live CB across Bootloader -> App handoff without clobbering host offsets */
+    if (rtt_cb_is_valid())
+    {
+        c3m1_rtt_flush_rx();
+        return;
+    }
+
     memset(&_SEGGER_RTT, 0, sizeof(_SEGGER_RTT));
 
     _SEGGER_RTT.MaxNumUpBuffers       = 1;
@@ -232,6 +266,7 @@ uint8_t c3m1_rtt_write_blocking(const void *data, uint32_t len, uint32_t timeout
     return 1U;
 }
 
+#if !defined(C3M1_BL_BUILD)
 void c3m1_rtt_printf_nonblock(const char *fmt, ...)
 {
     char buf[160];
@@ -278,3 +313,4 @@ uint8_t c3m1_rtt_printf_blocking(uint32_t timeout_ms, const char *fmt, ...)
     }
     return c3m1_rtt_write_blocking(buf, len, timeout_ms);
 }
+#endif

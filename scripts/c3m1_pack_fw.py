@@ -82,7 +82,7 @@ def main() -> int:
         sys.exit(f"ERROR: App size {len(app_raw)} B exceeds 384 KB limit ({FLASH_APP_MAX} B)")
 
     app_msp, app_rst = struct.unpack_from("<II", app_raw, 0)
-    if app_msp < 0x20001000 or app_msp > 0x20010000 or (app_msp & 7) != 0:
+    if app_msp < 0x20001A00 or app_msp > 0x20010000 or (app_msp & 7) != 0:
         sys.exit(f"ERROR: Invalid App initial MSP 0x{app_msp:08X}")
     if (app_rst & 1) == 0 or app_rst < (FLASH_APP_BASE + APP_HDR_OFF + APP_HDR_SIZE) or app_rst >= (FLASH_APP_BASE + FLASH_APP_MAX):
         sys.exit(f"ERROR: Invalid App Reset_Handler 0x{app_rst:08X}")

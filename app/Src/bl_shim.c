@@ -6,12 +6,16 @@
 
 #include "c3m1_bl_api.h"
 #include "c3m1_clock.h"
+#include "c3m1_rtt.h"
 #include "main.h"
 #include "sdio.h"
 #include "fsmc.h"
 #include "fatfs.h"
 #include "../../BSP/LCD/lcd.h"
 #include "../../BSP/STMFLASH/stmflash.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
 
 /* App-local LCD color state passed to Bootloader's text renderers */
 uint16_t g_point_color = WHITE;
@@ -22,25 +26,35 @@ static uint32_t app_fattime_trampoline(void)
     return (uint32_t)c3m1_clock_get_fattime();
 }
 
-/* Verify Bootloader C3BL service table ABI & FatFs struct sizes before using any service */
-void c3m1_app_init_bl_bridge(void)
+/* Verify Bootloader C3BL service table ABI & FatFs struct sizes before any C3BL/SysTick call */
+void c3m1_app_check_bl_abi(void)
 {
     const c3m1_bl_api_t *bl = C3M1_BL;
     if (bl->magic != C3M1_BL_API_MAGIC ||
         bl->abi_major != C3M1_BL_ABI_MAJOR ||
+        bl->abi_minor < C3M1_BL_ABI_MINOR ||
         bl->table_size < sizeof(c3m1_bl_api_t) ||
         bl->sz_fatfs != sizeof(FATFS) ||
         bl->sz_fil != sizeof(FIL) ||
         bl->sz_dir != sizeof(DIR) ||
         bl->sz_filinfo != sizeof(FILINFO))
     {
-        /* Fatal ABI mismatch: halt safely with LED1 fast blink */
+        /* Fatal ABI mismatch before HAL_Init: enable LED1 (PD9) directly and halt safely */
+        __disable_irq();
+        RCC->APB2ENR |= RCC_APB2ENR_IOPDEN;
+        GPIOD->CRH = (GPIOD->CRH & ~(0xFUL << 4U)) | (0x2UL << 4U);
         while (1)
         {
-            HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
-            for (volatile uint32_t d = 0UL; d < 600000UL; d++) { __NOP(); }
+            GPIOD->ODR ^= LED1_Pin;
+            for (volatile uint32_t d = 0UL; d < 200000UL; d++) { __NOP(); }
         }
     }
+}
+
+void c3m1_app_init_bl_bridge(void)
+{
+    c3m1_app_check_bl_abi();
+    const c3m1_bl_api_t *bl = C3M1_BL;
     bl->set_sysclk_hz(SystemCoreClock);
     bl->set_fattime_cb(app_fattime_trampoline);
 }
@@ -156,3 +170,52 @@ void lcd_show_string(uint16_t x, uint16_t y, uint16_t width, uint16_t height,
     { C3M1_BL->lcd_show_string_bg(x, y, width, height, size, p, color, g_back_color); }
 const uint8_t *lcd_get_font12(char chr)
     { return C3M1_BL->lcd_get_font12(chr); }
+
+/* ---------------- Shared SEGGER RTT Transport Shims (single _SEGGER_RTT in BL_RAM) ---------------- */
+void     c3m1_rtt_init(void)     { C3M1_BL->rtt_init(); }
+uint8_t  c3m1_rtt_has_data(void) { return C3M1_BL->rtt_has_data(); }
+uint32_t c3m1_rtt_read(void *dst, uint32_t max_len)
+    { return C3M1_BL->rtt_read(dst, max_len); }
+void     c3m1_rtt_flush_rx(void) { C3M1_BL->rtt_flush_rx(); }
+uint32_t c3m1_rtt_write_nonblock(const void *data, uint32_t len)
+    { return C3M1_BL->rtt_write_nonblock(data, len); }
+uint8_t  c3m1_rtt_write_blocking(const void *data, uint32_t len, uint32_t timeout_ms)
+    { return C3M1_BL->rtt_write_blocking(data, len, timeout_ms); }
+
+void c3m1_rtt_printf_nonblock(const char *fmt, ...)
+{
+    char buf[160];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+    {
+        uint32_t len = (uint32_t)n;
+        if (len >= sizeof(buf))
+        {
+            len = (uint32_t)(sizeof(buf) - 1U);
+            size_t flen = strlen(fmt);
+            if (flen > 0U && fmt[flen - 1U] == '\n') buf[len - 1U] = '\n';
+        }
+        (void)C3M1_BL->rtt_write_nonblock(buf, len);
+    }
+}
+
+uint8_t c3m1_rtt_printf_blocking(uint32_t timeout_ms, const char *fmt, ...)
+{
+    char buf[300];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n <= 0) return 1U;
+    uint32_t len = (uint32_t)n;
+    if (len >= sizeof(buf))
+    {
+        len = (uint32_t)(sizeof(buf) - 1U);
+        size_t flen = strlen(fmt);
+        if (flen > 0U && fmt[flen - 1U] == '\n') buf[len - 1U] = '\n';
+    }
+    return C3M1_BL->rtt_write_blocking(buf, len, timeout_ms);
+}

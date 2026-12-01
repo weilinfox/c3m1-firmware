@@ -166,10 +166,16 @@ python3 scripts/c3m1_swd.py pull -r /CAYE_CAM ./photos --skip-existing
 python3 scripts/c3m1_swd.py put ./local_file.bin /CAYE_FW/local_file.bin
 python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw
 
+# Bootloader 救砖模式（开机按住 4X 或 App CRC 异常时自动开启 RTT）：
+# 一键推送 .c3fw 并立即刷写、触发 SD 刷写，或远程启动现有有效 App
+python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw --flash
+python3 scripts/c3m1_swd.py flash
+python3 scripts/c3m1_swd.py boot
+
 # 实时订阅 1 Hz 取景遥测日志（Ctrl-C 停止并自动关闭输出）
 python3 scripts/c3m1_swd.py log
 
-# 进入交互式命令行（ping / status / time / ls / get / put / help）
+# 进入交互式命令行（ping / status / time / ls / get / put / flash / boot / help）
 python3 scripts/c3m1_swd.py shell
 ```
 

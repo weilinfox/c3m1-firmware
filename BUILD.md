@@ -166,10 +166,16 @@ python3 scripts/c3m1_swd.py pull -r /CAYE_CAM ./photos --skip-existing
 python3 scripts/c3m1_swd.py put ./local_file.bin /CAYE_FW/local_file.bin
 python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw
 
+# Bootloader Rescue Mode (hold 4X at power-on, or when App CRC is invalid):
+# Push .c3fw and flash immediately, trigger SD flash, or boot the existing valid App
+python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw --flash
+python3 scripts/c3m1_swd.py flash
+python3 scripts/c3m1_swd.py boot
+
 # Subscribe to live 1 Hz viewfinder telemetry logs (Ctrl-C stops and disables streaming cleanly)
 python3 scripts/c3m1_swd.py log
 
-# Open an interactive shell (ping / status / time / ls / get / put / help)
+# Open an interactive shell (ping / status / time / ls / get / put / flash / boot / help)
 python3 scripts/c3m1_swd.py shell
 ```
 

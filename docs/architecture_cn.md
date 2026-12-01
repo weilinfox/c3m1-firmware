@@ -294,9 +294,10 @@
 
 ### 5.2 最稳免改板方案：ST-Link V2 SWD + SEGGER RTT 双向主机桥
 复用现有 ST-Link V2 的 SWD 链路与 OpenOCD 0.12+ 原生 `rtt` 服务器，在不改动任何硬件、不占用串口引脚、不复位芯片的前提下，通过独立菜单界面实现电脑与相机的双向通信与 SD 卡文件拉取：
-- **底层传输（`Core/Inc/c3m1_rtt.h`、`Core/Src/c3m1_rtt.c`）**：
-  - 零外部库依赖实现标准 72 字节 `_SEGGER_RTT` 控制块（`_Static_assert` 锁定 ABI），`Up[0] = 2,048 B`（`NO_BLOCK_SKIP`，无电脑连接时零阻塞丢弃）、`Down[0] = 1,024 B`（支持 512 B 分块流控上传），总静态开销 `3,144 B` `.bss`（双分区 App 下仍余 **`14.2 KB`** 栈空间，远大于 `6,144 B` `_Min_Stack_Size`）。
-  - `c3m1_rtt_init()` 分字节写入 `"SEGGER RTT"` 魔数并加 `__DMB()` 内存屏障，保证 Flash `.rodata/.data` 中不存在重复魔数字符串，OpenOCD 扫描 `0x20000000..0x20010000` 唯一精准命中 `_SEGGER_RTT`。
+- **底层传输与共享文件引擎（`Core/Src/c3m1_rtt.c`、`bootloader/Src/bl_rtt.c`、`C3BL ABI 2.0`）**：
+  - 全局唯一 72 字节 `_SEGGER_RTT` 控制块（`_Static_assert` 锁定 ABI）、`Up[0] = 2,048 B`（`NO_BLOCK_SKIP`）与 `Down[0] = 1,024 B`（支持 512 B 分块流控上传）常驻 `BL_RAM`（`0x20000000..0x200015DF`），总计 `3,144 B` `.bss`，经 `C3BL` 跳转表（`rtt_init/read/write/cmd_ls/cmd_get/cmd_put`）供 Bootloader 与 App 复用。
+  - `c3m1_rtt_init()` 在 Bootloader → App 跳转时幂等保留已激活控制块，并分字节写入 `"SEGGER RTT"` 魔数加 `__DMB()` 内存屏障，保证 Flash `.rodata/.data` 中不存在重复魔数字符串，OpenOCD 扫描 `0x20000000..0x20010000` 唯一精准命中 `_SEGGER_RTT`。
+  - Bootloader 救砖模式（开机按住 `4X` / `APP CRC INVALID`）与 App 菜单 `SWD PC LINK` 共享同一套零 stdio `ls` / `get` / `put` 引擎，即使 App 损坏或无读卡器也可通过 `push-fw --flash`、`flash`、`boot` 一键救砖。
 - **独立菜单项与专有联机界面（`menu.c` + `main.c`：`MITEM_SWD_LINK` / `swd_link_run_modal()`）**：
   - 位于菜单倒数第二项（`UPDATE FW` 下方、`EXIT MENU` 正上方），标签 `SWD PC LINK`；按 `SHOT` 进入独立全屏联机界面，按 **`ASA`** 随时中断传输并安全退出返回菜单（退出前等待按键松手并重置按键状态，避免连带退出主菜单）。
   - **彻底隔离取景器与 1 ms 低延迟响应**：进入菜单时 AL422B FIFO 已锁停（`WEN=0`），取景主循环零额外代码且与 SDIO/RTT 完全解耦；联机界面以 `1 ms` 周期轮询 RTT 并实时在屏幕渲染 3 线安全提示、连接状态、最近命令、SD 容量、1 Hz 实时时钟/电量与文件传输进度条；同步支持 SD 卡热拔检测、活跃传输期间防自动休眠与低电保护。
@@ -315,16 +316,16 @@
 | **Bootloader 分区** | `0x08000000` | `64 KB` | 启动校验、4X 救砖 UI、SD 卡 `.c3fw` 刷写器、共享只读驱动库；固定偏移 **`0x08000200`** 放置 `C3BL` 服务跳转表（`c3m1_bl_api_t`） |
 | **Updatable App 分区** | `0x08010000` | `384 KB` | 相机主程序（`SCB->VTOR = 0x08010000`）；固定偏移 **`0x08010200`** 嵌入 128 B `C3AP` 镜像头（含 `image_size` 与 IEEE `CRC-32`） |
 | **ShutterCount 保护区** | `0x08070000` | `2 KB`（保留至 `0x0807FFFF` 共 `64 KB`） | **永不擦除**：链接脚本、`c3m1_pack_fw.py`、CI 校验脚本与 Bootloader Flash 写入器四重硬锁 `< 0x08070000`，确保升级固件与整机烧录绝不丢失快门数 |
-| **Bootloader 常驻 SRAM** | `0x20000000` | `3,040 B` | 供共享驱动（`hsd`、`hdma_sdio`、`uwTick`、FatFs 驱动链表、LCD 设备状态等）常驻；实占 `~2,072 B`（零 `libc_nano` stdio 缓冲） |
-| **Reset 存活信箱** | `0x20000BE0` | `32 B` | `NOLOAD` 区间（`C3M1_MBOX_MAGIC` + 命令 + 校验和），供 App 菜单 `UPDATE FW` 触发 `NVIC_SystemReset()` 后通知 Bootloader 自动升级 |
-| **App SRAM / BL Scratch** | `0x20000C00` | `61 KB` | Bootloader 刷写阶段将 `FATFS` / `FIL` / `4 KB` 缓冲放于 `.bl_scratch`（`0x20000C00..`）；跳转至 App 后该 61 KB 连同 `_estack = 0x20010000` **100% 归还 App**（实余 `~15 KB` 栈余量） |
+| **Bootloader 常驻 SRAM** | `0x20000000` | `5,600 B` | 供共享驱动（`hsd`、`hdma_sdio`、`uwTick`、FatFs 驱动链表、LCD 状态）与全局唯一 `_SEGGER_RTT` 控制块及 3 KB 环缓常驻；实占 `~5,216 B`（零 `libc_nano` stdio 缓冲） |
+| **Reset 存活信箱** | `0x200015E0` | `32 B` | `NOLOAD` 区间（`C3M1_MBOX_MAGIC` + 命令 + 校验和），供 App 菜单 `UPDATE FW` 触发 `NVIC_SystemReset()` 后通知 Bootloader 自动升级 |
+| **App SRAM / BL Scratch** | `0x20001600` | `58.5 KB` | Bootloader 刷写与 RTT 救砖阶段将 `FATFS` / `FIL` / `4 KB` 缓冲放于 `.bl_scratch`（`0x20001600..`）；跳转至 App 后该 `58.5 KB` 连同 `_estack = 0x20010000` **100% 归还 App**（实余 `~12.4 KB` 栈余量） |
 
-### 6.2 共享驱动服务表（`shared/c3m1_bl_api.h`）
-- **仅共享冷路径与外设基础驱动**：FatFs R0.15a（FAT32/exFAT）、4-bit 24 MHz DMA2 SDIO、内部 Flash 磨损均衡快门计数（`stmflash`）、ST7789V3 初始化/休眠/基础绘图与点阵字库、以及共享 `uwTick`（`HAL_GetTick` / `HAL_IncTick` / `HAL_Delay`）。启动时 App 通过 `c3m1_app_init_bl_bridge()` 校验 `magic ("C3BL")`、`abi_major`、`table_size` 以及 `sizeof(FATFS/FIL/DIR/FILINFO)` 四项结构体尺寸，防止 ABI 漂移。
+### 6.2 共享驱动服务表（`shared/c3m1_bl_api.h`，`C3BL ABI 2.0`）
+- **仅共享冷路径与外设基础驱动**：FatFs R0.15a（FAT32/exFAT）、4-bit 24 MHz DMA2 SDIO、内部 Flash 磨损均衡快门计数（`stmflash`）、ST7789V3 初始化/休眠/基础绘图与点阵字库、共享 `uwTick`（`HAL_GetTick` / `HAL_IncTick` / `HAL_Delay`）、以及共享 SEGGER RTT 传输层与零 stdio `ls`/`get`/`put` 文件传输引擎。启动时 App 在 `HAL_Init()` 之前即调用 `c3m1_app_check_bl_abi()` / `c3m1_app_init_bl_bridge()` 校验 `magic ("C3BL")`、`abi_major`、`abi_minor`、`table_size` 以及 `sizeof(FATFS/FIL/DIR/FILINFO)` 四项结构体尺寸，防止 ABI 漂移。
 - **零取景器性能回退**：App 独占 `OV7725`、AL422B FIFO、FSMC `DMA1_Channel2` 像素流、所有取景/解马赛克/畸变/峰值/JPEG/DNG 热循环，全部直连硬件寄存器并常驻 Flash ICode 总线，实测与单镜像版 `1X 76 ms / 4X 94 ms` 完全一致。
 
 ### 6.3 两种 SD 卡升级入口与防变砖机制
 1. **菜单一键升级（常规路径）**：将发行包 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` → 菜单进入 `UPDATE FW` → App 预检电池（`>= 3.45 V`，SWD 供电 `< 2.0 V` 自动放行）与 64 B `C3FW` 包头校验和并显示版本确认框 → 按 `SHOT` 写信箱并软复位交由 Bootloader 执行升级。
-2. **开机按住 `4X`（`PF3`）物理救砖模式**：即使 App 意外损坏（或开机 CRC-32 校验失败），Bootloader 自动进入可视化救砖界面，插卡按 `SHOT` 即可从 `/CAYE_FW/c3m1_app.c3fw` 完整恢复（有效 App 状态下按 `ASA` 可直接返回正常开机）。
+2. **开机按住 `4X`（`PF3`）物理与 SWD RTT 救砖模式**：即使 App 意外损坏（或开机 CRC-32 校验失败），Bootloader 自动进入可视化救砖界面并同步开启 SEGGER RTT（支持 `ping/help/status/ls/get/put/flash/boot`）——既可插卡按 `SHOT` 刷写，也可通过 ST-Link SWD 直接运行 `python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw --flash` 一键推送并刷写 `/CAYE_FW/c3m1_app.c3fw`（有效 App 状态下按 `ASA` 或执行 `c3m1_swd.py boot` 即可正常启动）。
 3. **两遍先验后擦流程**：Bootloader 先整包流式校验 `C3FW` 的 `payload_crc32` 与内嵌 `C3AP` 的 `image_crc32`，确认 100% 完整且电池安全后才逐 2 KB 页擦写与逐半字回读校验，写完后重算整区 Flash CRC-32，成功则重命名为 `/CAYE_FW/c3m1_app.c3fw.done` 并自动跳转新固件。
 

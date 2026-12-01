@@ -4,6 +4,8 @@
  */
 
 #include "c3m1_bl_api.h"
+#include "c3m1_rtt.h"
+#include "bl_rtt.h"
 #include "fw_version.h"
 #include "main.h"
 #include "sdio.h"
@@ -138,4 +140,14 @@ const c3m1_bl_api_t g_c3m1_bl_api = {
     .lcd_show_string_bg       = bl_lcd_show_string_bg,
     .lcd_get_font12           = lcd_get_font12,
     .crc32_update             = bl_crc32_update,
+
+    .rtt_init                 = c3m1_rtt_init,
+    .rtt_has_data             = c3m1_rtt_has_data,
+    .rtt_read                 = c3m1_rtt_read,
+    .rtt_flush_rx             = c3m1_rtt_flush_rx,
+    .rtt_write_nonblock       = c3m1_rtt_write_nonblock,
+    .rtt_write_blocking       = c3m1_rtt_write_blocking,
+    .rtt_cmd_ls               = bl_rtt_cmd_ls,
+    .rtt_cmd_get              = bl_rtt_cmd_get,
+    .rtt_cmd_put              = bl_rtt_cmd_put,
 };

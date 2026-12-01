@@ -9,7 +9,7 @@
 #include "fatfs.h"
 #include <string.h>
 
-/* All Bootloader update buffers live in .bl_scratch (0x20000C00..), reclaimed by App on jump */
+/* All Bootloader update buffers live in .bl_scratch (0x20001600..), reclaimed by App on jump */
 static FATFS   s_bl_fs  __attribute__((section(".bl_scratch"), aligned(4)));
 static FIL     s_bl_fil __attribute__((section(".bl_scratch"), aligned(4)));
 static uint8_t s_bl_buf[4096] __attribute__((section(".bl_scratch"), aligned(4)));
@@ -88,6 +88,7 @@ bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
     }
     if (f_mount(&s_bl_fs, "0:", 1) != FR_OK)
     {
+        (void)f_mount(NULL, "0:", 0);
         MX_SDIO_SD_DeInit();
         return BL_UPD_ERR_MOUNT;
     }

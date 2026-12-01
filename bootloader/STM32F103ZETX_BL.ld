@@ -7,9 +7,9 @@
  *   0x08000400 .. 0x0800FFFF : Bootloader code, fonts, .data LMA (64 KB total)
  *
  * SRAM:
- *   0x20000000 .. 0x20000BDF : Persistent shared driver .data + .bss (3,040 B)
- *   0x20000BE0 .. 0x20000BFF : Reset-surviving BL<->App mailbox (32 B, NOLOAD)
- *   0x20000C00 .. 0x2000FFFF : Bootloader temporary scratch + stack (reclaimed by App)
+ *   0x20000000 .. 0x200015DF : Persistent shared driver + SEGGER RTT .data + .bss (5,600 B)
+ *   0x200015E0 .. 0x200015FF : Reset-surviving BL<->App mailbox (32 B, NOLOAD)
+ *   0x20001600 .. 0x2000FFFF : Bootloader temporary scratch + stack (58.5 KB, reclaimed by App)
  */
 
 ENTRY(Reset_Handler)
@@ -18,9 +18,9 @@ _estack = 0x20010000;
 
 MEMORY
 {
-  BL_RAM     (xrw) : ORIGIN = 0x20000000, LENGTH = 3040
-  BL_MBOX    (rw)  : ORIGIN = 0x20000BE0, LENGTH = 32
-  BL_SCRATCH (xrw) : ORIGIN = 0x20000C00, LENGTH = 61K
+  BL_RAM     (xrw) : ORIGIN = 0x20000000, LENGTH = 5600
+  BL_MBOX    (rw)  : ORIGIN = 0x200015E0, LENGTH = 32
+  BL_SCRATCH (xrw) : ORIGIN = 0x20001600, LENGTH = 59904
   FLASH      (rx)  : ORIGIN = 0x08000000, LENGTH = 64K
 }
 

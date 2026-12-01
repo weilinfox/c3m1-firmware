@@ -38,6 +38,7 @@
 #include "../../BSP/STMFLASH/stmflash.h"
 #if defined(C3M1_APP_BUILD)
 #include "c3m1_bl_api.h"
+void c3m1_app_check_bl_abi(void);
 void c3m1_app_init_bl_bridge(void);
 void c3m1_app_sync_bl_clock(uint32_t hclk_hz);
 void __attribute__((noreturn)) c3m1_app_reboot_to_sd_update(void);
@@ -96,8 +97,8 @@ static uint32_t g_toast_until          = 0;
 static uint32_t g_cfg_save_due         = 0;
 static uint8_t  g_pending_btn_evts     = BTN_EVT_NONE; /* Captured mid-frame so 88-140ms paints never drop taps */
 
-/* Shared 4 KB 4-byte-aligned buffer for DNG/JPEG streaming DMA2 writes and menu f_mkfs() */
-static uint8_t  s_sd_io_buf[4096] __attribute__((aligned(4)));
+/* Shared 4 KB 8-byte-aligned buffer for DNG/JPEG streaming DMA2 writes, RTT FILINFO, and menu f_mkfs() */
+static uint8_t  s_sd_io_buf[4096] __attribute__((aligned(8)));
 
 /* Always-RAW live viewfinder AE / AWB / LUT state */
 static uint16_t g_auto_aec             = 240U; /* ~1/140s initial auto shutter @CLKRC=0x00 */
@@ -8193,19 +8194,6 @@ uint8_t c3m1_power_service_modal(uint32_t *last_act_tick)
 }
 
 /* ======================== ST-Link SWD RTT Host Bridge ======================== */
-static uint32_t swd_crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len)
-{
-    for (uint32_t i = 0UL; i < len; i++)
-    {
-        crc ^= (uint32_t)buf[i];
-        for (uint8_t b = 0U; b < 8U; b++)
-        {
-            crc = (crc & 1UL) ? ((crc >> 1) ^ 0xEDB88320UL) : (crc >> 1);
-        }
-    }
-    return crc;
-}
-
 static uint8_t swd_parse_u16_n(const char *s, uint8_t n, uint16_t *out)
 {
     uint16_t v = 0U;
@@ -8216,37 +8204,6 @@ static uint8_t swd_parse_u16_n(const char *s, uint8_t n, uint16_t *out)
         v = (uint16_t)(v * 10U + (uint16_t)(c - '0'));
     }
     *out = v;
-    return 1U;
-}
-
-static uint8_t swd_build_sd_path(const char *arg, char *dst, uint16_t dst_sz)
-{
-    if (arg == NULL || arg[0] == '\0')
-    {
-        snprintf(dst, dst_sz, "%s", C3M1_PHOTO_DIR);
-        return 1U;
-    }
-    if (strstr(arg, "..") != NULL)
-    {
-        return 0U;
-    }
-    size_t alen = strlen(arg);
-    if (alen == 0U || alen + 4U > dst_sz)
-    {
-        return 0U;
-    }
-    if (arg[0] == '0' && arg[1] == ':')
-    {
-        snprintf(dst, dst_sz, "%s", arg);
-    }
-    else if (arg[0] == '/')
-    {
-        snprintf(dst, dst_sz, "0:%s", arg);
-    }
-    else
-    {
-        snprintf(dst, dst_sz, "0:/%s", arg);
-    }
     return 1U;
 }
 
@@ -8389,6 +8346,38 @@ static void swd_ui_refresh_live(const c3m1_menu_ctx_t *ctx, uint8_t had_sd)
     swd_ui_draw_row(170U, line, (pct <= 15U) ? RED : YELLOW);
 }
 
+typedef struct
+{
+    swd_modal_state_t *st;
+    uint32_t           led_tick;
+} swd_xfer_ui_t;
+
+static uint8_t swd_app_should_abort(void *user)
+{
+    swd_xfer_ui_t *u = (swd_xfer_ui_t *)user;
+    if (key_poll_events() & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+    {
+        u->st->abort_exit = 1U;
+        return 1U;
+    }
+    uint32_t now_t = HAL_GetTick();
+    *u->st->last_act_tick = now_t;
+    if ((now_t - u->led_tick) >= 80UL)
+    {
+        LED1_TOGGLE();
+        u->led_tick = now_t;
+    }
+    return 0U;
+}
+
+static void swd_app_on_progress(void *user, const char *stage, uint32_t done, uint32_t total)
+{
+    swd_xfer_ui_t *u = (swd_xfer_ui_t *)user;
+    (void)stage;
+    *u->st->last_act_tick = HAL_GetTick();
+    swd_ui_draw_progress(done, total, NULL);
+}
+
 static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const char *cmd, swd_modal_state_t *st)
 {
     *st->last_act_tick   = HAL_GetTick();
@@ -8494,75 +8483,35 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
         if (!ctx->sd_ready || !sd_card_is_present())
         {
             swd_ui_set_cmd("ls (NO SD)", ORANGE);
+            swd_ui_set_state("NO SD CARD", RED);
+            swd_ui_draw_progress(0UL, 0UL, NULL);
             c3m1_rtt_printf_blocking(500U, "ERR NO_SD\n");
-            return;
-        }
-        char path[88];
-        const char *arg = (cmd[2] == ' ') ? (cmd + 3) : NULL;
-        if (!swd_build_sd_path(arg, path, sizeof(path)))
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
             return;
         }
         swd_ui_set_cmd(cmd, CYAN);
         swd_ui_set_state("LISTING SD...", YELLOW);
 
-        /* AL422B FIFO is already frozen by parent menu; do NOT call vsync_reset_idle() */
-        DIR dir;
-        FILINFO *fno = (FILINFO *)s_sd_io_buf; /* Borrow s_sd_io_buf (4096 B, 4B aligned) */
-        FRESULT fr   = f_opendir(&dir, path);
-        if (fr != FR_OK)
+        swd_xfer_ui_t xui = { st, HAL_GetTick() };
+        c3m1_rtt_xfer_hooks_t hooks = {
+            .fil          = &file,
+            .io_buf       = s_sd_io_buf,
+            .io_buf_size  = sizeof(s_sd_io_buf),
+            .allow_write  = 0U,
+            .should_abort = swd_app_should_abort,
+            .on_progress  = NULL,
+            .user         = &xui,
+        };
+        uint8_t res = C3M1_BL->rtt_cmd_ls((cmd[2] == ' ') ? (cmd + 3) : NULL, &hooks);
+        LED1(1);
+        *st->last_act_tick   = HAL_GetTick();
+        g_last_activity_tick = *st->last_act_tick;
+        if (res == C3M1_RTT_XFER_OK)
         {
-            swd_ui_set_state("OPENDIR ERR", RED);
-            c3m1_rtt_printf_blocking(500U, "ERR OPENDIR %d\n", (int)fr);
-            return;
-        }
-        uint8_t ok = c3m1_rtt_printf_blocking(500U, "OK LS %s\n", path);
-        uint8_t read_err = 0U;
-        while (ok)
-        {
-            if (key_poll_events() & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
-            {
-                st->abort_exit = 1U;
-                ok = 0U;
-                (void)c3m1_rtt_printf_blocking(200U, "ERR ABORTED\n");
-                break;
-            }
-            fr = f_readdir(&dir, fno);
-            if (fr != FR_OK)
-            {
-                read_err = 1U;
-                ok = 0U;
-                (void)c3m1_rtt_printf_blocking(500U, "ERR READDIR %d\n", (int)fr);
-                break;
-            }
-            if (fno->fname[0] == '\0')
-            {
-                break;
-            }
-            if (fno->fattrib & AM_DIR)
-            {
-                ok = c3m1_rtt_printf_blocking(800U, "D %s\n", fno->fname);
-            }
-            else
-            {
-                ok = c3m1_rtt_printf_blocking(800U, "F %lu %s\n", (unsigned long)fno->fsize, fno->fname);
-            }
-            *st->last_act_tick = HAL_GetTick();
-        }
-        f_closedir(&dir);
-        if (ok)
-        {
-            c3m1_rtt_printf_blocking(500U, "END\n");
             swd_ui_set_state("CONNECTED", GREEN);
         }
-        else if (read_err)
+        else if (res != C3M1_RTT_XFER_ABORTED)
         {
-            swd_ui_set_state("READDIR ERR", RED);
-        }
-        else if (!st->abort_exit)
-        {
-            swd_ui_set_state("HOST TIMEOUT", ORANGE);
+            swd_ui_set_state("LS ERR", RED);
         }
         return;
     }
@@ -8571,87 +8520,40 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
         if (!ctx->sd_ready || !sd_card_is_present())
         {
             swd_ui_set_cmd("get (NO SD)", ORANGE);
+            swd_ui_set_state("NO SD CARD", RED);
+            swd_ui_draw_progress(0UL, 0UL, NULL);
             c3m1_rtt_printf_blocking(500U, "ERR NO_SD\n");
             return;
         }
-        char path[88];
-        if (!swd_build_sd_path(cmd + 4, path, sizeof(path)))
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
-            return;
-        }
-        const char *base = strrchr(path, '/');
-        const char *name = (base != NULL && base[1] != '\0') ? (base + 1) : path;
+        const char *base = strrchr(cmd + 4, '/');
+        const char *name = (base != NULL && base[1] != '\0') ? (base + 1) : (cmd + 4);
         char cdisp[32];
         snprintf(cdisp, sizeof(cdisp), "get %.24s", name);
         swd_ui_set_cmd(cdisp, CYAN);
-
-        FRESULT fr = f_open(&file, path, FA_READ);
-        if (fr != FR_OK)
-        {
-            swd_ui_set_state("FILE NOT FOUND", RED);
-            c3m1_rtt_printf_blocking(500U, "ERR OPEN %d\n", (int)fr);
-            return;
-        }
-        uint32_t total_sz  = (uint32_t)f_size(&file);
-        uint32_t rem       = total_sz;
-        uint32_t crc       = 0xFFFFFFFFUL;
-        uint32_t led_tick  = HAL_GetTick();
-        uint32_t ui_tick   = led_tick;
         swd_ui_set_state("TRANSFERRING...", CYAN);
         swd_ui_draw_footer("ASA:ABORT", YELLOW);
-        swd_ui_draw_progress(0UL, (total_sz > 0UL) ? total_sz : 1UL, NULL);
 
-        uint8_t ok = c3m1_rtt_printf_blocking(1000U, "OK SIZE=%lu\n", (unsigned long)total_sz);
-        while (ok && rem > 0UL)
-        {
-            if (!sd_card_is_present())
-            {
-                ok = 0U;
-                break;
-            }
-            if (key_poll_events() & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
-            {
-                st->abort_exit = 1U;
-                ok = 0U;
-                break;
-            }
-            UINT chunk = (rem > 1024UL) ? 1024U : (UINT)rem;
-            UINT br    = 0U;
-            fr = f_read(&file, s_sd_io_buf, chunk, &br);
-            if (fr != FR_OK || br != chunk)
-            {
-                ok = 0U;
-                break;
-            }
-            crc = swd_crc32_update(crc, s_sd_io_buf, br);
-            ok  = c3m1_rtt_write_blocking(s_sd_io_buf, br, 1500U);
-            rem -= br;
-            uint32_t now_t = HAL_GetTick();
-            *st->last_act_tick = now_t;
-            if ((now_t - led_tick) >= 80UL)
-            {
-                LED1_TOGGLE();
-                led_tick = now_t;
-            }
-            if ((now_t - ui_tick) >= 150UL || rem == 0UL)
-            {
-                swd_ui_draw_progress(total_sz - rem, total_sz, NULL);
-                ui_tick = now_t;
-            }
-        }
-        f_close(&file);
+        swd_xfer_ui_t xui = { st, HAL_GetTick() };
+        c3m1_rtt_xfer_hooks_t hooks = {
+            .fil          = &file,
+            .io_buf       = s_sd_io_buf,
+            .io_buf_size  = sizeof(s_sd_io_buf),
+            .allow_write  = 0U,
+            .should_abort = swd_app_should_abort,
+            .on_progress  = swd_app_on_progress,
+            .user         = &xui,
+        };
+        uint8_t res = C3M1_BL->rtt_cmd_get(cmd + 4, &hooks);
         LED1(1);
         *st->last_act_tick   = HAL_GetTick();
         g_last_activity_tick = *st->last_act_tick;
         swd_ui_draw_footer("ASA:EXIT", CYAN);
-        if (ok)
+        if (res == C3M1_RTT_XFER_OK)
         {
-            c3m1_rtt_printf_blocking(1000U, "CRC32=%08lX\n", (unsigned long)(crc ^ 0xFFFFFFFFUL));
             swd_ui_set_state("TRANSFER OK", GREEN);
             swd_ui_draw_progress(0UL, 0UL, "CRC32 VERIFIED");
         }
-        else if (!st->abort_exit)
+        else if (res != C3M1_RTT_XFER_ABORTED)
         {
             swd_ui_set_state("TRANSFER ERR", RED);
             swd_ui_draw_progress(0UL, 0UL, NULL);
@@ -8663,266 +8565,46 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
         if (!ctx->sd_ready || !sd_card_is_present())
         {
             swd_ui_set_cmd("put (NO SD)", ORANGE);
+            swd_ui_set_state("NO SD CARD", RED);
+            swd_ui_draw_progress(0UL, 0UL, NULL);
             c3m1_rtt_printf_blocking(500U, "ERR NO_SD\n");
             return;
         }
-        if (battery_is_cutoff_low())
-        {
-            swd_ui_set_cmd("put (LOW BAT)", RED);
-            c3m1_rtt_printf_blocking(500U, "ERR LOW_BAT\n");
-            return;
-        }
-
-        /* Format: put <size_dec> <crc32_hex> <remote_path> */
-        const char *p = cmd + 4;
-        uint32_t total_sz = 0UL;
-        if (*p < '0' || *p > '9')
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_ARGS\n");
-            return;
-        }
-        while (*p >= '0' && *p <= '9')
-        {
-            uint32_t d = (uint32_t)(*p - '0');
-            if (total_sz > (0x400000UL - d) / 10UL)
-            {
-                c3m1_rtt_printf_blocking(500U, "ERR TOO_LARGE\n");
-                return;
-            }
-            total_sz = total_sz * 10UL + d;
-            p++;
-        }
-        if (*p != ' ' || total_sz == 0UL || total_sz > 0x400000UL)
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_SIZE\n");
-            return;
-        }
-        p++;
-
-        uint32_t exp_crc = 0UL;
-        uint8_t  hex_cnt = 0U;
-        while (*p != '\0' && *p != ' ')
-        {
-            uint32_t nib;
-            if (*p >= '0' && *p <= '9')      nib = (uint32_t)(*p - '0');
-            else if (*p >= 'a' && *p <= 'f') nib = (uint32_t)(*p - 'a' + 10);
-            else if (*p >= 'A' && *p <= 'F') nib = (uint32_t)(*p - 'A' + 10);
-            else { c3m1_rtt_printf_blocking(500U, "ERR BAD_CRC\n"); return; }
-            exp_crc = (exp_crc << 4) | nib;
-            hex_cnt++;
-            p++;
-        }
-        if (*p != ' ' || hex_cnt == 0U || hex_cnt > 8U)
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_CRC\n");
-            return;
-        }
-        p++;
-
-        char path[88];
-        if (!swd_build_sd_path(p, path, sizeof(path)))
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
-            return;
-        }
-
-        /* Require normalized "0:/<non-empty-file>" before scanning path+3 for parent dirs */
-        size_t plen = strlen(path);
-        const char *slash = strrchr(path, '/');
-        if (plen < 4U || path[0] != '0' || path[1] != ':' || path[2] != '/' ||
-            slash == NULL || slash[1] == '\0')
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
-            return;
-        }
-
-        /* Reject target name colliding with sibling temp file (FAT case-insensitive "_swd.tmp") */
-        const char *name = slash + 1;
-        {
-            static const char k_tmp_name[] = "_swd.tmp";
-            size_t i = 0U;
-            while (name[i] != '\0' && k_tmp_name[i] != '\0')
-            {
-                char c = name[i];
-                if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
-                if (c != k_tmp_name[i]) break;
-                i++;
-            }
-            if (name[i] == '\0' && k_tmp_name[i] == '\0')
-            {
-                c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
-                return;
-            }
-        }
-
-        /* Build sibling temporary path before modifying directory tree */
-        char tmp_path[88];
-        size_t dlen = (size_t)(slash - path);
-        if (dlen + 10U >= sizeof(tmp_path))
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR BAD_PATH\n");
-            return;
-        }
-        memcpy(tmp_path, path, dlen);
-        memcpy(tmp_path + dlen, "/_swd.tmp", 10U);
-
-        /* Auto-create parent directory chain (e.g. 0:/CAYE_FW) */
-        for (char *s = path + 3; *s != '\0'; s++)
-        {
-            if (*s == '/')
-            {
-                *s = '\0';
-                (void)f_mkdir(path);
-                *s = '/';
-            }
-        }
-
+        const char *base = strrchr(cmd + 4, '/');
+        const char *name = (base != NULL && base[1] != '\0') ? (base + 1) : "file";
         char cdisp[32];
         snprintf(cdisp, sizeof(cdisp), "put %.24s", name);
         swd_ui_set_cmd(cdisp, CYAN);
-
-        FRESULT fr = f_open(&file, tmp_path, FA_CREATE_ALWAYS | FA_WRITE);
-        if (fr != FR_OK)
-        {
-            swd_ui_set_state("CREATE ERR", RED);
-            c3m1_rtt_printf_blocking(500U, "ERR OPEN %d\n", (int)fr);
-            return;
-        }
-
-        const uint32_t k_chunk_max = 512UL; /* Always < C3M1_RTT_DOWN_BUF_SIZE (1024 B) */
         swd_ui_set_state("RECEIVING...", CYAN);
         swd_ui_draw_footer("ASA:ABORT", YELLOW);
-        swd_ui_draw_progress(0UL, total_sz, NULL);
 
-        uint8_t  ok       = c3m1_rtt_printf_blocking(1000U, "OK READY %lu\n", (unsigned long)k_chunk_max);
-        uint32_t recvd    = 0UL;
-        uint32_t buf_used = 0UL;
-        uint32_t crc      = 0xFFFFFFFFUL;
-        uint32_t led_tick = HAL_GetTick();
-        uint32_t ui_tick  = led_tick;
-
-        while (ok && recvd < total_sz)
-        {
-            uint32_t want   = total_sz - recvd;
-            if (want > k_chunk_max) want = k_chunk_max;
-            uint32_t got    = 0UL;
-            uint32_t t_wait = HAL_GetTick();
-
-            while (got < want)
-            {
-                if (!sd_card_is_present())
-                {
-                    ok = 0U;
-                    break;
-                }
-                if (key_poll_events() & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
-                {
-                    st->abort_exit = 1U;
-                    ok = 0U;
-                    break;
-                }
-                uint32_t n = c3m1_rtt_read(s_sd_io_buf + buf_used + got, want - got);
-                if (n > 0UL)
-                {
-                    got    += n;
-                    t_wait  = HAL_GetTick();
-                }
-                else if ((HAL_GetTick() - t_wait) >= 3000UL)
-                {
-                    ok = 0U;
-                    break;
-                }
-            }
-            if (!ok)
-            {
-                break;
-            }
-
-            crc       = swd_crc32_update(crc, s_sd_io_buf + buf_used, want);
-            buf_used += want;
-            recvd    += want;
-
-            if (buf_used >= sizeof(s_sd_io_buf) || recvd == total_sz)
-            {
-                UINT written = 0U;
-                fr = f_write(&file, s_sd_io_buf, (UINT)buf_used, &written);
-                if (fr != FR_OK || written != (UINT)buf_used)
-                {
-                    ok = 0U;
-                    break;
-                }
-                buf_used = 0U;
-            }
-
-            uint32_t now_t = HAL_GetTick();
-            *st->last_act_tick = now_t;
-            if ((now_t - led_tick) >= 80UL)
-            {
-                LED1_TOGGLE();
-                led_tick = now_t;
-            }
-            if ((now_t - ui_tick) >= 150UL || recvd == total_sz)
-            {
-                swd_ui_draw_progress(recvd, total_sz, NULL);
-                ui_tick = now_t;
-            }
-
-            if (recvd < total_sz)
-            {
-                ok = c3m1_rtt_printf_blocking(1000U, "OK\n");
-            }
-        }
-
-        if (f_close(&file) != FR_OK)
-        {
-            ok = 0U;
-        }
+        swd_xfer_ui_t xui = { st, HAL_GetTick() };
+        c3m1_rtt_xfer_hooks_t hooks = {
+            .fil          = &file,
+            .io_buf       = s_sd_io_buf,
+            .io_buf_size  = sizeof(s_sd_io_buf),
+            .allow_write  = battery_is_cutoff_low() ? 0U : 1U,
+            .should_abort = swd_app_should_abort,
+            .on_progress  = swd_app_on_progress,
+            .user         = &xui,
+        };
+        uint8_t res = C3M1_BL->rtt_cmd_put(cmd + 4, &hooks);
         LED1(1);
         *st->last_act_tick   = HAL_GetTick();
         g_last_activity_tick = *st->last_act_tick;
         swd_ui_draw_footer("ASA:EXIT", CYAN);
-
-        uint32_t final_crc = crc ^ 0xFFFFFFFFUL;
-        if (ok && final_crc == exp_crc)
+        if (res == C3M1_RTT_XFER_OK)
         {
-            (void)f_unlink(path);
-            fr = f_rename(tmp_path, path);
-            if (fr == FR_OK)
-            {
-                sd_refresh_free_kb();
-                swd_ui_refresh_live(ctx, st->had_sd);
-                c3m1_rtt_printf_blocking(1000U, "OK PUT CRC32=%08lX\n", (unsigned long)final_crc);
-                swd_ui_set_state("UPLOAD OK", GREEN);
-                swd_ui_draw_progress(0UL, 0UL, "CRC32 VERIFIED");
-                return;
-            }
-            (void)f_unlink(tmp_path);
-            c3m1_rtt_flush_rx();
-            c3m1_rtt_printf_blocking(1000U, "ERR RENAME %d\n", (int)fr);
-            swd_ui_set_state("RENAME ERR", RED);
-            swd_ui_draw_progress(0UL, 0UL, NULL);
-            return;
+            sd_refresh_free_kb();
+            swd_ui_refresh_live(ctx, st->had_sd);
+            swd_ui_set_state("UPLOAD OK", GREEN);
+            swd_ui_draw_progress(0UL, 0UL, "CRC32 VERIFIED");
         }
-
-        (void)f_unlink(tmp_path);
-        c3m1_rtt_flush_rx();
-        if (st->abort_exit)
+        else if (res != C3M1_RTT_XFER_ABORTED)
         {
-            (void)c3m1_rtt_printf_blocking(300U, "ERR ABORTED\n");
-        }
-        else if (ok)
-        {
-            c3m1_rtt_printf_blocking(1000U, "ERR CRC_MISMATCH %08lX\n", (unsigned long)final_crc);
-            swd_ui_set_state("CRC MISMATCH", RED);
-            swd_ui_draw_progress(0UL, 0UL, NULL);
-        }
-        else
-        {
-            c3m1_rtt_printf_blocking(500U, "ERR PUT_FAIL\n");
             swd_ui_set_state("UPLOAD ERR", RED);
             swd_ui_draw_progress(0UL, 0UL, NULL);
         }
-        c3m1_rtt_flush_rx();
         return;
     }
 
@@ -8974,42 +8656,41 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
             break;
         }
 
-        /* 1. Service incoming RTT commands at ~1 ms latency */
-        if (c3m1_rtt_has_data())
+        /* 1. Service incoming RTT commands at ~1 ms latency (1 byte at a time so binary put payloads stay aligned) */
+        char ch;
+        while (!st.abort_exit && c3m1_rtt_read(&ch, 1UL) == 1UL)
         {
-            char rx[32];
-            uint32_t n = c3m1_rtt_read(rx, sizeof(rx));
-            for (uint32_t i = 0UL; i < n && !st.abort_exit; i++)
+            if (ch == '\r')
             {
-                char ch = rx[i];
-                if (ch == '\r' || ch == '\n')
+                continue;
+            }
+            if (ch == '\n')
+            {
+                if (cmd_ovf != 0U)
                 {
-                    if (cmd_ovf != 0U)
-                    {
-                        cmd_len = 0U;
-                        cmd_ovf = 0U;
-                        c3m1_rtt_printf_blocking(500U, "ERR TOO_LONG\n");
-                    }
-                    else if (cmd_len > 0U)
-                    {
-                        cmd_buf[cmd_len] = '\0';
-                        cmd_len          = 0U;
-                        swd_link_exec(ctx, cmd_buf, &st);
-                    }
+                    cmd_len = 0U;
+                    cmd_ovf = 0U;
+                    c3m1_rtt_printf_blocking(500U, "ERR TOO_LONG\n");
                 }
-                else if (cmd_len < (uint8_t)(sizeof(cmd_buf) - 1U))
+                else if (cmd_len > 0U)
                 {
-                    cmd_buf[cmd_len++] = ch;
-                }
-                else
-                {
-                    cmd_ovf = 1U;
+                    cmd_buf[cmd_len] = '\0';
+                    cmd_len          = 0U;
+                    swd_link_exec(ctx, cmd_buf, &st);
                 }
             }
-            if (st.abort_exit)
+            else if (cmd_len < (uint8_t)(sizeof(cmd_buf) - 1U))
             {
-                break;
+                cmd_buf[cmd_len++] = ch;
             }
+            else
+            {
+                cmd_ovf = 1U;
+            }
+        }
+        if (st.abort_exit)
+        {
+            break;
         }
 
         /* 2. Check ASA (KEYISO) to exit back to menu */
@@ -9136,7 +8817,7 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
         pkg.target_addr == C3M1_FLASH_APP_BASE &&
         c3m1_crc32_calc(0UL, (const uint8_t *)&pkg, sizeof(pkg) - 4U) == pkg.hdr_crc32)
     {
-        if (pkg.min_bl_abi_major != C3M1_BL_ABI_MAJOR || pkg.min_bl_abi_minor > C3M1_BL_ABI_MINOR)
+        if (pkg.min_bl_abi_major != C3M1_BL->abi_major || pkg.min_bl_abi_minor > C3M1_BL->abi_minor)
         {
             err_sub = "BOOTLOADER ABI TOO OLD";
         }
@@ -9244,6 +8925,10 @@ int main(void)
     uint32_t last_sd_tick     = 0;
     uint8_t  low_bat_sleep_cnt = 0;
 
+#if defined(C3M1_APP_BUILD)
+    /* Validate C3BL ABI before HAL_Init enables SysTick -> HAL_IncTick -> C3M1_BL->systick_isr */
+    c3m1_app_check_bl_abi();
+#endif
     HAL_Init();
     SystemClock_Config();
     delay_init(72);

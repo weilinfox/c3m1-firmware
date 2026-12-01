@@ -7,8 +7,8 @@
  *   0x08010280 .. 0x0806FFFF : App code, rodata, .data LMA (384 KB max, < 0x08070000)
  *
  * SRAM:
- *   0x20000000 .. 0x20000BFF : Reserved for Bootloader shared drivers + 32 B mailbox (UNTOUCHED)
- *   0x20000C00 .. 0x2000FFFF : App .data + .bss + heap + stack (61 KB, _estack = 0x20010000)
+ *   0x20000000 .. 0x200015FF : Reserved for Bootloader shared drivers + RTT + 32 B mailbox (UNTOUCHED)
+ *   0x20001600 .. 0x2000FFFF : App .data + .bss + heap + stack (58.5 KB, _estack = 0x20010000)
  */
 
 ENTRY(Reset_Handler)
@@ -20,7 +20,7 @@ _Min_Stack_Size = 0x1800; /* 6 KB guaranteed minimum stack */
 
 MEMORY
 {
-  RAM   (xrw) : ORIGIN = 0x20000C00, LENGTH = 61K
+  RAM   (xrw) : ORIGIN = 0x20001600, LENGTH = 59904
   FLASH (rx)  : ORIGIN = 0x08010000, LENGTH = 384K /* Hard stop before 0x08070000 ShutterCount */
 }
 

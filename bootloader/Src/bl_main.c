@@ -14,7 +14,9 @@
 #include "fatfs.h"
 #include "fw_version.h"
 #include "c3m1_bl_api.h"
+#include "c3m1_rtt.h"
 #include "bl_update.h"
+#include "bl_rtt.h"
 #include "../../BSP/LCD/lcd.h"
 #include "../../SYSTEM/delay/delay.h"
 
@@ -22,6 +24,7 @@
 #define BL_COL_BAR_BG   0x2104U /* Dark charcoal progress bar track */
 
 static uint8_t s_lcd_ready = 0U;
+static uint8_t s_rtt_ready = 0U;
 
 void Error_Handler(void)
 {
@@ -120,20 +123,21 @@ static void bl_draw_progress(const char *stage, uint8_t pct)
     bl_fmt_pct(pct_buf, pct);
 
     g_back_color = BLACK;
-    lcd_fill(12, 126, 307, 144, BLACK);
+    lcd_fill(12, 126, 307, 151, BLACK);
+    lcd_fill(12, 175, 307, 176, BLACK);
     lcd_show_string(12, 128, 240, 16, 16, stage, WHITE);
     lcd_show_string(264, 128, 44, 16, 16, pct_buf, CYAN);
 
     lcd_draw_rectangle(12, 152, 307, 174, GRAY);
-    uint16_t inner_w = 292U;
+    uint16_t inner_w = 294U;
     uint16_t fill_w  = (uint16_t)(((uint32_t)inner_w * pct) / 100UL);
     if (fill_w > 0U)
     {
-        lcd_fill(14, 154, (uint16_t)(13U + fill_w), 172, GREEN);
+        lcd_fill(13, 153, (uint16_t)(12U + fill_w), 173, GREEN);
     }
     if (fill_w < inner_w)
     {
-        lcd_fill((uint16_t)(14U + fill_w), 154, 305, 172, BL_COL_BAR_BG);
+        lcd_fill((uint16_t)(13U + fill_w), 153, 306, 173, BL_COL_BAR_BG);
     }
 }
 
@@ -176,10 +180,11 @@ static void bl_draw_status_screen(const char *reason, uint16_t bat_mv,
     }
 
     lcd_draw_hline(12, 134, 296, GRAY);
-    lcd_show_string(12, 146, 296, 16, 16, msg, msg_col);
-    lcd_show_string(12, 168, 296, 12, 12, "PATH: /CAYE_FW/c3m1_app.c3fw", GRAY);
+    lcd_show_string(12, 144, 296, 16, 16, msg, msg_col);
+    lcd_show_string(12, 164, 296, 12, 12, "PATH: /CAYE_FW/c3m1_app.c3fw", GRAY);
+    lcd_show_string(12, 179, 296, 12, 12, "SWD RTT: READY (c3m1_swd.py)", GREEN);
 
-    lcd_draw_hline(12, 194, 296, GRAY);
+    lcd_draw_hline(12, 196, 296, GRAY);
     lcd_show_string(12, 204, 296, 12, 12, "[SHOT] SCAN & FLASH FROM SD", CYAN);
     if (app_valid)
     {
@@ -187,7 +192,7 @@ static void bl_draw_status_screen(const char *reason, uint16_t bat_mv,
     }
     else
     {
-        lcd_show_string(12, 220, 296, 12, 12, "APP INVALID - INSERT SD TO RECOVER", YELLOW);
+        lcd_show_string(12, 220, 296, 12, 12, "APP INVALID - SD OR SWD RTT TO RECOVER", YELLOW);
     }
 }
 
@@ -201,6 +206,13 @@ static void __attribute__((noreturn)) bl_jump_to_app(void)
     const uint32_t app_msp = *(const volatile uint32_t *)(C3M1_FLASH_APP_BASE + 0UL);
     const uint32_t app_rst = *(const volatile uint32_t *)(C3M1_FLASH_APP_BASE + 4UL);
 
+    if (s_rtt_ready)
+    {
+        c3m1_rtt_flush_rx();
+        bl_rtt_sd_release();
+        s_rtt_ready = 0U;
+    }
+    (void)f_mount(NULL, "0:", 0);
     MX_SDIO_SD_DeInit();
     HAL_RCC_DeInit();
 
@@ -323,39 +335,112 @@ int main(void)
                               "READY - PRESS SHOT TO FLASH", CYAN);
     }
 
-    /* Wait for SHOT (retry update) or ASA (boot existing valid App) */
+    /* Enable minimal SEGGER RTT rescue server (ping/status/ls/get/put/flash/boot) */
+    bl_rtt_start();
+    s_rtt_ready = 1U;
+
+    /* Wait for SHOT (retry update), ASA (boot existing valid App), or SWD RTT commands */
+    uint8_t  shot_cnt      = 0U;
+    uint8_t  asa_cnt       = 0U;
+    uint8_t  ui_dirty      = 0U;
+    uint32_t last_bat_tick = HAL_GetTick();
     while (1)
     {
-        if (bl_is_key_low(KEYSHOT_GPIO_Port, KEYSHOT_Pin))
+        uint32_t now_tick = HAL_GetTick();
+        if ((now_tick - last_bat_tick) >= 1000UL)
         {
-            delay_ms(30);
-            if (bl_is_key_low(KEYSHOT_GPIO_Port, KEYSHOT_Pin))
+            last_bat_tick = now_tick;
+            bat_mv        = adc_battery_get_mv();
+        }
+
+        bl_rtt_action_t act = bl_rtt_poll(bat_mv, app_valid, bl_draw_progress, &ui_dirty);
+        if (act == BL_RTT_ACT_BOOT)
+        {
+            if (app_valid)
             {
-                while (bl_is_key_low(KEYSHOT_GPIO_Port, KEYSHOT_Pin)) { delay_ms(10); }
-                bat_mv = adc_battery_get_mv();
-                bl_draw_header("SD FIRMWARE UPDATE");
-                bl_draw_progress("MOUNTING SD...", 2U);
-                c3m1_fw_pkg_hdr_t pkg;
-                last_st = bl_run_sd_update(bat_mv, bl_draw_progress, &pkg);
-                if (last_st == BL_UPD_OK)
-                {
-                    delay_ms(800);
-                    bl_jump_to_app();
-                }
-                app_valid = bl_verify_app_in_flash(&app_hdr);
-                bl_draw_status_screen("SD UPDATE FAILED", bat_mv, app_valid, app_hdr,
-                                      bl_upd_status_str(last_st), RED);
+                bl_rtt_send_line("OK BOOTING\n", 500U);
+                delay_ms(120);
+                bl_jump_to_app();
+            }
+            else
+            {
+                bl_rtt_send_line("ERR APP_INVALID\n", 500U);
             }
         }
-        else if (app_valid && bl_is_key_low(KEYISO_GPIO_Port, KEYISO_Pin))
+
+        uint8_t do_flash = (act == BL_RTT_ACT_FLASH) ? 1U : 0U;
+        if (!do_flash && bl_is_key_low(KEYSHOT_GPIO_Port, KEYSHOT_Pin))
         {
-            delay_ms(30);
-            if (bl_is_key_low(KEYISO_GPIO_Port, KEYISO_Pin))
+            if (++shot_cnt >= 30U)
             {
+                shot_cnt = 0U;
+                while (bl_is_key_low(KEYSHOT_GPIO_Port, KEYSHOT_Pin)) { delay_ms(10); }
+                do_flash = 1U;
+            }
+        }
+        else
+        {
+            shot_cnt = 0U;
+        }
+
+        if (do_flash)
+        {
+            bl_rtt_sd_release();
+            bat_mv = adc_battery_get_mv();
+            if (act == BL_RTT_ACT_FLASH)
+            {
+                bl_rtt_send_line("OK FLASHING\n", 500U);
+            }
+            bl_draw_header("SD FIRMWARE UPDATE");
+            bl_draw_progress("MOUNTING SD...", 2U);
+            c3m1_fw_pkg_hdr_t pkg;
+            last_st = bl_run_sd_update(bat_mv, bl_draw_progress, &pkg);
+            if (last_st == BL_UPD_OK)
+            {
+                if (act == BL_RTT_ACT_FLASH)
+                {
+                    bl_rtt_send_line("OK UPDATE_OK\n", 500U);
+                }
+                delay_ms(800);
+                bl_jump_to_app();
+            }
+            app_valid = bl_verify_app_in_flash(&app_hdr);
+            if (act == BL_RTT_ACT_FLASH)
+            {
+                bl_rtt_send_line("ERR FLASH ", 300U);
+                bl_rtt_send_line(bl_upd_status_str(last_st), 300U);
+                bl_rtt_send_line("\n", 300U);
+            }
+            bl_draw_status_screen("SD UPDATE FAILED", bat_mv, app_valid, app_hdr,
+                                  bl_upd_status_str(last_st), RED);
+            shot_cnt      = 0U;
+            asa_cnt       = 0U;
+            ui_dirty      = 0U;
+            last_bat_tick = HAL_GetTick();
+            continue;
+        }
+
+        if (app_valid && bl_is_key_low(KEYISO_GPIO_Port, KEYISO_Pin))
+        {
+            if (++asa_cnt >= 30U)
+            {
+                asa_cnt = 0U;
                 while (bl_is_key_low(KEYISO_GPIO_Port, KEYISO_Pin)) { delay_ms(10); }
                 bl_jump_to_app();
             }
         }
-        delay_ms(20);
+        else
+        {
+            asa_cnt = 0U;
+        }
+
+        if (ui_dirty)
+        {
+            /* Keep LCD progress visible; reset key counters across blocking RTT transfers */
+            shot_cnt = 0U;
+            asa_cnt  = 0U;
+            ui_dirty = 0U;
+        }
+        delay_ms(1);
     }
 }

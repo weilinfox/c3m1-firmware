@@ -183,7 +183,13 @@ class RttConn:
             self.buf.clear()
 
     def send_cmd(self, cmd: str) -> None:
-        payload = (cmd.strip() + "\n").encode("ascii")
+        cleaned = cmd.strip()
+        if "\r" in cleaned or "\n" in cleaned:
+            raise RttError("Command must be a single line without CR/LF.")
+        try:
+            payload = (cleaned + "\n").encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise RttError(f"Command must be ASCII-only: {exc}") from exc
         self.sock.setblocking(True)
         try:
             self.sock.sendall(payload)
@@ -546,6 +552,20 @@ def cmd_put(conn: RttConn, local_path: str, remote_path: str) -> int:
     return 0
 
 
+def cmd_bl_flash(conn: RttConn) -> int:
+    conn.drain()
+    conn.send_cmd("flash")
+    first = conn.read_reply_line(timeout=5.0)
+    if first != "OK FLASHING":
+        raise RttError(f"Camera rejected flash command (only supported in Bootloader rescue mode): {first}")
+    print("Bootloader flashing /CAYE_FW/c3m1_app.c3fw ...", flush=True)
+    res = conn.read_reply_line(timeout=30.0)
+    if res != "OK UPDATE_OK":
+        raise RttError(f"Bootloader flash failed: {res}")
+    print("Bootloader flash OK! Camera is booting into the new App.")
+    return 0
+
+
 def cmd_shell(conn: RttConn) -> int:
     print("C3M1 SWD RTT shell (type 'help', 'status', 'time', 'ls', or 'quit').")
     conn.drain()
@@ -582,9 +602,15 @@ def cmd_shell(conn: RttConn) -> int:
             except RttError as exc:
                 print(f"ERROR: {exc}", file=sys.stderr)
             continue
+        if line == "flash":
+            try:
+                cmd_bl_flash(conn)
+            except RttError as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+            continue
         conn.drain(0.02)
-        conn.send_cmd(line)
         try:
+            conn.send_cmd(line)
             print(conn.read_reply_line(timeout=3.0))
         except RttError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -618,6 +644,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_put.add_argument("remote_path", help="Remote path on SD card, e.g. /CAYE_FW/c3m1_app.c3fw")
     p_push = sub.add_parser("push-fw", help="Upload a .c3fw firmware package to /CAYE_FW/c3m1_app.c3fw")
     p_push.add_argument("local_c3fw", nargs="?", default="build/c3m1_app.c3fw", help="Path to .c3fw file")
+    p_push.add_argument("--flash", action="store_true", help="Trigger Bootloader SD flash immediately after upload (4X Rescue mode)")
+    sub.add_parser("flash", help="Trigger Bootloader to flash /CAYE_FW/c3m1_app.c3fw (4X Rescue mode)")
+    sub.add_parser("boot", help="Tell Bootloader rescue mode to boot the existing valid App")
     p_pull = sub.add_parser("pull", help="Batch-download files from a remote directory in one SWD session")
     p_pull.add_argument("remote_dir", help="Remote directory, e.g. /CAYE_CAM/20261129")
     p_pull.add_argument("local_dir", nargs="?", default=".", help="Local destination directory (default: .)")
@@ -663,7 +692,14 @@ def main() -> int:
         if args.command == "put":
             return cmd_put(conn, args.local_path, args.remote_path)
         if args.command == "push-fw":
-            return cmd_put(conn, args.local_c3fw, "/CAYE_FW/c3m1_app.c3fw")
+            rc = cmd_put(conn, args.local_c3fw, "/CAYE_FW/c3m1_app.c3fw")
+            if rc == 0 and args.flash:
+                return cmd_bl_flash(conn)
+            return rc
+        if args.command == "flash":
+            return cmd_bl_flash(conn)
+        if args.command == "boot":
+            return cmd_simple(conn, "boot")
         if args.command == "pull":
             return cmd_pull(
                 conn,

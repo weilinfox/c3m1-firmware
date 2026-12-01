@@ -1,4 +1,4 @@
-# C3M1 Updatable App Makefile (0x08010000, 384 KB Flash / 61 KB RAM @ 0x20000C00)
+# C3M1 Updatable App Makefile (0x08010000, 384 KB Flash / 58.5 KB RAM @ 0x20001600)
 
 ROOT      := ..
 TARGET    := c3m1_app
@@ -38,7 +38,7 @@ C_INCLUDES := \
 	-I$(ROOT)/Middlewares/Third_Party/FatFs/src \
 	-I$(ROOT)/Middlewares/Third_Party/FatFs/src/drivers
 
-# FatFs, SDIO/HAL_SD, stmflash/HAL_FLASH, and LCD/fonts live in Bootloader (routed via app/Src/bl_shim.c)
+# FatFs, SDIO/HAL_SD, stmflash/HAL_FLASH, LCD/fonts, and SEGGER RTT live in Bootloader (routed via app/Src/bl_shim.c)
 C_SOURCES := \
 	app/Src/app_header.c \
 	app/Src/bl_shim.c \
@@ -49,7 +49,6 @@ C_SOURCES := \
 	Core/Src/c3m1_dng.c \
 	Core/Src/c3m1_jdec.c \
 	Core/Src/c3m1_jpeg.c \
-	Core/Src/c3m1_rtt.c \
 	Core/Src/fsmc.c \
 	Core/Src/gpio.c \
 	Core/Src/main.c \

@@ -1,4 +1,4 @@
-# C3M1 Bootloader Makefile (0x08000000, 64 KB Flash / 3,040 B persistent BL_RAM)
+# C3M1 Bootloader Makefile (0x08000000, 64 KB Flash / 5,600 B persistent BL_RAM)
 
 ROOT      := ..
 TARGET    := c3m1_bootloader
@@ -41,8 +41,10 @@ C_SOURCES := \
 	bootloader/Src/bl_api_table.c \
 	bootloader/Src/bl_update.c \
 	bootloader/Src/bl_fatfs.c \
+	bootloader/Src/bl_rtt.c \
 	bootloader/Src/bl_it.c \
 	Core/Src/adc.c \
+	Core/Src/c3m1_rtt.c \
 	Core/Src/fsmc.c \
 	Core/Src/gpio.c \
 	Core/Src/sdio.c \

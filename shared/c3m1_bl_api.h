@@ -29,15 +29,15 @@ extern "C" {
 #define C3M1_FLASH_CNT_ADDR     0x08070000UL    /* Page 224 (2 KB): Sacred ShutterCount page */
 #define C3M1_FLASH_PAGE_SIZE    2048UL          /* High-density STM32F103 page size */
 
-#define C3M1_SRAM_BL_BASE       0x20000000UL    /* 3,040 B persistent Bootloader driver RAM */
-#define C3M1_SRAM_BL_SIZE       0x00000BE0UL
-#define C3M1_SRAM_MBOX_ADDR     0x20000BE0UL    /* 32 B reset-surviving BL<->App mailbox */
-#define C3M1_SRAM_APP_BASE      0x20000C00UL    /* 61 KB App RAM + Stack (top 0x20010000) */
+#define C3M1_SRAM_BL_BASE       0x20000000UL    /* 5,600 B persistent Bootloader driver + RTT RAM */
+#define C3M1_SRAM_BL_SIZE       0x000015E0UL
+#define C3M1_SRAM_MBOX_ADDR     0x200015E0UL    /* 32 B reset-surviving BL<->App mailbox */
+#define C3M1_SRAM_APP_BASE      0x20001600UL    /* 58.5 KB App RAM + Stack (top 0x20010000) */
 #define C3M1_SRAM_END           0x20010000UL
 
 /* ======================== Magic Constants & ABI Version ======================== */
 #define C3M1_BL_API_MAGIC       0x4C423343UL    /* "C3BL" (little-endian) */
-#define C3M1_BL_ABI_MAJOR       1U
+#define C3M1_BL_ABI_MAJOR       2U
 #define C3M1_BL_ABI_MINOR       0U
 
 #define C3M1_APP_HDR_MAGIC      0x50413343UL    /* "C3AP" (little-endian) */
@@ -59,7 +59,7 @@ extern "C" {
 /* Minimum battery voltage (mV) required before erasing internal Flash */
 #define C3M1_FW_MIN_BAT_MV      3450U
 
-/* ======================== Reset-Surviving Mailbox (32 B at 0x20000BE0) ======================== */
+/* ======================== Reset-Surviving Mailbox (32 B at 0x200015E0) ======================== */
 typedef struct
 {
     uint32_t magic;         /* C3M1_MBOX_MAGIC */
@@ -117,6 +117,27 @@ _Static_assert(sizeof(c3m1_fw_pkg_hdr_t) == 64U, "c3m1_fw_pkg_hdr_t must be 64 b
 
 /* ======================== Bootloader Exported Service Table (at 0x08000200) ======================== */
 typedef uint32_t (*c3m1_fattime_cb_t)(void);
+
+typedef enum
+{
+    C3M1_RTT_XFER_OK      = 0,
+    C3M1_RTT_XFER_ABORTED = 1,
+    C3M1_RTT_XFER_ERR     = 2
+} c3m1_rtt_xfer_res_t;
+
+typedef struct
+{
+    FIL     *fil;         /* Caller-supplied FIL workspace (avoids 592 B stack usage) */
+    uint8_t *io_buf;      /* Caller-supplied 8B-aligned >= 1024 B buffer (4096 B ideal) */
+    uint32_t io_buf_size;
+    uint8_t  allow_write; /* 1 if battery/SD state allows writes (checked by rtt_cmd_put) */
+    uint8_t  reserved[3];
+    uint8_t  (*should_abort)(void *user);
+    void     (*on_progress)(void *user, const char *stage, uint32_t done, uint32_t total);
+    void     *user;
+} c3m1_rtt_xfer_hooks_t;
+
+_Static_assert(sizeof(c3m1_rtt_xfer_hooks_t) == 28U, "c3m1_rtt_xfer_hooks_t must be 28 bytes");
 
 typedef struct
 {
@@ -193,6 +214,17 @@ typedef struct
                                    uint8_t size, const char *p, uint16_t color, uint16_t bg_color);
     const uint8_t *(*lcd_get_font12)(char chr);
     uint32_t (*crc32_update)(uint32_t crc, const uint8_t *buf, uint32_t len);
+
+    /* 6. Shared SEGGER RTT Transport (single _SEGGER_RTT in BL_RAM) & File-Transfer Engine */
+    void     (*rtt_init)(void);
+    uint8_t  (*rtt_has_data)(void);
+    uint32_t (*rtt_read)(void *dst, uint32_t max_len);
+    void     (*rtt_flush_rx)(void);
+    uint32_t (*rtt_write_nonblock)(const void *data, uint32_t len);
+    uint8_t  (*rtt_write_blocking)(const void *data, uint32_t len, uint32_t timeout_ms);
+    uint8_t  (*rtt_cmd_ls)(const char *arg, const c3m1_rtt_xfer_hooks_t *hooks);
+    uint8_t  (*rtt_cmd_get)(const char *arg, const c3m1_rtt_xfer_hooks_t *hooks);
+    uint8_t  (*rtt_cmd_put)(const char *args, const c3m1_rtt_xfer_hooks_t *hooks);
 } c3m1_bl_api_t;
 
 _Static_assert(sizeof(c3m1_bl_api_t) <= 512U, "c3m1_bl_api_t must fit inside 0x08000200..0x080003FF");
