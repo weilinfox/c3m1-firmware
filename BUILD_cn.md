@@ -104,7 +104,7 @@ make clean
   ```bash
   shasum -a 256 -c SHA256SUMS.txt   # Linux 可用 sha256sum -c SHA256SUMS.txt
   openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
-    -c "reset_config none; program c3m1_full_vX.Y.Z.hex verify reset exit"
+    -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program c3m1_full_vX.Y.Z.hex verify reset exit"
   ```
 - **后续日常升级（免插线 SD 卡升级）**：下载 `c3m1_app_vX.Y.Z.c3fw` 重命名为 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw`，在相机菜单进入 **`UPDATE FW`** 确认升级（或在开机时按住 **`4X`** 进入 Bootloader 救砖界面按 `SHOT` 刷写）。
 - **STM32CubeProgrammer / J-Flash**：接口选择 **SWD**，Reset Mode 选择 **Software system reset**，烧录 `c3m1_full_vX.Y.Z.hex`（或 `c3m1_full_vX.Y.Z.bin` 指定起始地址 `0x08000000`）。

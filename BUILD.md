@@ -104,7 +104,7 @@ If you do not want to compile locally, download the release files (and `SHA256SU
   ```bash
   shasum -a 256 -c SHA256SUMS.txt   # On Linux, use: sha256sum -c SHA256SUMS.txt
   openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
-    -c "reset_config none; program c3m1_full_vX.Y.Z.hex verify reset exit"
+    -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program c3m1_full_vX.Y.Z.hex verify reset exit"
   ```
 - **Subsequent routine upgrades (cable-free SD card update)**: Download `c3m1_app_vX.Y.Z.c3fw`, rename it to `c3m1_app.c3fw`, place it at `/CAYE_FW/c3m1_app.c3fw` on the SD card, and run **`UPDATE FW`** in the camera menu (or hold **`4X`** at power-on to enter the Bootloader rescue screen and press `SHOT`).
 - **STM32CubeProgrammer / J-Flash**: Choose **SWD** interface and **Software system reset**, then program `c3m1_full_vX.Y.Z.hex` (or `c3m1_full_vX.Y.Z.bin` at start address `0x08000000`).

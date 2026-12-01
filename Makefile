@@ -87,10 +87,10 @@ flash: pack
 	openocd -f dap.cfg -c "program $(FULL_HEX) verify reset exit"
 
 flash-stlink: pack
-	openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c "reset_config none; program $(FULL_HEX) verify reset exit"
+	openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program $(FULL_HEX) verify reset exit"
 
 flash-app-stlink: pack
-	openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c "reset_config none; program $(APP_HEX) verify reset exit"
+	openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program $(APP_HEX) verify reset exit"
 
 clean:
 	rm -rf $(BUILD_DIR)
