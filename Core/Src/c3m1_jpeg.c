@@ -19,6 +19,10 @@
 
 /* 50-row shared Bayer ring buffer (32,200 B .bss; reused by JPEG, DNG thumb, 1X viewfinder, Playback) */
 static uint8_t s_bayer_strip[BAYER_RING_ROWS][RAW_STRIDE] __attribute__((aligned(4)));
+/* 1-row USM top-border buffer (640 B .bss; shared by Color & Grayscale JPEG to keep peak stack < 5.6 KB) */
+static int8_t  s_usm_bot_y[JPEG_W] __attribute__((aligned(4)));
+/* Per-frame white-balanced 12-bit LUTs (2,048 B .bss; GRBG order {G0, R, B, G1}) for fringe-free warp demosaic */
+static uint16_t s_wb_lut[4][256] __attribute__((aligned(4)));
 
 uint8_t *c3m1_jpeg_get_scratch_buf(uint32_t *size_out)
 {
@@ -897,13 +901,14 @@ static inline __attribute__((always_inline)) uint8_t lin12_to_srgb8(int32_t v12,
 static inline __attribute__((always_inline)) void c3m1_apply_ccm(int32_t rl, int32_t gl, int32_t bl, int32_t rgb[3])
 {
     /*
-     * Calibrated OV7725 crosstalk inverse + natural-vivid saturation (Q8, row sums == 256):
-     * counters OV7725 broad CFA spectral overlap for lively, true-to-life color on IPS & JPEG
-     * while keeping neutral grays (rl == gl == bl) strictly invariant.
+     * OV7725 linear-light CCM -> sRGB (Q8, exact row sums == 256 -> zero neutral WB shift):
+     *   - Strong -G and positive +B in R-row separates green foliage cleanly while eliminating
+     *     cyan/blue-green tint on blue irises & skies caused by OV7725's broad G-filter crosstalk.
+     *   - Matches Lightroom/ACR color balance across both tungsten indoor and daylight foliage scenes.
      */
-    rgb[0] = (384 * rl -  92 * gl -  36 * bl + 128) >> 8;
-    rgb[1] = (-64 * rl + 380 * gl -  60 * bl + 128) >> 8;
-    rgb[2] = (-20 * rl - 104 * gl + 380 * bl + 128) >> 8;
+    rgb[0] = (312 * rl -  84 * gl +  28 * bl + 128) >> 8;
+    rgb[1] = (-28 * rl + 324 * gl -  40 * bl + 128) >> 8;
+    rgb[2] = (-16 * rl -  48 * gl + 320 * bl + 128) >> 8;
 }
 
 static inline __attribute__((always_inline)) void color_norm_wb_q8(
@@ -936,9 +941,55 @@ static inline __attribute__((always_inline)) void color_cam12_to_srgb8_norm(
     int32_t rl = (int32_t)(((uint32_t)r12 * (uint32_t)wbr_n) >> 8);
     int32_t gl = (int32_t)(((uint32_t)g12 * (uint32_t)wbg_n) >> 8);
     int32_t bl = (int32_t)(((uint32_t)b12 * (uint32_t)wbb_n) >> 8);
-    if (rl > 4064) rl = 4064;
-    if (gl > 4064) gl = 4064;
-    if (bl > 4064) bl = 4064;
+
+    /*
+     * Chromaticity-preserving highlight roll-off + 2-channel clipped highlight desaturation:
+     *   - Under tungsten WB (e.g. wb_b ~2.35x) + radial vignetting, B or G can exceed 4064
+     *     while R stays unclipped, twisting blue irises and specular catchlights into cyan.
+     *   - Below 3072: completely untouched.
+     *   - Above 3072: soft Reinhard shoulder on peak (preserves hue instead of flat-topping B),
+     *     and as the 2nd-largest channel (med) approaches 4064 (clipped highlight), smoothly
+     *     desaturate toward neutral white so catchlights render pure white without cyan rims.
+     */
+    int32_t peak = (rl > gl) ? rl : gl;
+    if (bl > peak) peak = bl;
+
+    if (peak > 3072L)
+    {
+        int32_t lo = (rl < gl) ? rl : gl;
+        if (bl < lo) lo = bl;
+        int32_t med = rl + gl + bl - peak - lo;
+
+        /* Soft Reinhard knee [3072..inf) -> [3072..4064): d / (d + 992) */
+        int32_t d     = peak - 3072L;
+        int32_t level = 3072L + (int32_t)(((uint32_t)d * 992UL) / (uint32_t)(d + 992L));
+        if (med >= 4000L)
+        {
+            level = 4064L;
+        }
+        else if (med > 3072L)
+        {
+            /* Boost shoulder smoothly toward 4064 as 2 channels enter clipping */
+            int32_t lift = ((4064L - level) * (med - 3072L)) >> 10;
+            level += lift;
+        }
+        if (level > 4064L) level = 4064L;
+
+        /* Proportional scale preserves hue when only 1 channel (e.g. wb_b * B) exceeds 3072 */
+        rl = (int32_t)(((uint32_t)rl * (uint32_t)level + ((uint32_t)peak >> 1)) / (uint32_t)peak);
+        gl = (int32_t)(((uint32_t)gl * (uint32_t)level + ((uint32_t)peak >> 1)) / (uint32_t)peak);
+        bl = (int32_t)(((uint32_t)bl * (uint32_t)level + ((uint32_t)peak >> 1)) / (uint32_t)peak);
+
+        /* Desaturate smoothly toward neutral white when >=2 channels approach sensor clipping */
+        if (med > 2816L)
+        {
+            int32_t a = med - 2816L;
+            if (a > 1024L) a = 1024L;
+            rl += ((level - rl) * a) >> 10;
+            gl += ((level - gl) * a) >> 10;
+            bl += ((level - bl) * a) >> 10;
+        }
+    }
 
     int32_t rgb[3];
     c3m1_apply_ccm(rl, gl, bl, rgb);
@@ -1243,101 +1294,251 @@ static inline __attribute__((always_inline)) uint16_t lin_sub(uint16_t v12, uint
     return (v12 > bl) ? (uint16_t)(v12 - bl) : 0U;
 }
 
+/* Build per-channel UNCLIPPED white-balanced LUTs (BlackLevel subtracted, WB applied, capped at 16383) */
+static void jpeg_build_wb_luts(const uint16_t lin[256], const uint16_t bl4[4],
+                               uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n)
+{
+    const uint16_t wb4[4] = { wbg_n, wbr_n, wbb_n, wbg_n };
+    for (uint8_t ch = 0U; ch < 4U; ch++)
+    {
+        uint16_t bl = bl4[ch];
+        uint32_t wb = (uint32_t)wb4[ch];
+        uint16_t *dst = s_wb_lut[ch];
+        for (uint32_t i = 0UL; i < 256UL; i++)
+        {
+            uint32_t v = (lin[i] > bl) ? (uint32_t)(lin[i] - bl) : 0UL;
+            uint32_t w = (v * wb + 128UL) >> 8;
+            dst[i] = (w > 16383UL) ? 16383U : (uint16_t)w;
+        }
+    }
+}
+
 /*
- * Fast 1-pass direct Bayer-channel bilinear sampler (GRBG):
- *   - R lattice: (even y, odd x)  -> 4 lookups
- *   - B lattice: (odd y, even x)  -> 4 lookups
- *   - G quincunx: (x+y even)      -> 4 lookups (exact rotated diamond bilinear)
- * Total 12 lin[] lookups per pixel (3x fewer than 4-corner 3x3 demosaic), zero %50 divisions.
+ * Hamilton-Adams edge-directed 5x5 Green at integer GRBG site (x, y) in WHITE-BALANCED space:
+ *   - Follows edge orientation (H vs V gradient + 2nd-derivative chroma term) so sharp catchlight
+ *     and text edges do not bleed across orthogonal dark boundaries, while flat/diagonal regions
+ *     retain full Malvar 5x5 acuity.
  */
-static inline __attribute__((always_inline)) void bayer_ring_sample_bilinear12(uint16_t sx_q4, uint16_t sy_q4,
+static inline __attribute__((always_inline)) int32_t bayer_ring_malvar_g12_wb(
+    int32_t x, int32_t y,
+    const uint8_t *const *ring_rows,
+    const uint8_t *mod50)
+{
+    const uint16_t *const lg0 = s_wb_lut[0];
+    const uint16_t *const lr  = s_wb_lut[1];
+    const uint16_t *const lb  = s_wb_lut[2];
+    const uint16_t *const lg1 = s_wb_lut[3];
+    const uint8_t even_y = (uint8_t)((y & 1L) == 0L);
+
+    if (((x + y) & 1L) == 0L)
+    {
+        return (int32_t)(even_y ? lg0[ring_rows[mod50[y]][x]] : lg1[ring_rows[mod50[y]][x]]);
+    }
+
+    int32_t xm  = (x > 0L)   ? (x - 1L) : 1L;
+    int32_t xp  = (x < 639L) ? (x + 1L) : 638L;
+    int32_t xm2 = (x > 1L)   ? (x - 2L) : (2L - x);
+    int32_t xp2 = (x < 638L) ? (x + 2L) : (1276L - x);
+
+    int32_t ym  = (y > 0L)   ? (y - 1L) : 1L;
+    int32_t yp  = (y < 479L) ? (y + 1L) : 478L;
+    int32_t ym2 = (y > 1L)   ? (y - 2L) : (2L - y);
+    int32_t yp2 = (y < 478L) ? (y + 2L) : (956L - y);
+
+    const uint8_t *rc  = ring_rows[mod50[y]];
+    const uint8_t *rp  = ring_rows[mod50[ym]];
+    const uint8_t *rn  = ring_rows[mod50[yp]];
+    const uint8_t *rp2 = ring_rows[mod50[ym2]];
+    const uint8_t *rn2 = ring_rows[mod50[yp2]];
+
+    /* On even y (R site): horizontal G neighbors are G0, vertical G neighbors are G1; vice versa on odd y (B site) */
+    const uint16_t *lc  = even_y ? lr  : lb;
+    const uint16_t *lgh = even_y ? lg0 : lg1;
+    const uint16_t *lgv = even_y ? lg1 : lg0;
+
+    int32_t c_val = (int32_t)lc[rc[x]];
+    int32_t gl    = (int32_t)lgh[rc[xm]];
+    int32_t gr    = (int32_t)lgh[rc[xp]];
+    int32_t gt    = (int32_t)lgv[rp[x]];
+    int32_t gb    = (int32_t)lgv[rn[x]];
+    int32_t cl2   = (int32_t)lc[rc[xm2]];
+    int32_t cr2   = (int32_t)lc[rc[xp2]];
+    int32_t ct2   = (int32_t)lc[rp2[x]];
+    int32_t cb2   = (int32_t)lc[rn2[x]];
+
+    int32_t lap_h = (c_val << 1) - cl2 - cr2;
+    int32_t lap_v = (c_val << 1) - ct2 - cb2;
+    int32_t dh    = ((gl > gr) ? (gl - gr) : (gr - gl)) + ((lap_h < 0L) ? -lap_h : lap_h);
+    int32_t dv    = ((gt > gb) ? (gt - gb) : (gb - gt)) + ((lap_v < 0L) ? -lap_v : lap_v);
+
+    int32_t gv;
+    if ((dh + (dh >> 1)) < dv)
+    {
+        gv = (((gl + gr) << 1) + lap_h + 2L) >> 2;
+    }
+    else if ((dv + (dv >> 1)) < dh)
+    {
+        gv = (((gt + gb) << 1) + lap_v + 2L) >> 2;
+    }
+    else
+    {
+        gv = (4L * c_val + 2L * (gl + gr + gt + gb) - (cl2 + cr2 + ct2 + cb2) + 4L) >> 3;
+    }
+    if (gv < 0L)     gv = 0L;
+    if (gv > 16383L) gv = 16383L;
+    return gv;
+}
+
+/* Edge-directed + outlier-trimmed WHITE-BALANCED color-difference (C_wb - G_wb_dir): prevents bright catchlights & 2D corners bleeding cyan into dark edges */
+static inline __attribute__((always_inline)) int32_t bayer_row_cdiff12_wb(
+    int32_t x,
+    const uint8_t *rp, const uint8_t *rc, const uint8_t *rn,
+    const uint16_t *lc, const uint16_t *lgh, const uint16_t *lgv)
+{
+    int32_t xm = (x > 0L)   ? (x - 1L) : 1L;
+    int32_t xp = (x < 639L) ? (x + 1L) : 638L;
+    int32_t cv = (int32_t)lc[rc[x]];
+    int32_t gl = (int32_t)lgh[rc[xm]];
+    int32_t gr = (int32_t)lgh[rc[xp]];
+    int32_t gt = (int32_t)lgv[rp[x]];
+    int32_t gb = (int32_t)lgv[rn[x]];
+
+    /*
+     * 4-neighbor trimmed mean (median4 = (sum - max4 - min4) / 2):
+     *   - Automatically discards any single bright catchlight or dark pupil neighbor along H, V, or 2D corner edges
+     *   - In flat/smooth regions, rejects single-pixel noise better than isotropic mean (zero branches, zero divides)
+     */
+    int32_t lo_h = (gl < gr) ? gl : gr;
+    int32_t hi_h = (gl > gr) ? gl : gr;
+    int32_t lo_v = (gt < gb) ? gt : gb;
+    int32_t hi_v = (gt > gb) ? gt : gb;
+    int32_t mid1 = (lo_h > lo_v) ? lo_h : lo_v;
+    int32_t mid2 = (hi_h < hi_v) ? hi_h : hi_v;
+    int32_t gv   = (mid1 + mid2 + 1L) >> 1;
+    return cv - gv;
+}
+
+static inline __attribute__((always_inline)) int32_t bayer_bilinear_cdiff_pair_wb(
+    int32_t x0, int32_t x1, int32_t y0, int32_t y1,
+    uint32_t fx, uint32_t fy,
+    const uint8_t *const *ring_rows,
+    const uint8_t *mod50,
+    const uint16_t *lc, const uint16_t *lgh, const uint16_t *lgv,
+    int32_t *out_min, int32_t *out_max)
+{
+    int32_t y0m = (y0 > 0L)   ? (y0 - 1L) : 1L;
+    int32_t y0p = (y0 < 479L) ? (y0 + 1L) : 478L;
+    const uint8_t *r0p = ring_rows[mod50[y0m]];
+    const uint8_t *r0c = ring_rows[mod50[y0]];
+    const uint8_t *r0n = ring_rows[mod50[y0p]];
+    int32_t d00 = bayer_row_cdiff12_wb(x0, r0p, r0c, r0n, lc, lgh, lgv);
+    int32_t d10 = bayer_row_cdiff12_wb(x1, r0p, r0c, r0n, lc, lgh, lgv);
+    int32_t dt  = (int32_t)(32UL - fx) * d00 + (int32_t)fx * d10;
+
+    int32_t y1m = (y1 > 0L)   ? (y1 - 1L) : 1L;
+    int32_t y1p = (y1 < 479L) ? (y1 + 1L) : 478L;
+    const uint8_t *r1p = ring_rows[mod50[y1m]];
+    const uint8_t *r1c = ring_rows[mod50[y1]];
+    const uint8_t *r1n = ring_rows[mod50[y1p]];
+    int32_t d01 = bayer_row_cdiff12_wb(x0, r1p, r1c, r1n, lc, lgh, lgv);
+    int32_t d11 = bayer_row_cdiff12_wb(x1, r1p, r1c, r1n, lc, lgh, lgv);
+    int32_t db  = (int32_t)(32UL - fx) * d01 + (int32_t)fx * d11;
+
+    /* Local 2x2 same-channel bounds prevent constant-hue undershoot/overshoot at sharp 2D corners */
+    int32_t c00 = (int32_t)lc[r0c[x0]];
+    int32_t c10 = (int32_t)lc[r0c[x1]];
+    int32_t c01 = (int32_t)lc[r1c[x0]];
+    int32_t c11 = (int32_t)lc[r1c[x1]];
+    int32_t mn  = (c00 < c10) ? c00 : c10;
+    int32_t mx  = (c00 > c10) ? c00 : c10;
+    if (c01 < mn) mn = c01; else if (c01 > mx) mx = c01;
+    if (c11 < mn) mn = c11; else if (c11 > mx) mx = c11;
+    *out_min = mn;
+    *out_max = mx;
+
+    return ((int32_t)(32UL - fy) * dt + (int32_t)fy * db + 512L) >> 10;
+}
+
+/*
+ * High-acuity white-balanced Green-guided constant-hue Bayer warp sampler (GRBG):
+ *   - Outputs ALREADY white-balanced, BlackLevel-subtracted 12-bit linear (r_wb, g_wb, b_wb) in [0..4064].
+ *   - Because (R_wb - G_wb) and (B_wb - G_wb) are identically 0 on neutral edges and clipped highlights,
+ *     point catchlights remain pure white with zero yellow/cyan color fringing.
+ */
+static void __attribute__((noinline, optimize("O2"))) bayer_ring_sample_wb12(uint16_t sx_q4, uint16_t sy_q4,
                                                 const uint8_t *const *ring_rows,
                                                 const uint8_t *mod50,
-                                                const uint16_t *lin,
-                                                const uint16_t bl4[4],
                                                 uint16_t *out_r, uint16_t *out_g, uint16_t *out_b)
 {
-    /* ---- R channel: x = 2u + 1 (1..639), y = 2v (0..478) ---- */
+    /* ---- Full-resolution 1.0-px Malvar Green bilinear (white-balanced) ---- */
+    int32_t  ix0 = (int32_t)(sx_q4 >> 4);
+    uint32_t fx  = (uint32_t)(sx_q4 & 15U);
+    int32_t  iy0 = (int32_t)(sy_q4 >> 4);
+    uint32_t fy  = (uint32_t)(sy_q4 & 15U);
+    if (ix0 > 639L) { ix0 = 639L; fx = 0UL; }
+    if (iy0 > 479L) { iy0 = 479L; fy = 0UL; }
+    int32_t ix1 = (ix0 < 639L) ? (ix0 + 1L) : 639L;
+    int32_t iy1 = (iy0 < 479L) ? (iy0 + 1L) : 479L;
+
+    int32_t g00 = bayer_ring_malvar_g12_wb(ix0, iy0, ring_rows, mod50);
+    int32_t g10 = bayer_ring_malvar_g12_wb(ix1, iy0, ring_rows, mod50);
+    int32_t g01 = bayer_ring_malvar_g12_wb(ix0, iy1, ring_rows, mod50);
+    int32_t g11 = bayer_ring_malvar_g12_wb(ix1, iy1, ring_rows, mod50);
+
+    int32_t g_top = (int32_t)(16UL - fx) * g00 + (int32_t)fx * g10;
+    int32_t g_bot = (int32_t)(16UL - fx) * g01 + (int32_t)fx * g11;
+    int32_t g12   = ((int32_t)(16UL - fy) * g_top + (int32_t)fy * g_bot + 128L) >> 8;
+
+    /* ---- Smooth white-balanced (R_wb - G_wb): x = 2u + 1 (1..639), y = 2v (0..478) ---- */
     uint32_t rx_q5 = (sx_q4 > 16U) ? (uint32_t)(sx_q4 - 16U) : 0UL;
     uint32_t ru0   = rx_q5 >> 5;
     uint32_t rfx   = rx_q5 & 31UL;
     if (ru0 > 319UL) { ru0 = 319UL; rfx = 0UL; }
-    uint32_t rx0 = (ru0 << 1) + 1UL;
-    uint32_t rx1 = (ru0 < 319UL) ? (rx0 + 2UL) : rx0;
+    int32_t rx0 = (int32_t)((ru0 << 1) + 1UL);
+    int32_t rx1 = (ru0 < 319UL) ? (rx0 + 2L) : rx0;
 
     uint32_t rv0 = (uint32_t)sy_q4 >> 5;
     uint32_t rfy = (uint32_t)sy_q4 & 31UL;
     if (rv0 > 239UL) { rv0 = 239UL; rfy = 0UL; }
-    uint32_t ry0 = rv0 << 1;
-    uint32_t ry1 = (rv0 < 239UL) ? (ry0 + 2UL) : ry0;
+    int32_t ry0 = (int32_t)(rv0 << 1);
+    int32_t ry1 = (rv0 < 239UL) ? (ry0 + 2L) : ry0;
 
-    const uint8_t *rr0 = ring_rows[mod50[ry0]];
-    const uint8_t *rr1 = ring_rows[mod50[ry1]];
-    uint32_t r_top = (32UL - rfx) * lin[rr0[rx0]] + rfx * lin[rr0[rx1]];
-    uint32_t r_bot = (32UL - rfx) * lin[rr1[rx0]] + rfx * lin[rr1[rx1]];
-    uint16_t r12   = (uint16_t)(((32UL - rfy) * r_top + rfy * r_bot + 512UL) >> 10);
+    int32_t r_min, r_max;
+    int32_t dr12 = bayer_bilinear_cdiff_pair_wb(rx0, rx1, ry0, ry1, rfx, rfy,
+                                                ring_rows, mod50,
+                                                s_wb_lut[1], s_wb_lut[0], s_wb_lut[3],
+                                                &r_min, &r_max);
 
-    /* ---- B channel: x = 2u (0..638), y = 2v + 1 (1..479) ---- */
+    /* ---- Smooth white-balanced (B_wb - G_wb): x = 2u (0..638), y = 2v + 1 (1..479) ---- */
     uint32_t bu0 = (uint32_t)sx_q4 >> 5;
     uint32_t bfx = (uint32_t)sx_q4 & 31UL;
     if (bu0 > 319UL) { bu0 = 319UL; bfx = 0UL; }
-    uint32_t bx0 = bu0 << 1;
-    uint32_t bx1 = (bu0 < 319UL) ? (bx0 + 2UL) : bx0;
+    int32_t bx0 = (int32_t)(bu0 << 1);
+    int32_t bx1 = (bu0 < 319UL) ? (bx0 + 2L) : bx0;
 
     uint32_t by_q5 = (sy_q4 > 16U) ? (uint32_t)(sy_q4 - 16U) : 0UL;
     uint32_t bv0   = by_q5 >> 5;
     uint32_t bfy   = by_q5 & 31UL;
     if (bv0 > 239UL) { bv0 = 239UL; bfy = 0UL; }
-    uint32_t by0 = (bv0 << 1) + 1UL;
-    uint32_t by1 = (bv0 < 239UL) ? (by0 + 2UL) : by0;
+    int32_t by0 = (int32_t)((bv0 << 1) + 1UL);
+    int32_t by1 = (bv0 < 239UL) ? (by0 + 2L) : by0;
 
-    const uint8_t *br0 = ring_rows[mod50[by0]];
-    const uint8_t *br1 = ring_rows[mod50[by1]];
-    uint32_t b_top = (32UL - bfx) * lin[br0[bx0]] + bfx * lin[br0[bx1]];
-    uint32_t b_bot = (32UL - bfx) * lin[br1[bx0]] + bfx * lin[br1[bx1]];
-    uint16_t b12   = (uint16_t)(((32UL - bfy) * b_top + bfy * b_bot + 512UL) >> 10);
+    int32_t b_min, b_max;
+    int32_t db12 = bayer_bilinear_cdiff_pair_wb(bx0, bx1, by0, by1, bfx, bfy,
+                                                ring_rows, mod50,
+                                                s_wb_lut[2], s_wb_lut[3], s_wb_lut[0],
+                                                &b_min, &b_max);
 
-    /* ---- G channel: exact quincunx diamond (x + y even) ---- */
-    uint32_t u_sum = (uint32_t)sx_q4 + (uint32_t)sy_q4;
-    uint32_t v_dif = (uint32_t)sx_q4 + (480UL << 4) - (uint32_t)sy_q4;
-    int32_t  gu0   = (int32_t)(u_sum >> 5);
-    uint32_t guf   = u_sum & 31UL;
-    int32_t  gv0   = (int32_t)(v_dif >> 5) - 240L;
-    uint32_t gvf   = v_dif & 31UL;
-
-    int32_t gx0 = gu0 + gv0;
-    int32_t gy0 = gu0 - gv0;
-    int32_t gx1 = gx0 + 1L;
-    int32_t gx2 = gx0 + 2L;
-    int32_t gym = gy0 - 1L;
-    int32_t gyp = gy0 + 1L;
-
-    /* Parity-preserving edge reflection keeps every site strictly on G */
-    if (gx0 < 0L)   gx0 += 2L;
-    if (gx0 >= 640L) gx0 -= 2L;
-    if (gx1 < 0L)   gx1 += 2L;
-    if (gx1 >= 640L) gx1 -= 2L;
-    if (gx2 >= 640L) gx2 -= 2L;
-    if (gy0 < 0L)   gy0 += 2L;
-    if (gy0 >= 480L) gy0 -= 2L;
-    if (gym < 0L)   gym += 2L;
-    if (gym >= 480L) gym -= 2L;
-    if (gyp < 0L)   gyp += 2L;
-    if (gyp >= 480L) gyp -= 2L;
-
-    int32_t bl_ga = ((gy0 & 1L) == 0L) ? (int32_t)bl4[0] : (int32_t)bl4[3];
-    int32_t bl_gb = ((gy0 & 1L) == 0L) ? (int32_t)bl4[3] : (int32_t)bl4[0];
-    int32_t g00 = (int32_t)lin[ring_rows[mod50[gy0]][gx0]] - bl_ga;
-    int32_t g10 = (int32_t)lin[ring_rows[mod50[gyp]][gx1]] - bl_gb;
-    int32_t g01 = (int32_t)lin[ring_rows[mod50[gym]][gx1]] - bl_gb;
-    int32_t g11 = (int32_t)lin[ring_rows[mod50[gy0]][gx2]] - bl_ga;
-    int32_t g_a = (int32_t)(32UL - guf) * g00 + (int32_t)guf * g10;
-    int32_t g_b = (int32_t)(32UL - guf) * g01 + (int32_t)guf * g11;
-    int32_t g_s = (int32_t)(32UL - gvf) * g_a + (int32_t)gvf * g_b;
-
-    *out_r = lin_sub(r12, bl4[1]);
-    *out_g = (g_s > 0L) ? (uint16_t)((g_s + 512L) >> 10) : 0U;
-    *out_b = lin_sub(b12, bl4[2]);
+    int32_t r12 = g12 + dr12;
+    int32_t b12 = g12 + db12;
+    if (r12 < r_min) r12 = r_min; else if (r12 > r_max) r12 = r_max;
+    if (b12 < b_min) b12 = b_min; else if (b12 > b_max) b12 = b_max;
+    if (r12 < 0L) r12 = 0L; else if (r12 > 16383L) r12 = 16383L;
+    if (g12 < 0L) g12 = 0L; else if (g12 > 16383L) g12 = 16383L;
+    if (b12 < 0L) b12 = 0L; else if (b12 > 16383L) b12 = 16383L;
+    *out_r = (uint16_t)r12;
+    *out_g = (uint16_t)g12;
+    *out_b = (uint16_t)b12;
 }
 
 /* ---------------- Pure-Integer Fast High-ISO 3-Stage NR (0 B .bss, Warped + Unwarped) ---------------- */
@@ -1345,14 +1546,17 @@ typedef struct
 {
     uint16_t lvl;           /* 0 (ISO<=200/OFF) .. 64 (400) .. 128 (800) .. 192 (1600) .. 256 (3200) */
     uint8_t  raw_imp_thr;   /* Stage 1 8-bit Gamma-domain hot/cold pixel threshold (0 = OFF) */
-    uint8_t  use_bilin_nr;  /* 1 at ISO >= 800: use smooth 3x3 bilinear instead of 5x5 sharpening */
-    uint8_t  has_luma_nr;   /* 1 at ISO >= 400: run Stage 2B luma bilateral */
+    uint8_t  use_bilin_nr;  /* Keep 0 so Malvar 5x5 acuity is preserved across all ISOs */
+    uint8_t  has_luma_nr;   /* 1 at ISO >= 400: run Stage 2B light edge-preserving luma NR */
     uint16_t dct_tau_y;     /* Stage 3 DCT AC firm-shrinkage tau for Y (8x FDCT scale) */
     uint16_t dct_tau_c;     /* Stage 3 DCT AC firm-shrinkage tau for Cb/Cr (8x FDCT scale) */
+    uint16_t usm_gain_q8;   /* Capture sharpening 3x3 Gaussian USM amount (Q8: 256 = 1.0x) */
+    uint8_t  usm_coring;    /* Noise deadzone so flat skies/shadows are never sharpened */
+    uint8_t  usm_max_boost; /* Halo overshoot clamp (luma levels) */
     uint8_t  w_c1[64];      /* Chroma inner tap (±1) LUT [0..14] for denom 64 (>> 6) */
     uint8_t  w_c2[64];      /* Chroma outer tap (±2) LUT [0..10] for denom 64 (>> 6) */
-    uint8_t  w_y_mid[64];   /* Luma midtone tap (±1) LUT [0..4] for denom 16 (>> 4) */
-    uint8_t  w_y_sh[64];    /* Luma shadow  tap (±1) LUT [0..4] for denom 16 (>> 4) */
+    uint8_t  w_y_mid[64];   /* Luma midtone tap (±1) LUT [0..3] for denom 16 (>> 4) */
+    uint8_t  w_y_sh[64];    /* Luma shadow  tap (±1) LUT [0..3] for denom 16 (>> 4) */
 } nr_params_t;
 
 typedef struct
@@ -1362,14 +1566,32 @@ typedef struct
     int8_t prev_bot_cr[2][JPEG_W / 2U];
     int8_t prev_bot_yh[2][JPEG_W / 2U];
     int8_t prev_right_y[16];
+    int8_t usm_right_y[16];
+    int8_t usm_prev_tl;
     int8_t prev_right_cb[8][2];
     int8_t prev_right_cr[8][2];
     int8_t prev_right_yh[8][2];
 } nr_border_t;
 
-static void nr_init_params(nr_params_t *nr, uint8_t enable, uint16_t iso)
+static void nr_init_usm(nr_params_t *nr, uint16_t iso, uint8_t warped)
+{
+    /* Cored, halo-clamped capture sharpening to recover Bayer + lens + warp MTF roll-off */
+    uint16_t base_gain = warped ? 304U : 208U;
+    uint16_t min_gain  = warped ? 176U : 128U;
+    uint32_t t         = 0UL;
+    if (iso > 200U)
+    {
+        t = (iso >= 1600U) ? 256UL : (((uint32_t)(iso - 200U) * 256UL) / 1400UL);
+    }
+    nr->usm_gain_q8   = (uint16_t)(base_gain - (((uint32_t)(base_gain - min_gain) * t) >> 8));
+    nr->usm_coring    = (iso <= 200U) ? 2U : ((iso <= 400U) ? 3U : ((iso <= 800U) ? 4U : 5U));
+    nr->usm_max_boost = 22U;
+}
+
+static void nr_init_params(nr_params_t *nr, uint8_t enable, uint16_t iso, uint8_t warped)
 {
     memset(nr, 0, sizeof(*nr));
+    nr_init_usm(nr, iso, warped);
     if (!enable || iso <= 200U)
     {
         return;
@@ -1403,17 +1625,13 @@ static void nr_init_params(nr_params_t *nr, uint8_t enable, uint16_t iso)
 
     nr->lvl = (uint16_t)lvl;
 
-    /* Stage 1 (unwarped Bayer): 8-bit Gamma-domain despeckle (ISO>=400) + bilinear at ISO>=800 */
+    /* Stage 1: 8-bit Gamma-domain hot/cold pixel despeckle (keep Malvar 5x5 active across all ISOs) */
     if (lvl >= 64UL)
     {
         nr->raw_imp_thr = (uint8_t)(28UL - ((lvl * 10UL) >> 8)); /* 26@400, 23@800, 21@1600, 18@3200 */
     }
-    if (lvl >= 128UL)
-    {
-        nr->use_bilin_nr = 1U;
-    }
 
-    /* Stage 2A Chroma Joint-Bilateral LUTs (precomputed once per frame; denom = 64, sum <= 48) */
+    /* Stage 2A Chroma Joint-Bilateral LUTs: keep strong (kills color blotches with zero luma blur) */
     uint32_t sc = 12UL + ((lvl * 44UL) >> 8); /* 23@400, 34@800, 45@1600, 56@3200 */
     for (uint32_t e = 0UL; e < sc && e < 64UL; e++)
     {
@@ -1422,27 +1640,30 @@ static void nr_init_params(nr_params_t *nr, uint8_t enable, uint16_t iso)
         nr->w_c2[e] = (uint8_t)((10UL * rem + (sc >> 1)) / sc);
     }
 
-    /* Stage 2B Luma Edge-Preserving Bilateral LUTs (denom = 16, sum <= 8 -> flat kernel [4,8,4]/16) */
+    /* Stage 2B Luma Edge-Preserving Bilateral: tight threshold so fine hair/texture is never smeared */
     if (lvl >= 64UL)
     {
         nr->has_luma_nr = 1U;
-        uint32_t sy    = 4UL + ((lvl * 28UL) >> 8); /* 11@400, 18@800, 25@1600, 32@3200 */
-        uint32_t sy_sh = (sy * 11UL) >> 3;          /* 1.375x wider in dark shadows (Y < -48) */
+        uint32_t sy    = 4UL + ((lvl * 14UL) >> 8); /* 7@400, 11@800, 14@1600, 18@3200 */
+        uint32_t sy_sh = (sy * 5UL) >> 2;           /* 1.25x wider in dark shadows (Y < -48) */
         for (uint32_t d = 0UL; d < sy && d < 64UL; d++)
         {
-            nr->w_y_mid[d] = (uint8_t)((4UL * (sy - d) + (sy >> 1)) / sy);
+            nr->w_y_mid[d] = (uint8_t)((3UL * (sy - d) + (sy >> 1)) / sy); /* max [3,10,3]/16 */
         }
         for (uint32_t d = 0UL; d < sy_sh && d < 64UL; d++)
         {
-            nr->w_y_sh[d] = (uint8_t)((4UL * (sy_sh - d) + (sy_sh >> 1)) / sy_sh);
+            nr->w_y_sh[d] = (uint8_t)((3UL * (sy_sh - d) + (sy_sh >> 1)) / sy_sh);
         }
     }
 
-    /* Stage 3 DCT AC Firm Shrinkage (8x FDCT scale): gentle polish + bitrate reduction */
+    /* Stage 3 DCT AC Firm Shrinkage: strong on chroma, very gentle on luma to preserve micro-texture */
     if (lvl >= 64UL)
     {
-        nr->dct_tau_y = (uint16_t)(((lvl - 32UL) * 44UL) >> 8); /* 5@400, 16@800, 27@1600, 38@3200 */
-        nr->dct_tau_c = (uint16_t)((lvl * 80UL) >> 8);          /* 20@400, 40@800, 60@1600, 80@3200 */
+        nr->dct_tau_c = (uint16_t)((lvl * 80UL) >> 8); /* 20@400, 40@800, 60@1600, 80@3200 */
+        if (lvl > 64UL)
+        {
+            nr->dct_tau_y = (uint16_t)(((lvl - 64UL) * 16UL) >> 8); /* 0@400, 4@800, 8@1600, 12@3200 */
+        }
     }
 }
 
@@ -1684,6 +1905,70 @@ static void __attribute__((noinline, optimize("O3"))) jpeg_nr_luma_mcu(
     }
 }
 
+/* Cored, halo-clamped 3x3 Gaussian Luma Unsharp Mask for 16x16 Color MCU */
+static void __attribute__((noinline, optimize("O3"))) jpeg_usm_luma_mcu(
+    const nr_params_t *nr,
+    nr_border_t *brd,
+    uint8_t mcu_x, uint8_t mcu_y,
+    int8_t y_mcu[16][16])
+{
+    const uint16_t x0        = (uint16_t)mcu_x * 16U;
+    const int32_t  gain_q8   = (int32_t)nr->usm_gain_q8;
+    const int32_t  coring    = (int32_t)nr->usm_coring;
+    const int32_t  max_boost = (int32_t)nr->usm_max_boost;
+    int8_t ys[18][18];
+
+    if (mcu_y > 0U)
+    {
+        memcpy(&ys[0][1], &s_usm_bot_y[x0], 16U);
+        ys[0][0]  = (mcu_x > 0U) ? brd->usm_prev_tl : ys[0][1];
+        ys[0][17] = (x0 + 16U < JPEG_W) ? s_usm_bot_y[x0 + 16U] : ys[0][16];
+    }
+    else
+    {
+        memcpy(&ys[0][1], y_mcu[0], 16U);
+        ys[0][0]  = (mcu_x > 0U) ? brd->usm_right_y[0] : ys[0][1];
+        ys[0][17] = ys[0][16];
+    }
+    brd->usm_prev_tl = ys[0][16];
+
+    for (uint8_t dy = 0U; dy < 16U; dy++)
+    {
+        ys[dy + 1U][0] = (mcu_x > 0U) ? brd->usm_right_y[dy] : y_mcu[dy][0];
+        memcpy(&ys[dy + 1U][1], y_mcu[dy], 16U);
+        ys[dy + 1U][17] = y_mcu[dy][15];
+        brd->usm_right_y[dy] = y_mcu[dy][15];
+    }
+    memcpy(ys[17], ys[16], 18U);
+    memcpy(&s_usm_bot_y[x0], y_mcu[15], 16U);
+
+    for (uint8_t dy = 0U; dy < 16U; dy++)
+    {
+        const int8_t *ru = ys[dy];
+        const int8_t *rc = ys[dy + 1U];
+        const int8_t *rd = ys[dy + 2U];
+        int8_t *dst      = y_mcu[dy];
+        for (uint8_t dx = 0U; dx < 16U; dx++)
+        {
+            int32_t c    = (int32_t)rc[dx + 1U];
+            int32_t blur = (4L * c
+                            + 2L * ((int32_t)ru[dx + 1U] + (int32_t)rd[dx + 1U] +
+                                    (int32_t)rc[dx]      + (int32_t)rc[dx + 2U])
+                            + (int32_t)ru[dx] + (int32_t)ru[dx + 2U] +
+                              (int32_t)rd[dx] + (int32_t)rd[dx + 2U] + 8L) >> 4;
+            int32_t hp  = c - blur;
+            int32_t ahp = abs_i32(hp);
+            if (ahp > coring)
+            {
+                int32_t boost = ((ahp - coring) * gain_q8 + 128L) >> 8;
+                if (c < -80L) boost >>= 1;
+                if (boost > max_boost) boost = max_boost;
+                dst[dx] = clamp_i8((hp > 0L) ? (c + boost) : (c - boost));
+            }
+        }
+    }
+}
+
 static void jpeg_nr_and_encode_mcu(jstream_t *js,
                                    const nr_params_t *nr,
                                    nr_border_t *brd,
@@ -1702,6 +1987,10 @@ static void jpeg_nr_and_encode_mcu(jstream_t *js,
         {
             jpeg_nr_luma_mcu(nr, brd, mcu_x, mcu_y, y_mcu);
         }
+    }
+    if (nr->usm_gain_q8 != 0U)
+    {
+        jpeg_usm_luma_mcu(nr, brd, mcu_x, mcu_y, y_mcu);
     }
 
     /* Encode 4 Y blocks + 1 Cb + 1 Cr via single reused 256 B int32_t DCT block */
@@ -1738,10 +2027,10 @@ static void jpeg_nr_and_encode_mcu(jstream_t *js,
                  prev_dc_cr, nr->dct_tau_c);
 }
 
-/* B&W Grayscale NR params: keep Stage 1 hot-pixel rejection, skip Chroma, soften Luma & DCT to keep film grain */
-static void nr_init_params_bw(nr_params_t *nr, uint8_t enable, uint16_t iso)
+/* B&W Grayscale NR params: keep Stage 1 hot-pixel rejection, skip Chroma, very gentle Luma & DCT to keep crisp fur/grain */
+static void nr_init_params_bw(nr_params_t *nr, uint8_t enable, uint16_t iso, uint8_t warped)
 {
-    nr_init_params(nr, enable, iso);
+    nr_init_params(nr, enable, iso, warped);
     if (nr->lvl == 0U)
     {
         return;
@@ -1750,17 +2039,17 @@ static void nr_init_params_bw(nr_params_t *nr, uint8_t enable, uint16_t iso)
     memset(nr->w_y_sh,  0, sizeof(nr->w_y_sh));
     if (nr->has_luma_nr)
     {
-        uint32_t sy    = 3UL + (((uint32_t)nr->lvl * 20UL) >> 8); /* 8@400, 13@800, 18@1600, 23@3200 */
-        uint32_t sy_sh = (sy * 11UL) >> 3;
+        uint32_t sy    = 3UL + (((uint32_t)nr->lvl * 10UL) >> 8); /* 5@400, 8@800, 10@1600, 13@3200 */
+        uint32_t sy_sh = (sy * 5UL) >> 2;
         for (uint32_t d = 0UL; d < sy && d < 64UL; d++)
         {
-            nr->w_y_mid[d] = (uint8_t)((3UL * (sy - d) + (sy >> 1)) / sy); /* max [3,10,3]/16 */
+            nr->w_y_mid[d] = (uint8_t)((2UL * (sy - d) + (sy >> 1)) / sy); /* max [2,12,2]/16 */
         }
         for (uint32_t d = 0UL; d < sy_sh && d < 64UL; d++)
         {
-            nr->w_y_sh[d] = (uint8_t)((3UL * (sy_sh - d) + (sy_sh >> 1)) / sy_sh);
+            nr->w_y_sh[d] = (uint8_t)((2UL * (sy_sh - d) + (sy_sh >> 1)) / sy_sh);
         }
-        nr->dct_tau_y = (uint16_t)((((uint32_t)nr->lvl - 32UL) * 22UL) >> 8); /* ~50% of color tau_y */
+        nr->dct_tau_y = (nr->lvl > 96U) ? (uint16_t)((((uint32_t)nr->lvl - 96UL) * 10UL) >> 8) : 0U;
     }
     nr->dct_tau_c = 0U;
 }
@@ -1829,11 +2118,80 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_nr_luma_8x8(
     }
 }
 
+/* Cored, halo-clamped 3x3 Gaussian Luma USM for 8x8 Grayscale block (pre-tone domain) */
+static void __attribute__((noinline, optimize("O2"))) jpeg_usm_luma_8x8(
+    const nr_params_t *nr,
+    int8_t usm_bot_y[JPEG_W],
+    int8_t usm_right_y[8],
+    int8_t *usm_prev_tl,
+    uint8_t bx, uint8_t by,
+    int8_t y_blk[8][8])
+{
+    const uint16_t x0        = (uint16_t)bx * 8U;
+    const int32_t  gain_q8   = (int32_t)nr->usm_gain_q8;
+    const int32_t  coring    = (int32_t)nr->usm_coring;
+    const int32_t  max_boost = (int32_t)nr->usm_max_boost;
+    int8_t ys[10][10];
+
+    if (by > 0U)
+    {
+        memcpy(&ys[0][1], &usm_bot_y[x0], 8U);
+        ys[0][0] = (bx > 0U) ? *usm_prev_tl : ys[0][1];
+        ys[0][9] = (x0 + 8U < JPEG_W) ? usm_bot_y[x0 + 8U] : ys[0][8];
+    }
+    else
+    {
+        memcpy(&ys[0][1], y_blk[0], 8U);
+        ys[0][0] = (bx > 0U) ? usm_right_y[0] : ys[0][1];
+        ys[0][9] = ys[0][8];
+    }
+    *usm_prev_tl = ys[0][8];
+
+    for (uint8_t dy = 0U; dy < 8U; dy++)
+    {
+        ys[dy + 1U][0] = (bx > 0U) ? usm_right_y[dy] : y_blk[dy][0];
+        memcpy(&ys[dy + 1U][1], y_blk[dy], 8U);
+        ys[dy + 1U][9]  = y_blk[dy][7];
+        usm_right_y[dy] = y_blk[dy][7];
+    }
+    memcpy(ys[9], ys[8], 10U);
+    memcpy(&usm_bot_y[x0], y_blk[7], 8U);
+
+    for (uint8_t dy = 0U; dy < 8U; dy++)
+    {
+        const int8_t *ru = ys[dy];
+        const int8_t *rc = ys[dy + 1U];
+        const int8_t *rd = ys[dy + 2U];
+        int8_t *dst      = y_blk[dy];
+        for (uint8_t dx = 0U; dx < 8U; dx++)
+        {
+            int32_t c    = (int32_t)rc[dx + 1U];
+            int32_t blur = (4L * c
+                            + 2L * ((int32_t)ru[dx + 1U] + (int32_t)rd[dx + 1U] +
+                                    (int32_t)rc[dx]      + (int32_t)rc[dx + 2U])
+                            + (int32_t)ru[dx] + (int32_t)ru[dx + 2U] +
+                              (int32_t)rd[dx] + (int32_t)rd[dx + 2U] + 8L) >> 4;
+            int32_t hp  = c - blur;
+            int32_t ahp = abs_i32(hp);
+            if (ahp > coring)
+            {
+                int32_t boost = ((ahp - coring) * gain_q8 + 128L) >> 8;
+                if (c < -80L) boost >>= 1;
+                if (boost > max_boost) boost = max_boost;
+                dst[dx] = clamp_i8((hp > 0L) ? (c + boost) : (c - boost));
+            }
+        }
+    }
+}
+
 static void jpeg_bw_nr_tone_and_encode(jstream_t *js,
                                        const nr_params_t *nr,
                                        const uint8_t *tone_lut,
                                        int8_t prev_bot_y[JPEG_W],
                                        int8_t prev_right_y[8],
+                                       int8_t usm_bot_y[JPEG_W],
+                                       int8_t usm_right_y[8],
+                                       int8_t *usm_prev_tl,
                                        uint8_t bx, uint8_t by,
                                        int8_t y_blk[8][8],
                                        int32_t *prev_dc_y)
@@ -1841,6 +2199,10 @@ static void jpeg_bw_nr_tone_and_encode(jstream_t *js,
     if (nr->has_luma_nr)
     {
         jpeg_nr_luma_8x8(nr, prev_bot_y, prev_right_y, bx, by, y_blk);
+    }
+    if (nr->usm_gain_q8 != 0U)
+    {
+        jpeg_usm_luma_8x8(nr, usm_bot_y, usm_right_y, usm_prev_tl, bx, by, y_blk);
     }
     int32_t blk[64];
     const int8_t *src = &y_blk[0][0];
@@ -1894,10 +2256,12 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
     color_norm_wb_q8(wbr, wbb, &wbr_n, &wbg_n, &wbb_n);
 
     nr_params_t nr;
-    nr_init_params_bw(&nr, ctx->high_iso_nr, ctx->iso);
+    nr_init_params_bw(&nr, ctx->high_iso_nr, ctx->iso, (distort != 0) ? 1U : 0U);
 
     int8_t  prev_bot_y[JPEG_W];
     int8_t  prev_right_y[8];
+    int8_t  usm_right_y[8];
+    int8_t  usm_prev_tl = 0;
     int8_t  y_blk[8][8];
     int32_t prev_dc_y = 0;
 
@@ -1906,6 +2270,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
 
     if (distort != 0)
     {
+        jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n);
         int32_t kr0_q16 = 65536L, kr1_q16 = 0L;
         c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
         uint16_t next_fifo_row = 0U;
@@ -1915,14 +2280,14 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
             const uint16_t y0    = (uint16_t)by * 8U;
             const uint16_t y_bot = (uint16_t)(y0 + 7U);
 
-            uint16_t req_max = 2U;
+            uint16_t req_max = 3U;
             static const uint16_t s_chk_x[3] = { 0U, 320U, 639U };
             for (uint8_t k = 0U; k < 3U; k++)
             {
                 uint16_t sx_q4, sy_q4;
                 c3m1_lens_warp_vga_q4(s_chk_x[k], y_bot, kr0_q16, kr1_q16, &sx_q4, &sy_q4);
                 uint16_t sy0 = (uint16_t)(sy_q4 >> 4);
-                uint16_t hi  = (sy0 + 2U < JPEG_H) ? (uint16_t)(sy0 + 2U) : (uint16_t)(JPEG_H - 1U);
+                uint16_t hi  = (sy0 + 3U < JPEG_H) ? (uint16_t)(sy0 + 3U) : (uint16_t)(JPEG_H - 1U);
                 if (hi > req_max) req_max = hi;
             }
             while (next_fifo_row <= req_max && next_fifo_row < JPEG_H)
@@ -1977,7 +2342,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                         csy += dsy;
 
                         uint16_t rl, gl, bl;
-                        bayer_ring_sample_bilinear12(sx_q4, sy_q4, s_ring_rows, s_mod50, lin, bl4, &rl, &gl, &bl);
+                        bayer_ring_sample_wb12(sx_q4, sy_q4, s_ring_rows, s_mod50, &rl, &gl, &bl);
                         if (gq8 > 257UL)
                         {
                             uint32_t rr = ((uint32_t)rl * gq8 + 128UL) >> 8;
@@ -1987,12 +2352,13 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                             gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
                             bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
                         }
-                        uint8_t y8 = color_bw_cam12_to_y8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, cmode, srgb);
+                        uint8_t y8 = color_bw_cam12_to_y8_norm(rl, gl, bl, 256U, 256U, 256U, cmode, srgb);
                         y_blk[dy][dx] = (int8_t)((int32_t)y8 - 128);
                     }
                 }
 
-                jpeg_bw_nr_tone_and_encode(&js, &nr, tone_lut, prev_bot_y, prev_right_y, bx, by, y_blk, &prev_dc_y);
+                jpeg_bw_nr_tone_and_encode(&js, &nr, tone_lut, prev_bot_y, prev_right_y,
+                                           s_usm_bot_y, usm_right_y, &usm_prev_tl, bx, by, y_blk, &prev_dc_y);
                 if (js.io_err) return 0U;
             }
         }
@@ -2205,16 +2571,17 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                             uint32_t rr  = ((uint32_t)rl * vig_gq8 + 128UL) >> 8;
                             uint32_t gg  = ((uint32_t)gl * vig_gq8 + 128UL) >> 8;
                             uint32_t bb  = ((uint32_t)bl * vig_gq8 + 128UL) >> 8;
-                            rl = (rr > 4064UL) ? 4064U : (uint16_t)rr;
-                            gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
-                            bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
+                            rl = (rr > 32767UL) ? 32767U : (uint16_t)rr;
+                            gl = (gg > 32767UL) ? 32767U : (uint16_t)gg;
+                            bl = (bb > 32767UL) ? 32767U : (uint16_t)bb;
                         }
                         uint8_t y8 = color_bw_cam12_to_y8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, cmode, srgb);
                         y_blk[dy][dx] = (int8_t)((int32_t)y8 - 128);
                     }
                 }
 
-                jpeg_bw_nr_tone_and_encode(&js, &nr, tone_lut, prev_bot_y, prev_right_y, bx, by, y_blk, &prev_dc_y);
+                jpeg_bw_nr_tone_and_encode(&js, &nr, tone_lut, prev_bot_y, prev_right_y,
+                                           s_usm_bot_y, usm_right_y, &usm_prev_tl, bx, by, y_blk, &prev_dc_y);
                 if (js.io_err) return 0U;
             }
         }
@@ -2265,8 +2632,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
     color_norm_wb_q8(wbr, wbb, &wbr_n, &wbg_n, &wbb_n);
 
     nr_params_t nr;
-    nr_init_params(&nr, ctx->high_iso_nr, ctx->iso);
-    nr_border_t nr_brd; /* Uninitialized when nr.lvl == 0 (never read when nr.lvl == 0) */
+    nr_init_params(&nr, ctx->high_iso_nr, ctx->iso, (distort != 0) ? 1U : 0U);
+    nr_border_t nr_brd;
+    nr_brd.usm_prev_tl = 0;
     int8_t      y_mcu[16][16];
     int8_t      cb_mcu[8][8];
     int8_t      cr_mcu[8][8];
@@ -2278,11 +2646,12 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
     if (distort != 0)
     {
         /*
-         * Fast warped path:
+         * High-acuity warped path:
          *  - 50-row rolling Bayer ring buffer with Flash mod50 lookup + row pointer table
          *  - Piecewise-bilinear WarpRectilinear across each 16x16 MCU (4 warp calls per 256 px, <0.08 px err)
-         *  - Direct 1-pass Bayer-channel bilinear (4 R + 4 B + 4 quincunx G = 12 lin[] lookups/px)
+         *  - Malvar 5x5 full-res Green + smooth (R-G)/(B-G) constant-hue reconstruction
          */
+        jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n);
         int32_t kr0_q16 = 65536L, kr1_q16 = 0L;
         c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
 
@@ -2293,15 +2662,15 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
             const uint16_t y0    = (uint16_t)mcu_y * 16U;
             const uint16_t y_bot = (uint16_t)(y0 + 15U);
 
-            /* Advance FIFO to cover max source Bayer row (+2 margin for R/B/G bilinear) */
-            uint16_t req_max = 2U;
+            /* Advance FIFO to cover max source Bayer row (+3 margin for Malvar 5x5 G & R/B cdiff) */
+            uint16_t req_max = 3U;
             static const uint16_t s_chk_x[3] = { 0U, 320U, 639U };
             for (uint8_t k = 0U; k < 3U; k++)
             {
                 uint16_t sx_q4, sy_q4;
                 c3m1_lens_warp_vga_q4(s_chk_x[k], y_bot, kr0_q16, kr1_q16, &sx_q4, &sy_q4);
                 uint16_t sy0 = (uint16_t)(sy_q4 >> 4);
-                uint16_t hi  = (sy0 + 2U < JPEG_H) ? (uint16_t)(sy0 + 2U) : (uint16_t)(JPEG_H - 1U);
+                uint16_t hi  = (sy0 + 3U < JPEG_H) ? (uint16_t)(sy0 + 3U) : (uint16_t)(JPEG_H - 1U);
                 if (hi > req_max) req_max = hi;
             }
             while (next_fifo_row <= req_max && next_fifo_row < JPEG_H)
@@ -2327,10 +2696,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 int32_t ly  = (int32_t)ytl << 8;
                 int32_t rx  = (int32_t)xtr << 8;
                 int32_t ry  = (int32_t)ytr << 8;
-                int32_t dlx = ((((int32_t)xbl - (int32_t)xtl) << 8) * 2185L) >> 15;
-                int32_t dly = ((((int32_t)ybl - (int32_t)ytl) << 8) * 2185L) >> 15;
-                int32_t drx = ((((int32_t)xbr - (int32_t)xtr) << 8) * 2185L) >> 15;
-                int32_t dry = ((((int32_t)ybr - (int32_t)ytr) << 8) * 2185L) >> 15;
+                int32_t dlx = (((int32_t)xbl - (int32_t)xtl) * 2185L) >> 7;
+                int32_t dly = (((int32_t)ybl - (int32_t)ytl) * 2185L) >> 7;
+                int32_t drx = (((int32_t)xbr - (int32_t)xtr) * 2185L) >> 7;
+                int32_t dry = (((int32_t)ybr - (int32_t)ytr) * 2185L) >> 7;
 
                 for (uint8_t dy = 0U; dy < 16U; dy++)
                 {
@@ -2353,8 +2722,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                         sy_q12 += dsy;
 
                         uint16_t rl, gl, bl;
-                        bayer_ring_sample_bilinear12(sx_q4, sy_q4, s_ring_rows, s_mod50,
-                                                     lin, bl4, &rl, &gl, &bl);
+                        bayer_ring_sample_wb12(sx_q4, sy_q4, s_ring_rows, s_mod50, &rl, &gl, &bl);
 
                         /* Apply FixVignetteRadial in original (pre-warp) source lens coordinates (4px step) */
                         if (vig_scale != 0UL)
@@ -2367,13 +2735,13 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                             uint32_t rr  = ((uint32_t)rl * vig_gq8 + 128UL) >> 8;
                             uint32_t gg  = ((uint32_t)gl * vig_gq8 + 128UL) >> 8;
                             uint32_t bb  = ((uint32_t)bl * vig_gq8 + 128UL) >> 8;
-                            rl = (rr > 4064UL) ? 4064U : (uint16_t)rr;
-                            gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
-                            bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
+                            rl = (rr > 32767UL) ? 32767U : (uint16_t)rr;
+                            gl = (gg > 32767UL) ? 32767U : (uint16_t)gg;
+                            bl = (bb > 32767UL) ? 32767U : (uint16_t)bb;
                         }
 
                         uint8_t sr, sg, sb;
-                        color_cam12_to_srgb8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, srgb, &sr, &sg, &sb);
+                        color_cam12_to_srgb8_norm(rl, gl, bl, 256U, 256U, 256U, srgb, &sr, &sg, &sb);
 
                         int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
                         int32_t cbv = ((-43 * (int32_t)sr -  85 * (int32_t)sg + 128 * (int32_t)sb + 128) >> 8);
