@@ -6,6 +6,28 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.2] - 2026-12-02
+
+See [docs/releases/v0.2.2.md](./docs/releases/v0.2.2.md) for detailed release notes.
+
+### Added
+- **Dual-illuminant DNG 1.4 color calibration & WB-interpolated Q8 CCM (`Core/Src/c3m1_dng.c`, `Core/Src/c3m1_jpeg.c`, `Core/Src/playback.c`, `Core/Src/main.c`)**:
+  - Calibrated the OV7725 sensor against a Datacolor SpyderCheckr 24 target under tungsten (`3200K`) and daylight (`5600K`) using a Sony A7R5 custom-WB reference, upgrading both single-frame and 16-bit HDR DNGs to true dual-illuminant DNG 1.4 (`ColorMatrix1` StdA `17` + `ColorMatrix2` D65 `21`, lowering DNG `ΔE2000` from `5.55/6.36` to `3.02/3.34`);
+  - Replaced the fixed linear CCM with a per-frame WB-interpolated Q8 CCM (`3200K ↔ 5600K`, exact row sums `256`) across VGA JPEG, DNG embedded thumbnails, HDR previews, and all DNG LCD playback renderers (removing the legacy `384/-92/-36` playback matrix), cutting live-shot SOOC JPEG 18-color `ΔE2000` by `-37%` at `5600K` (`6.79 → 4.30`) and `-47%` at `3200K` (`9.40 → 5.01`) with neutral 18% gray (`max Δ = 2.1–2.2 / 255`);
+  - Recalibrated the `c3m1_wb_gains_to_kelvin()` LUT (`r_tbl[16]`), manual WB presets (`3200K: 214/667`, `5500K: 290/444`, `6500K: 311/402`), and boot WB seed `(290, 444)`.
+- **OV7725 fast-shutter (`< 1/65 s`) incomplete-reset 1D inverse compensation (`Drivers/BSP/OV7725/ov7725.c`, `Core/Src/c3m1_dng.c`, `Core/Src/c3m1_jpeg.c`, `Core/Src/main.c`)**:
+  - Added measured 1D inverse compensation for OV7725 incomplete-reset fast-shutter exposure (`AEC < 350`, `< 1/65 s`), eliminating the bright-scene yellow-green band across DNG, SOOC JPEG, live view, and AWB while remaining bit-exact identity for `>= 1/65 s`.
+- **High-ISO (`800–1600`) steady-state black levels & ISO-aware CCM chroma-noise damping (`Core/Src/c3m1_jpeg.c`, `Core/Src/playback.c`)**:
+  - Aligned `c3m1_black_level_grbg12()` at `ISO 800` (`[37, 37, 39, 37]`) and `ISO 1600` (`[50, 54, 58, 50]`) to steady-state dark-frame pedestals while preserving bit-exact `ISO 100` (`[25, 23, 23, 25]`) and `ISO 3200` (`[95, 96, 75, 76]`) and strict monotonicity across `gain_x = 1..31`;
+  - Added `c3m1_ccm_from_wb_iso()` high-ISO CCM damping (`ISO <= 400: 100%`, `ISO 800: 91%`, `ISO 1600: 73%`, `ISO 3200: 58%`, exact row sums `256`) across SOOC JPEG and DNG playback, reducing `ISO 1600` low-light shadow blue haze (`B-G`: `+30.2 → +5.9..+11.5`, `-62%` to `-80%`) and shadow chroma noise (`σ(B-G)`: `-44%` to `-55%`, `σ(R-G)`: `-70%`).
+
+### Changed
+- **Q=96 YCbCr 4:2:2 Super Fine JPEG & major encoding speedup (`Core/Src/c3m1_jpeg.c`, `Core/Src/c3m1_jdec.c`)**:
+  - Upgraded default SOOC JPEG quality to **Q=96 YCbCr 4:2:2 Super Fine** and added `16×8` fast DMA playback decoding;
+  - Cut JPEG save time by `~600 ms+` via a `16×16` super-tile warp cache (`46-row` ring + tail `warp_tile_t`), 4 KB direct sRGB LUT, sliding HA5/mm, 3-pass sampler, compact symmetric H5+V3 chroma NR, high-ISO USM skip, bit-exact single-guard Huffman writer, and fused FDCT/Huffman; raised the App minimum stack guard to `8 KB`.
+- **Documentation (`docs/ov7725_experiments*.md`, `README*.md`, `docs/architecture*.md`)**:
+  - Recorded Experiment 8.4 (thermal vs `VDD` drift verification) and Experiment 9 / Section 9.4 (SpyderCheckr 24 dual-illuminant calibration and ISO 800–1600 black-level / CCM verification); updated README and architecture docs for Q=96 4:2:2 JPEG.
+
 ## [v0.2.1] - 2026-12-01
 
 See [docs/releases/v0.2.1.md](./docs/releases/v0.2.1.md) for detailed release notes.

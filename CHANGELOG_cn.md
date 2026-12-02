@@ -6,6 +6,28 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.2] - 2026-12-02
+
+详细发布说明见 [docs/releases/v0.2.2_cn.md](./docs/releases/v0.2.2_cn.md)。
+
+### Added
+- **双光源 DNG 1.4 色彩标定与随白平衡插值 Q8 CCM（`Core/Src/c3m1_dng.c`、`Core/Src/c3m1_jpeg.c`、`Core/Src/playback.c`、`Core/Src/main.c`）**：
+  - 基于 Datacolor SpyderCheckr 24 色卡与 Sony A7R5 自定义白平衡参考，在灯光（`3200K`）与日光（`5600K`）双光源下完成 OV7725 色彩标定，单帧与 16-bit HDR DNG 同步升级为真双光源 DNG 1.4（`ColorMatrix1` StdA `17` + `ColorMatrix2` D65 `21`，DNG `ΔE2000` 由 `5.55/6.36` 降至 `3.02/3.34`）；
+  - 将固定线性 CCM 升级为逐帧随白平衡平滑插值的 Q8 CCM（`3200K ↔ 5600K`，严格行和 `256`），完整覆盖 VGA JPEG、DNG 嵌入缩略图、HDR 预览图与全部 DNG 液晶回看渲染（移除 `playback.c` 遗留 `384/-92/-36` 矩阵），实拍色卡直出 JPEG 18 色 `ΔE2000` 降低 `-37%`（`5600K`：`6.79 → 4.30`）与 `-47%`（`3200K`：`9.40 → 5.01`），18% 中性灰卡 `max Δ = 2.1–2.2 / 255`；
+  - 重新标定 `c3m1_wb_gains_to_kelvin()` 色温查找表（`r_tbl[16]`）、手动白平衡预设（`3200K: 214/667`、`5500K: 290/444`、`6500K: 311/402`）与开机初始白平衡 `(290, 444)`。
+- **OV7725 高速快门（`< 1/65 s`）不完全复位 1D 逆向补偿（`Drivers/BSP/OV7725/ov7725.c`、`Core/Src/c3m1_dng.c`、`Core/Src/c3m1_jpeg.c`、`Core/Src/main.c`）**：
+  - 针对 OV7725 高速快门（`AEC < 350`，`< 1/65 s`）不完全复位导致的亮场景黄绿条带新增实测 1D 逆向补偿，覆盖 DNG、直出 JPEG、取景与 AWB，且 `>= 1/65 s` 保持逐位恒等零开销。
+- **高感（`ISO 800–1600`）稳态黑电平校准与高感 CCM 彩噪抑制（`Core/Src/c3m1_jpeg.c`、`Core/Src/playback.c`）**：
+  - 将 `c3m1_black_level_grbg12()` 在 `ISO 800`（`[37, 37, 39, 37]`）与 `ISO 1600`（`[50, 54, 58, 50]`）对齐稳态黑场基底，同时保持 `ISO 100`（`[25, 23, 23, 25]`）与 `ISO 3200`（`[95, 96, 75, 76]`）逐位不变且 `gain_x = 1..31` 严格单调；
+  - 新增 `c3m1_ccm_from_wb_iso()` 高感 CCM 衰减（`ISO <= 400: 100%`、`ISO 800: 91%`、`ISO 1600: 73%`、`ISO 3200: 58%`，严格行和 `256`）覆盖直出 JPEG 与全部 DNG 回看路径，`ISO 1600` 暗光实拍暗部蓝雾下降 `-62%`~`-80%`（`B-G`: `+30.2 → +5.9..+11.5`）、暗部彩噪下降 `-44%`~`-70%`（`σ(B-G)` `-44%`~`-55%`，`σ(R-G)` `-70%`）。
+
+### Changed
+- **Q=96 YCbCr 4:2:2 超精细 JPEG 与编码管线深度提速（`Core/Src/c3m1_jpeg.c`、`Core/Src/c3m1_jdec.c`）**：
+  - 默认直出 JPEG 升级为 **Q=96 YCbCr 4:2:2 Super Fine**，并支持 `16×8` 快速 DMA 回看解码；
+  - 通过 `16×16` 超块畸变缓存（`46` 行环缓 + 尾部 `warp_tile_t`）、4 KB 直查 sRGB LUT、滑动 HA5/mm、3-pass 采样、紧凑对称 H5+V3 色度降噪、高感跳过 USM、逐位精确单守卫 Huffman 写入与融合 FDCT/Huffman 将 JPEG 存卡提速约 `600 ms+`，并将 App 最小栈警戒线上调至 `8 KB`。
+- **文档更新（`docs/ov7725_experiments*.md`、`README*.md`、`docs/architecture*.md`）**：
+  - 补充实验 8.4（热漂移 vs `VDD` 漂移验证）及实验 9 / 9.4 节（SpyderCheckr 24 双光源色卡标定与 ISO 800–1600 黑电平/CCM 验证）；同步更新 README 与架构文档中的 Q=96 4:2:2 JPEG 说明。
+
 ## [v0.2.1] - 2026-12-01
 
 详细发布说明见 [docs/releases/v0.2.1_cn.md](./docs/releases/v0.2.1_cn.md)。

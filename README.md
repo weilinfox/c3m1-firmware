@@ -112,7 +112,7 @@ Because the board lacks an external 32.768 kHz RTC crystal and backup battery, t
   - **Rotate shutter dial**: Scroll menu items up/down (wraps across `15↔0` with scrollbar paging), toggle `NO / YES` in confirmation dialogs; continuous fast turning in the same direction on wide-range sliders (aperture, distortion, vignetting) automatically engages **5× acceleration** (slow turns preserve single-step precision).
   - **Press `KEYSHOT` (shutter)**: Cycles the highlighted setting (saved immediately to SD; unchanged dialog confirmations skip SD writes) or confirms a sub-action.
   - **Short or long press `KEYISO (ASA)`**: Goes back one level or exits the menu (waits for key release on exit to avoid accidental shots and resyncs to the physical shutter dial).
-- **Version & Hash Footer**: Permanently displays the firmware version and Git short hash (appends `-dirty` if the working tree had uncommitted edits, e.g., `v0.2.1 (2939d34)`) alongside the config status (`CFG OK` / `SAVED` / `RAM ONLY` / `BAD SD` / `NO SD` / `LOW BAT` / `SD ERR`).
+- **Version & Hash Footer**: Permanently displays the firmware version and Git short hash (appends `-dirty` if the working tree had uncommitted edits, e.g., `v0.2.2 (17975b4)`) alongside the config status (`CFG OK` / `SAVED` / `RAM ONLY` / `BAD SD` / `NO SD` / `LOW BAT` / `SD ERR`).
 
 ### Menu Items
 | Menu Item | Values / Action | Description |
