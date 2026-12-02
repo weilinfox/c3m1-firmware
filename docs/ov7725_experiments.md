@@ -442,3 +442,18 @@ Because `G` is ~1.7× brighter than `B` under 5600K light, as lens vignetting di
   - `CDI01504.jpg` (`1/1000 s`, raw `B/G -21.7%`): transition zone flattened to `B-G = +1.0 .. -2.0 LSB`, zero visible band.
   - `CDI01506.jpg` (`1/300 s`, raw `B/G -7.0%`): full-frame sRGB `B-G` swing `3.4 LSB`.
   - Cold-vs-warm comparison (`CDI01496` cold `Q_mid_B ≈ 3840`, `CDI01501` cool `~3550`, `CDI01500 / 1505 / B1` warm `~3130–3250`) revealed ~`±10%` thermal drift of the photodiode reset threshold; centered `(4200, 4400, 3600)` balances both cold and warm die states.
+
+### 8.4 Thermal vs. Supply-Voltage Drift Control Experiment
+
+To test whether the observed `±10%` `Q_mid_B` drift could be dynamically compensated using STM32F103's internal temperature sensor (`ADC1 CH16`, self-calibrated against `VREFINT CH17`), a controlled cold-boot → 10-min battery warm-up → USB-charging experiment was executed on the same 5600K gray card (`[Measured]`):
+
+| Sample / State | `MCU_T` (`CH16`) | `VDD` (`VREFINT`) | `Vbat` | Measured `Q_mid_B` | Option 1 (`4200/4400/3600`) Full-Frame `B-G` Swing (Transition `x=360..510`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `CDI01496` (cold boot) | *~36 °C* | — | — | `3,840` | — |
+| `CDI01501` (cool reboot) | *~38 °C* | — | — | `3,704` | — |
+| **`CDI01508` (10-min battery warm-up, `1/510 s`)** | **`41.9 °C`** | **`3237 mV`** | `3345 mV` | **`3,410`** | **`3.8 LSB`** (`+2.5 .. +2.1`, **`±0.9 LSB`**) |
+| **`CDI01509` (+8-min USB charging, `1/490 s`)** | **`43.8 °C (+1.9 °C)`** | **`3305 mV (+68 mV)`** | `3631 mV` | **`3,255 (-155)`** | **`4.6 LSB`** (`-0.6 .. -0.7`, **`±0.45 LSB`**) |
+| `CDI01505` (19-min continuous warm, `1/500 s`) | *~44.5 °C* | — | — | `3,219` | `5.7 LSB` (`+0.3 .. -1.1`, `±0.7 LSB`) |
+
+- **Physical proof**: Plugging in USB raised `VDD` by `+68 mV` (`3237 → 3305 mV`) and `Vbat` by `+286 mV`, yet `Q_mid_B` moved **downward** by `-155` as `MCU_T` rose `+1.9 °C` (`-81 / °C`, `-2.4% / °C`), conclusively ruling out supply-voltage variation and proving thermal drift of the photodiode reset barrier.
+- **Production decision (no uncalibrated `CH16` thermal term)**: Unlike STM32F4/G0/H7, the STM32F103 stores **no factory ROM temperature calibration constants**; per DS5319 Table 50, `V25` spans `1.34–1.52 V` (`±90 mV ≈ ±21 °C` chip-to-chip). Applying an uncalibrated `Q_mid(T_mcu)` formula across production units would inject up to `±1,680` error. Because fixed centered `(4200, 4400, 3600)` already flattens the transition zone to **`±0.5–1.0 LSB`** across cold boot, battery warm-up, and USB charging with zero unit-to-unit risk, it is retained as the final production calibration.
