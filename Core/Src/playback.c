@@ -2634,7 +2634,7 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t ccm;
-    c3m1_ccm_from_wb(info->wb_r_q8, info->wb_b_q8, &ccm);
+    c3m1_ccm_from_wb_iso(info->wb_r_q8, info->wb_b_q8, info->has_iso ? info->iso : 100U, &ccm);
 
     lcd_set_rgb666(1U);
     lcd_set_window(0U, 0U, PB_SCR_W, PB_VIEW_H);
@@ -2806,7 +2806,7 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t ccm;
-    c3m1_ccm_from_wb(info->wb_r_q8, info->wb_b_q8, &ccm);
+    c3m1_ccm_from_wb_iso(info->wb_r_q8, info->wb_b_q8, info->has_iso ? info->iso : 100U, &ccm);
 
     lcd_set_rgb666(1U);
     lcd_set_window(PB_INFO_TH_X, PB_INFO_TH_Y, PB_INFO_TH_W, PB_INFO_TH_H);
@@ -3071,7 +3071,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     uint16_t       wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(wb_r, wb_b, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t  ccm;
-    c3m1_ccm_from_wb(wb_r, wb_b, &ccm);
+    c3m1_ccm_from_wb_iso(wb_r, wb_b, info->has_iso ? info->iso : 100U, &ccm);
     const uint32_t vig_scale = info->vig_scale_q16;
     const uint8_t  is_hdr16  = (!is_8bit && info->has_bev && info->baseline_ev_x100 >= 0) ? 1U : 0U;
     uint16_t       wl        = info->white_level;
@@ -3562,7 +3562,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
     uint16_t       wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(wb_r, wb_b, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t  ccm;
-    c3m1_ccm_from_wb(wb_r, wb_b, &ccm);
+    c3m1_ccm_from_wb_iso(wb_r, wb_b, info->has_iso ? info->iso : 100U, &ccm);
 
     lcd_set_rgb666(1U);
     lcd_set_window(0U, 0U, PB_SCR_W, PB_VIEW_H);

@@ -885,8 +885,8 @@ static void osd_show_toast(const char *msg, uint16_t color, uint32_t duration_ms
 /* ======================== Always-RAW LUT / AE / AWB ======================== */
 /* Calibrated OV7725 COM13=0xE6 steady-state 4-channel 12-bit GRBG BlackLevel {G0, R, B, G1}:
  *   gain_x <= 16 (coarse 1x..16x):
- *     ISO 100 (1x):   [25, 23, 23, 25]  |  ISO 800 (8x):   [35, 36, 34, 35]
- *     ISO 1600 (16x): [47, 51, 46, 47]
+ *     ISO 100 (1x):   [25, 23, 23, 25]  |  ISO 800 (8x):   [37, 37, 39, 37]
+ *     ISO 1600 (16x): [50, 54, 58, 50]  (steady-state CDI01252 / CDI01527 shadow-neutral fit)
  *   gain_x > 16 (0xF1..0xFF fine-gain stage amplifies even-row G0/R vs odd-row B/G1 offset):
  *     ISO 3200 (31x): [95, 96, 75, 76]  (even rows sit ~+20 ADU above odd rows across all 480 lines)
  */
@@ -896,19 +896,20 @@ static inline void c3m1_black_level_grbg12(uint8_t gain_x, uint16_t bl4[4])
     if (gain_x > 31U) gain_x = 31U;
     if (gain_x <= 16U)
     {
-        uint16_t g = (uint16_t)(23U + ((uint16_t)gain_x * 3U + 1U) / 2U);
+        uint16_t d = (uint16_t)(gain_x - 1U);
+        uint16_t g = (uint16_t)(25U + (d * 25U + 7U) / 15U);
         bl4[0] = g;
-        bl4[1] = (uint16_t)(21U + ((uint16_t)gain_x * 15U + 4U) / 8U);
-        bl4[2] = (uint16_t)(21U + ((uint16_t)gain_x * 25U + 8U) / 16U);
+        bl4[1] = (uint16_t)(23U + (d * 31U + 7U) / 15U);
+        bl4[2] = (uint16_t)(23U + (d * 35U + 7U) / 15U);
         bl4[3] = g;
     }
     else
     {
         uint16_t d = (uint16_t)(gain_x - 16U);
-        bl4[0] = (uint16_t)(47U + (d * 48U + 7U) / 15U);
-        bl4[1] = (uint16_t)(51U + (d * 45U + 7U) / 15U);
-        bl4[2] = (uint16_t)(46U + (d * 29U + 7U) / 15U);
-        bl4[3] = (uint16_t)(47U + (d * 29U + 7U) / 15U);
+        bl4[0] = (uint16_t)(50U + (d * 45U + 7U) / 15U);
+        bl4[1] = (uint16_t)(54U + (d * 42U + 7U) / 15U);
+        bl4[2] = (uint16_t)(58U + (d * 17U + 7U) / 15U);
+        bl4[3] = (uint16_t)(50U + (d * 26U + 7U) / 15U);
     }
 }
 

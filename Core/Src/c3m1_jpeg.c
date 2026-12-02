@@ -1147,7 +1147,14 @@ static inline int16_t ccm_lerp_i16(int32_t a, int32_t b, uint32_t t_q8)
     return (int16_t)(a + step);
 }
 
-void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out)
+static inline int16_t ccm_damp_i16(int32_t v, uint32_t damp_q8)
+{
+    int32_t p = v * (int32_t)damp_q8;
+    return (p >= 0L) ? (int16_t)(((uint32_t)p + 128UL) >> 8)
+                     : (int16_t)(-(int32_t)(((uint32_t)(-p) + 128UL) >> 8));
+}
+
+void c3m1_ccm_from_wb_iso(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t iso, c3m1_ccm_q8_t *out)
 {
     if (out == NULL)
     {
@@ -1158,7 +1165,8 @@ void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out)
      * SpyderCheckr 24 + Sony A7R5 dual-illuminant OV7725 linear-light CCM -> sRGB (Q8, row sums == 256):
      *   - Tungsten 3200 K (ratio <= 88):  R[319,  34, -97], G[-90, 398, -52], B[-22, -116, 394]
      *   - Daylight 5600 K (ratio >= 170): R[328,   0, -72], G[-75, 405, -74], B[ -8, -114, 378]
-     *   - Interpolated off-diagonals with diagonal = 256 - off1 - off2 guarantees zero neutral WB shift.
+     *   - High-ISO gentle off-diagonal damping (ISO <= 400: 100%, ISO 800: 91%, ISO 1600: 73%,
+     *     ISO 3200: 58%) trims shadow chroma noise without shifting neutral WB (row sums stay == 256).
      */
     uint32_t ratio = (wb_b_q8 != 0U)
                      ? (((uint32_t)wb_r_q8 * 256UL + ((uint32_t)wb_b_q8 >> 1)) / (uint32_t)wb_b_q8)
@@ -1178,17 +1186,52 @@ void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out)
         t_q8 = ((ratio - 88UL) * 3197UL + 512UL) >> 10; /* 0..256 across [88..170] */
     }
 
-    out->m[1] = ccm_lerp_i16(  34L,    0L, t_q8);
-    out->m[2] = ccm_lerp_i16( -97L,  -72L, t_q8);
-    out->m[0] = (int16_t)(256 - (int32_t)out->m[1] - (int32_t)out->m[2]);
+    int16_t m1 = ccm_lerp_i16(  34L,    0L, t_q8);
+    int16_t m2 = ccm_lerp_i16( -97L,  -72L, t_q8);
+    int16_t m3 = ccm_lerp_i16( -90L,  -75L, t_q8);
+    int16_t m5 = ccm_lerp_i16( -52L,  -74L, t_q8);
+    int16_t m6 = ccm_lerp_i16( -22L,   -8L, t_q8);
+    int16_t m7 = ccm_lerp_i16(-116L, -114L, t_q8);
 
-    out->m[3] = ccm_lerp_i16( -90L,  -75L, t_q8);
-    out->m[5] = ccm_lerp_i16( -52L,  -74L, t_q8);
-    out->m[4] = (int16_t)(256 - (int32_t)out->m[3] - (int32_t)out->m[5]);
+    if (iso > 400U)
+    {
+        uint32_t damp_q8;
+        if (iso <= 1600U)
+        {
+            damp_q8 = 256UL - (((uint32_t)(iso - 400U) * 68UL + 600UL) / 1200UL);
+        }
+        else if (iso < 3200U)
+        {
+            damp_q8 = 188UL - (((uint32_t)(iso - 1600U) * 40UL + 800UL) / 1600UL);
+        }
+        else
+        {
+            damp_q8 = 148UL;
+        }
+        m1 = ccm_damp_i16((int32_t)m1, damp_q8);
+        m2 = ccm_damp_i16((int32_t)m2, damp_q8);
+        m3 = ccm_damp_i16((int32_t)m3, damp_q8);
+        m5 = ccm_damp_i16((int32_t)m5, damp_q8);
+        m6 = ccm_damp_i16((int32_t)m6, damp_q8);
+        m7 = ccm_damp_i16((int32_t)m7, damp_q8);
+    }
 
-    out->m[6] = ccm_lerp_i16( -22L,   -8L, t_q8);
-    out->m[7] = ccm_lerp_i16(-116L, -114L, t_q8);
-    out->m[8] = (int16_t)(256 - (int32_t)out->m[6] - (int32_t)out->m[7]);
+    out->m[1] = m1;
+    out->m[2] = m2;
+    out->m[0] = (int16_t)(256 - (int32_t)m1 - (int32_t)m2);
+
+    out->m[3] = m3;
+    out->m[5] = m5;
+    out->m[4] = (int16_t)(256 - (int32_t)m3 - (int32_t)m5);
+
+    out->m[6] = m6;
+    out->m[7] = m7;
+    out->m[8] = (int16_t)(256 - (int32_t)m6 - (int32_t)m7);
+}
+
+void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out)
+{
+    c3m1_ccm_from_wb_iso(wb_r_q8, wb_b_q8, 100U, out);
 }
 
 static inline __attribute__((always_inline)) void c3m1_apply_ccm(
@@ -3979,7 +4022,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
     uint16_t wbr_n, wbg_n, wbb_n;
     color_norm_wb_q8(wbr, wbb, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t ccm;
-    c3m1_ccm_from_wb(wbr, wbb, &ccm);
+    c3m1_ccm_from_wb_iso(wbr, wbb, ctx->iso, &ccm);
 
     nr_params_t nr;
     nr_init_params(&nr, ctx->high_iso_nr, ctx->iso, (distort != 0) ? 1U : 0U);

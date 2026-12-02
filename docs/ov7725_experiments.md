@@ -507,3 +507,14 @@ Auditing the legacy single-illuminant firmware exposed two systematic issues:
   - **18% Gray Card AWB & Neutrality**: `CDI01519.jpg` (`3200K`) center sRGB = **`(102.2, 101.1, 100.1)`** (`max Δ = 2.1`, Kelvin readout **`3100 K`**); `CDI01522.jpg` (`5600K`) center sRGB = **`(98.8, 100.1, 101.0)`** (`max Δ = 2.2`, Kelvin readout **`5300 K`**).
   - **Straight-out-of-camera JPEG 18-color Chroma `ΔE2000`**: `5600K` dropped from **`6.79 → 4.30` (-37%)** (`CDI01511` → `CDI01521`: Blue `2.21`, Red `2.73`, Light Skin `4.35`, Magenta `10.75 → 5.80`); `3200K` dropped from **`9.40 → 5.01` (-47%)** (`CDI01515` → `CDI01520`: Red `2.29`, Blue `3.30`, Orange `5.08`).
   - **DNG header check**: All 4 captures passed strict ascending TIFF IFD0 tag validation with `CI1 = 17`, `CI2 = 21`, and exact `CM1/CM2` payloads.
+
+### 9.4 High-ISO Verification, Steady-State `BL_B` Alignment & CCM Chroma-Noise Damping
+
+To verify ISO invariance under the most demanding illuminant (`3200K` tungsten, `WB_B ≈ 2.65–2.72×`), paired `ISO 800` (`CDI01526`) and `ISO 1600` (`CDI01527`) SpyderCheckr frames were compared against `ISO 100` (`CDI01520`):
+
+- **CFA matrix ISO invariance confirmed (`[Measured]`)**: Straight-out-of-camera 18-color Chroma `ΔE2000` stayed nearly constant from `ISO 100` (`5.73`) → `ISO 800` (`5.76`) → `ISO 1600` (`6.01`), proving separate per-ISO color matrices are unnecessary.
+- **Shadow blue-haze diagnosis**: At `ISO 1600`, dark shadows (`6E Black` and matte black bezel) showed a `+30.2 .. +33.5` sRGB blue cast (`σ(B-G) = 29.5`). RAW median inspection across 3 dark zones revealed `BL_B = 46` (from the short-exposure dark frame) under-subtracted `B` by `~18–22 ADU` relative to steady-state `CDI01252` (`~64 ADU`), which multiplied by `vignette (1.6×) × WB_B (2.72×) × CCM B_diag (1.54×) ≈ 6.7×` into visible blue shadow fog.
+- **Production fixes (`+0 B` RAM, `0` warnings)**:
+  1. **Steady-state `ISO 800–1600` black level** ([main.c](../Core/Src/main.c) `c3m1_black_level_grbg12`): Updated `ISO 1600` (`gain_x = 16`) anchor from `[47, 51, 46, 47]` → `[50, 54, 58, 50]` (`ISO 800 → [37, 37, 39, 37]`), preserving bit-exact `ISO 100 = [25, 23, 23, 25]`, `ISO 3200 = [95, 96, 75, 76]`, and strict monotonicity across `gain_x = 1..31`.
+  2. **High-ISO CCM off-diagonal damping** ([c3m1_jpeg.h](../Core/Inc/c3m1_jpeg.h), [c3m1_jpeg.c](../Core/Src/c3m1_jpeg.c), [playback.c](../Core/Src/playback.c) `c3m1_ccm_from_wb_iso`): `ISO <= 400` keeps 100% bit-exact full CCM; `ISO 800 → 91%`, `ISO 1600 → 73%`, `ISO 3200 → 58%` off-diagonal scale with exact row sums `== 256` (zero neutral WB shift).
+- **On-device verification (`[Measured]`, `ISO 1600` low-light `CDI01528` `1/65 s` & `CDI01529` `1/15 s`)**: Shadow (`G < 50`) blue bias dropped from **`+30.2 → +11.5 / +5.9`** (-62% to -80%), `σ(B-G)` dropped from **`29.5 → 16.6 / 13.3`** (-44% to -55%), and `σ(R-G)` on `CDI01528` dropped from **`36.3 → 10.9`** (-70%).

@@ -100,6 +100,7 @@ typedef struct {
 } c3m1_ccm_q8_t;
 
 void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out);
+void c3m1_ccm_from_wb_iso(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t iso, c3m1_ccm_q8_t *out);
 
 /**
  * @brief  Convert 12-bit linear camera RGB (post-BlackLevel) to calibrated 8-bit sRGB.
