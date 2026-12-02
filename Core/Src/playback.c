@@ -1144,8 +1144,8 @@ static uint8_t dng_parse_header(FIL *fp, uint8_t *hdr_buf, uint16_t hdr_buf_sz,
     info->bl4[1]      = 24U;
     info->bl4[2]      = 24U;
     info->bl4[3]      = 24U;
-    info->wb_r_q8     = 256U;
-    info->wb_b_q8     = 406U; /* Default OV7725 D65 */
+    info->wb_r_q8     = 290U;
+    info->wb_b_q8     = 444U; /* Default OV7725 5500K daylight */
 
     uint32_t read_len = (hdr_buf_sz >= 2048U) ? 2048U : hdr_buf_sz;
     UINT br = 0U;
@@ -1643,6 +1643,7 @@ static inline __attribute__((always_inline)) void pb_norm_wb_q8(
 static inline __attribute__((always_inline)) void pb_color_cam12_to_srgb8_norm(
     uint16_t r12, uint16_t g12, uint16_t b12,
     uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
+    const c3m1_ccm_q8_t *ccm,
     const uint8_t srgb_lut[256],
     uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
@@ -1653,9 +1654,10 @@ static inline __attribute__((always_inline)) void pb_color_cam12_to_srgb8_norm(
     if (gl > 4064) gl = 4064;
     if (bl > 4064) bl = 4064;
 
-    int32_t cr = (384 * rl -  92 * gl -  36 * bl + 128) >> 8;
-    int32_t cg = (-64 * rl + 380 * gl -  60 * bl + 128) >> 8;
-    int32_t cb = (-20 * rl - 104 * gl + 380 * bl + 128) >> 8;
+    const int16_t *const m = ccm->m;
+    int32_t cr = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
+    int32_t cg = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
+    int32_t cb = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
     *out_r = pb_lin12_to_srgb8(cr, srgb_lut);
     *out_g = pb_lin12_to_srgb8(cg, srgb_lut);
     *out_b = pb_lin12_to_srgb8(cb, srgb_lut);
@@ -1668,8 +1670,10 @@ static inline __attribute__((always_inline)) void pb_color_cam12_to_srgb8(
     uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
     uint16_t wbr_n, wbg_n, wbb_n;
+    c3m1_ccm_q8_t ccm;
     pb_norm_wb_q8(wb_r_q8, wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
-    pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, srgb_lut, out_r, out_g, out_b);
+    c3m1_ccm_from_wb(wb_r_q8, wb_b_q8, &ccm);
+    pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, out_r, out_g, out_b);
 }
 
 /* Inline B&W linear-light cam12 -> pre-tone sRGB8 (skips color CCM to avoid ~1.55x noise boost) */
@@ -2629,6 +2633,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
     const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
+    c3m1_ccm_q8_t ccm;
+    c3m1_ccm_from_wb(info->wb_r_q8, info->wb_b_q8, &ccm);
 
     lcd_set_rgb666(1U);
     lcd_set_window(0U, 0U, PB_SCR_W, PB_VIEW_H);
@@ -2701,7 +2707,7 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
                 }
                 else
                 {
-                    pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, srgb_lut, &r8, &g8, &b8);
+                    pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
                 }
             }
             if (dy >= PB_BAR_Y && bar_buf != NULL)
@@ -2799,6 +2805,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
     const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
+    c3m1_ccm_q8_t ccm;
+    c3m1_ccm_from_wb(info->wb_r_q8, info->wb_b_q8, &ccm);
 
     lcd_set_rgb666(1U);
     lcd_set_window(PB_INFO_TH_X, PB_INFO_TH_Y, PB_INFO_TH_W, PB_INFO_TH_H);
@@ -2866,7 +2874,7 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
                 }
                 else
                 {
-                    pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, srgb_lut, &r8, &g8, &b8);
+                    pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
                 }
             }
             pb_hist_add_rgb8(hist, r8, g8, b8);
@@ -3062,6 +3070,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     const uint16_t wb_b      = info->wb_b_q8;
     uint16_t       wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(wb_r, wb_b, &wbr_n, &wbg_n, &wbb_n);
+    c3m1_ccm_q8_t  ccm;
+    c3m1_ccm_from_wb(wb_r, wb_b, &ccm);
     const uint32_t vig_scale = info->vig_scale_q16;
     const uint8_t  is_hdr16  = (!is_8bit && info->has_bev && info->baseline_ev_x100 >= 0) ? 1U : 0U;
     uint16_t       wl        = info->white_level;
@@ -3261,7 +3271,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     else
                     {
                         pb_color_cam12_to_srgb8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                     wbr_n, wbg_n, wbb_n, srgb_lut, &r8, &g8, &b8);
+                                                     wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
                     }
                 }
                 else if (is_hdr16)
@@ -3391,7 +3401,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     else
                     {
                         pb_color_cam12_to_srgb8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                     wbr_n, wbg_n, wbb_n, srgb_lut, &r8, &g8, &b8);
+                                                     wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
                     }
                 }
                 if (nr_on)
@@ -3551,6 +3561,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
     const uint16_t wb_b    = info->wb_b_q8;
     uint16_t       wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(wb_r, wb_b, &wbr_n, &wbg_n, &wbb_n);
+    c3m1_ccm_q8_t  ccm;
+    c3m1_ccm_from_wb(wb_r, wb_b, &ccm);
 
     lcd_set_rgb666(1U);
     lcd_set_window(0U, 0U, PB_SCR_W, PB_VIEW_H);
@@ -3677,7 +3689,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     else
                     {
                         pb_color_cam12_to_srgb8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                     wbr_n, wbg_n, wbb_n, srgb_lut, &r8, &g8, &b8);
+                                                     wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
                         if (nr_on)
                         {
                             out[0] = r8;
@@ -3755,7 +3767,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     else
                     {
                         pb_color_cam12_to_srgb8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                     wbr_n, wbg_n, wbb_n, srgb_lut, &r8, &g8, &b8);
+                                                     wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
                         if (nr_on)
                         {
                             out[0] = r8;
@@ -3959,7 +3971,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 else
                 {
                     pb_color_cam12_to_srgb8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                 wbr_n, wbg_n, wbb_n, srgb_lut, &r8, &g8, &b8);
+                                                 wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
                     if (nr_on)
                     {
                         out[0] = r8;

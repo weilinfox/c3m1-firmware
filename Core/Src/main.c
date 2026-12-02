@@ -103,8 +103,8 @@ static uint8_t  s_sd_io_buf[4096] __attribute__((aligned(8)));
 /* Always-RAW live viewfinder AE / AWB / LUT state */
 static uint16_t g_auto_aec             = 240U; /* ~1/140s initial auto shutter @CLKRC=0x00 */
 static uint16_t g_auto_gain_q4         = 16U;  /* 16 = 1.0x (ISO 100) .. 256 = 16.0x (ISO 1600) */
-static uint16_t g_wb_r_q8              = 256U; /* 1.00x OV7725 D65 daylight R gain */
-static uint16_t g_wb_b_q8              = 406U; /* 1.59x OV7725 D65 daylight B gain */
+static uint16_t g_wb_r_q8              = 290U; /* 1.13x OV7725 5500K daylight R gain */
+static uint16_t g_wb_b_q8              = 444U; /* 1.73x OV7725 5500K daylight B gain */
 static uint16_t g_last_wb_kelvin       = 0U;   /* Cached OSD WB Kelvin (100K steps) */
 static uint16_t g_lut_last_r_q8        = 0U;
 static uint16_t g_lut_last_b_q8        = 0U;

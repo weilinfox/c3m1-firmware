@@ -1139,17 +1139,65 @@ static void __attribute__((noinline, optimize("O2"))) color_highlight_compress(
     *io_b = bl;
 }
 
-static inline __attribute__((always_inline)) void c3m1_apply_ccm(int32_t rl, int32_t gl, int32_t bl, int32_t rgb[3])
+static inline int16_t ccm_lerp_i16(int32_t a, int32_t b, uint32_t t_q8)
 {
+    int32_t d = (b - a) * (int32_t)t_q8;
+    int32_t step = (d >= 0L) ? (int32_t)(((uint32_t)d + 128UL) >> 8)
+                             : -(int32_t)(((uint32_t)(-d) + 128UL) >> 8);
+    return (int16_t)(a + step);
+}
+
+void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out)
+{
+    if (out == NULL)
+    {
+        return;
+    }
+
     /*
-     * OV7725 linear-light CCM -> sRGB (Q8, exact row sums == 256 -> zero neutral WB shift):
-     *   - Strong -G and positive +B in R-row separates green foliage cleanly while eliminating
-     *     cyan/blue-green tint on blue irises & skies caused by OV7725's broad G-filter crosstalk.
-     *   - Matches Lightroom/ACR color balance across both tungsten indoor and daylight foliage scenes.
+     * SpyderCheckr 24 + Sony A7R5 dual-illuminant OV7725 linear-light CCM -> sRGB (Q8, row sums == 256):
+     *   - Tungsten 3200 K (ratio <= 88):  R[319,  34, -97], G[-90, 398, -52], B[-22, -116, 394]
+     *   - Daylight 5600 K (ratio >= 170): R[328,   0, -72], G[-75, 405, -74], B[ -8, -114, 378]
+     *   - Interpolated off-diagonals with diagonal = 256 - off1 - off2 guarantees zero neutral WB shift.
      */
-    rgb[0] = (312 * rl -  84 * gl +  28 * bl + 128) >> 8;
-    rgb[1] = (-28 * rl + 324 * gl -  40 * bl + 128) >> 8;
-    rgb[2] = (-16 * rl -  48 * gl + 320 * bl + 128) >> 8;
+    uint32_t ratio = (wb_b_q8 != 0U)
+                     ? (((uint32_t)wb_r_q8 * 256UL + ((uint32_t)wb_b_q8 >> 1)) / (uint32_t)wb_b_q8)
+                     : 170UL;
+
+    uint32_t t_q8;
+    if (ratio <= 88UL)
+    {
+        t_q8 = 0UL;
+    }
+    else if (ratio >= 170UL)
+    {
+        t_q8 = 256UL;
+    }
+    else
+    {
+        t_q8 = ((ratio - 88UL) * 3197UL + 512UL) >> 10; /* 0..256 across [88..170] */
+    }
+
+    out->m[1] = ccm_lerp_i16(  34L,    0L, t_q8);
+    out->m[2] = ccm_lerp_i16( -97L,  -72L, t_q8);
+    out->m[0] = (int16_t)(256 - (int32_t)out->m[1] - (int32_t)out->m[2]);
+
+    out->m[3] = ccm_lerp_i16( -90L,  -75L, t_q8);
+    out->m[5] = ccm_lerp_i16( -52L,  -74L, t_q8);
+    out->m[4] = (int16_t)(256 - (int32_t)out->m[3] - (int32_t)out->m[5]);
+
+    out->m[6] = ccm_lerp_i16( -22L,   -8L, t_q8);
+    out->m[7] = ccm_lerp_i16(-116L, -114L, t_q8);
+    out->m[8] = (int16_t)(256 - (int32_t)out->m[6] - (int32_t)out->m[7]);
+}
+
+static inline __attribute__((always_inline)) void c3m1_apply_ccm(
+    int32_t rl, int32_t gl, int32_t bl, const c3m1_ccm_q8_t *ccm, int32_t rgb[3])
+{
+    const int16_t *const m = ccm->m;
+    rgb[0] = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
+    rgb[1] = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
+    rgb[2] = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
 }
 
 static inline __attribute__((always_inline)) void color_norm_wb_q8(
@@ -1176,6 +1224,7 @@ static inline __attribute__((always_inline)) void color_norm_wb_q8(
 static inline __attribute__((always_inline)) void color_cam12_to_srgb8_norm(
     uint16_t r12, uint16_t g12, uint16_t b12,
     uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
+    const c3m1_ccm_q8_t *ccm,
     const uint8_t srgb_lut[256],
     uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
@@ -1201,7 +1250,7 @@ static inline __attribute__((always_inline)) void color_cam12_to_srgb8_norm(
     }
 
     int32_t rgb[3];
-    c3m1_apply_ccm(rl, gl, bl, rgb);
+    c3m1_apply_ccm(rl, gl, bl, ccm, rgb);
     *out_r = lin12_to_srgb8(rgb[0], srgb_lut);
     *out_g = lin12_to_srgb8(rgb[1], srgb_lut);
     *out_b = lin12_to_srgb8(rgb[2], srgb_lut);
@@ -1213,8 +1262,10 @@ void c3m1_color_cam12_to_srgb8(uint16_t r12, uint16_t g12, uint16_t b12,
                                uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
     uint16_t wbr_n, wbg_n, wbb_n;
+    c3m1_ccm_q8_t ccm;
     color_norm_wb_q8(wb_r_q8, wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
-    color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, srgb_lut, out_r, out_g, out_b);
+    c3m1_ccm_from_wb(wb_r_q8, wb_b_q8, &ccm);
+    color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, out_r, out_g, out_b);
 }
 
 void __attribute__((optimize("O2"))) c3m1_color_hdr_to_srgb8(uint16_t r16, uint16_t g16, uint16_t b16,
@@ -1250,8 +1301,10 @@ void __attribute__((optimize("O2"))) c3m1_color_hdr_to_srgb8(uint16_t r16, uint1
     if (gl > wb_ceil) gl = wb_ceil;
     if (bl > wb_ceil) bl = wb_ceil;
 
+    c3m1_ccm_q8_t ccm;
+    c3m1_ccm_from_wb(wb_r_q8, wb_b_q8, &ccm);
     int32_t rgb[3];
-    c3m1_apply_ccm(rl, gl, bl, rgb);
+    c3m1_apply_ccm(rl, gl, bl, &ccm, rgb);
     for (uint8_t ch = 0U; ch < 3U; ch++)
     {
         if (rgb[ch] < 0)
@@ -1417,10 +1470,11 @@ uint8_t c3m1_color_bw_cam12_to_y8(uint16_t r12, uint16_t g12, uint16_t b12,
 
 uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8)
 {
-    /* Calibrated from OV7725 ColorMatrix1: ratio = (wb_r_q8 * 256) / wb_b_q8 -> CCT (K) */
+    /* Calibrated from SpyderCheckr 24 + Sony A7R5 (3200K/5200K G2) dual-illuminant CM1/CM2:
+     * ratio = (wb_r_q8 * 256) / wb_b_q8 -> CCT (K) */
     static const uint16_t r_tbl[16] = {
-        34U, 47U, 66U, 87U, 105U, 133U, 161U, 189U,
-        216U, 241U, 264U, 286U, 306U, 325U, 342U, 370U,
+        50U, 64U, 82U, 99U, 115U, 133U, 150U, 167U,
+        183U, 198U, 212U, 226U, 238U, 249U, 259U, 276U,
     };
     static const uint16_t k_tbl[16] = {
         2500U, 2800U, 3200U, 3600U, 4000U, 4500U, 5000U, 5500U,
@@ -3519,11 +3573,13 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
 /* Dedicated zero-spill YCbCr 4:2:2 row converter using 4 KB Flash direct sRGB LUT (bit-exact with lin12_to_srgb8) */
 static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc_fast(
     const uint16_t r_row[16], const uint16_t g_row[16], const uint16_t b_row[16],
+    const c3m1_ccm_q8_t *ccm,
     int8_t dst_y[16], int8_t dst_cb[8], int8_t dst_cr[8])
 {
     int16_t cb16[16];
     int16_t cr16[16];
     const uint8_t *const lut = s_lin12_srgb_4065;
+    const int16_t *const m   = ccm->m;
     for (uint8_t dx = 0U; dx < 16U; dx++)
     {
         int32_t rl   = (int32_t)r_row[dx];
@@ -3538,9 +3594,9 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc_fast
             rl = tr; gl = tg; bl = tb;
         }
 
-        int32_t c0 = ( 312L * rl -  84L * gl +  28L * bl + 128L) >> 8;
-        int32_t c1 = ( -28L * rl + 324L * gl -  40L * bl + 128L) >> 8;
-        int32_t c2 = ( -16L * rl -  48L * gl + 320L * bl + 128L) >> 8;
+        int32_t c0 = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
+        int32_t c1 = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
+        int32_t c2 = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
         int32_t sr = (int32_t)(__builtin_expect((uint32_t)c0 < 4064UL, 1) ? lut[c0] : ((c0 <= 0L) ? 0U : 255U));
         int32_t sg = (int32_t)(__builtin_expect((uint32_t)c1 < 4064UL, 1) ? lut[c1] : ((c1 <= 0L) ? 0U : 255U));
         int32_t sb = (int32_t)(__builtin_expect((uint32_t)c2 < 4064UL, 1) ? lut[c2] : ((c2 <= 0L) ? 0U : 255U));
@@ -3560,6 +3616,7 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc_fast
 /* Fallback zero-spill YCbCr 4:2:2 row converter for arbitrary 256-entry srgb_lut */
 static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc(
     const uint16_t r_row[16], const uint16_t g_row[16], const uint16_t b_row[16],
+    const c3m1_ccm_q8_t *ccm,
     const uint8_t *srgb, int8_t dst_y[16], int8_t dst_cb[8], int8_t dst_cr[8])
 {
     int16_t cb16[16];
@@ -3567,7 +3624,7 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc(
     for (uint8_t dx = 0U; dx < 16U; dx++)
     {
         uint8_t sr, sg, sb;
-        color_cam12_to_srgb8_norm(r_row[dx], g_row[dx], b_row[dx], 256U, 256U, 256U, srgb, &sr, &sg, &sb);
+        color_cam12_to_srgb8_norm(r_row[dx], g_row[dx], b_row[dx], 256U, 256U, 256U, ccm, srgb, &sr, &sg, &sb);
         int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
         int32_t cbv = (((int32_t)sb << 7) - 43 * (int32_t)sr -  85 * (int32_t)sg + 128) >> 8;
         int32_t crv = (((int32_t)sr << 7) - 107 * (int32_t)sg -  21 * (int32_t)sb + 128) >> 8;
@@ -3770,7 +3827,8 @@ static void __attribute__((optimize("O2"))) jpeg_warp_sample_8rows_color(
     const warp_tile_t *tile,
     uint16_t xtl, uint16_t ytl, uint16_t xtr, uint16_t ytr,
     uint16_t xbl, uint16_t ybl, uint16_t xbr, uint16_t ybr,
-    uint8_t interior, uint32_t vig_scale, const uint8_t *srgb, uint8_t use_fast_srgb,
+    uint8_t interior, uint32_t vig_scale, const c3m1_ccm_q8_t *ccm,
+    const uint8_t *srgb, uint8_t use_fast_srgb,
     int8_t y_mcu[8][16], int8_t cb_mcu[8][8], int8_t cr_mcu[8][8])
 {
     /* Q12 corner coordinates & vertical edge increments (* 4681 >> 7 == / 7, zero SDIV) */
@@ -3807,11 +3865,11 @@ static void __attribute__((optimize("O2"))) jpeg_warp_sample_8rows_color(
 
         if (use_fast_srgb)
         {
-            jpeg_color_row_to_ycc_fast(r_row, g_row, b_row, y_mcu[dy], cb_mcu[dy], cr_mcu[dy]);
+            jpeg_color_row_to_ycc_fast(r_row, g_row, b_row, ccm, y_mcu[dy], cb_mcu[dy], cr_mcu[dy]);
         }
         else
         {
-            jpeg_color_row_to_ycc(r_row, g_row, b_row, srgb, y_mcu[dy], cb_mcu[dy], cr_mcu[dy]);
+            jpeg_color_row_to_ycc(r_row, g_row, b_row, ccm, srgb, y_mcu[dy], cb_mcu[dy], cr_mcu[dy]);
         }
     }
 }
@@ -3820,7 +3878,7 @@ static void __attribute__((optimize("O2"))) jpeg_warp_sample_8rows_color(
 static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_mcu_color(
     uint16_t xtl, uint16_t ytl, uint16_t xtr, uint16_t ytr,
     uint16_t xbl, uint16_t ybl, uint16_t xbr, uint16_t ybr,
-    uint32_t vig_scale, const uint8_t *srgb, uint8_t use_fast_srgb,
+    uint32_t vig_scale, const c3m1_ccm_q8_t *ccm, const uint8_t *srgb, uint8_t use_fast_srgb,
     int8_t y_mcu[8][16], int8_t cb_mcu[8][8], int8_t cr_mcu[8][8])
 {
     uint16_t sx_min = xtl, sx_max = xtl;
@@ -3838,7 +3896,7 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_mcu_color(
     warp_tile_t tile;
     warp_tile_precompute_box(&tile, sx_min, sx_max, sy_min, sy_max, s_ring_rows, s_mod50);
     jpeg_warp_sample_8rows_color(&tile, xtl, ytl, xtr, ytr, xbl, ybl, xbr, ybr,
-                                 interior, vig_scale, srgb, use_fast_srgb,
+                                 interior, vig_scale, ccm, srgb, use_fast_srgb,
                                  y_mcu, cb_mcu, cr_mcu);
 }
 
@@ -3849,7 +3907,7 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_mcu_color(
 static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_super16_color(
     uint16_t x0, uint16_t y0,
     int32_t kr0_q16, int32_t kr1_q16,
-    uint32_t vig_scale, const uint8_t *srgb, uint8_t use_fast_srgb,
+    uint32_t vig_scale, const c3m1_ccm_q8_t *ccm, const uint8_t *srgb, uint8_t use_fast_srgb,
     int8_t y_top[8][16], int8_t cb_top[8][8], int8_t cr_top[8][8],
     mcu_buf_422_t *bot)
 {
@@ -3882,10 +3940,10 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_super16_col
     warp_tile_precompute_box(&tile, sx_min, sx_max, sy_min, sy_max, s_ring_rows, s_mod34);
 
     jpeg_warp_sample_8rows_color(&tile, t_xtl, t_ytl, t_xtr, t_ytr, t_xbl, t_ybl, t_xbr, t_ybr,
-                                 interior, vig_scale, srgb, use_fast_srgb,
+                                 interior, vig_scale, ccm, srgb, use_fast_srgb,
                                  y_top, cb_top, cr_top);
     jpeg_warp_sample_8rows_color(&tile, b_xtl, b_ytl, b_xtr, b_ytr, b_xbl, b_ybl, b_xbr, b_ybr,
-                                 interior, vig_scale, srgb, use_fast_srgb,
+                                 interior, vig_scale, ccm, srgb, use_fast_srgb,
                                  bot->y, bot->cb, bot->cr);
 }
 
@@ -3920,6 +3978,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
 
     uint16_t wbr_n, wbg_n, wbb_n;
     color_norm_wb_q8(wbr, wbb, &wbr_n, &wbg_n, &wbb_n);
+    c3m1_ccm_q8_t ccm;
+    c3m1_ccm_from_wb(wbr, wbb, &ccm);
 
     nr_params_t nr;
     nr_init_params(&nr, ctx->high_iso_nr, ctx->iso, (distort != 0) ? 1U : 0U);
@@ -3981,7 +4041,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 {
                     const uint16_t x0 = (uint16_t)mcu_x * 16U;
                     jpeg_warp_fill_super16_color(x0, y0, kr0_q16, kr1_q16,
-                                                 vig_scale, srgb, use_fast_srgb,
+                                                 vig_scale, &ccm, srgb, use_fast_srgb,
                                                  y_mcu, cb_mcu, cr_mcu, &bot_row[mcu_x]);
 
                     jpeg_nr_and_encode_mcu(&js, &nr, &nr_brd, mcu_x, mcu_y,
@@ -4037,7 +4097,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                     c3m1_lens_warp_vga_q4(x1, y_bot, kr0_q16, kr1_q16, &xbr, &ybr);
 
                     jpeg_warp_fill_mcu_color(xtl, ytl, xtr, ytr, xbl, ybl, xbr, ybr,
-                                             vig_scale, srgb, use_fast_srgb, y_mcu, cb_mcu, cr_mcu);
+                                             vig_scale, &ccm, srgb, use_fast_srgb, y_mcu, cb_mcu, cr_mcu);
 
                     jpeg_nr_and_encode_mcu(&js, &nr, &nr_brd, mcu_x, mcu_y,
                                            y_mcu, cb_mcu, cr_mcu,
@@ -4292,7 +4352,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                     }
 
                     uint8_t sr, sg, sb;
-                    color_cam12_to_srgb8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, srgb, &sr, &sg, &sb);
+                    color_cam12_to_srgb8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, &ccm, srgb, &sr, &sg, &sb);
 
                     int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
                     int32_t cbv = ((-43 * (int32_t)sr -  85 * (int32_t)sg + 128 * (int32_t)sb + 128) >> 8);

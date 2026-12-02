@@ -457,3 +457,53 @@ To test whether the observed `±10%` `Q_mid_B` drift could be dynamically compen
 
 - **Physical proof**: Plugging in USB raised `VDD` by `+68 mV` (`3237 → 3305 mV`) and `Vbat` by `+286 mV`, yet `Q_mid_B` moved **downward** by `-155` as `MCU_T` rose `+1.9 °C` (`-81 / °C`, `-2.4% / °C`), conclusively ruling out supply-voltage variation and proving thermal drift of the photodiode reset barrier.
 - **Production decision (no uncalibrated `CH16` thermal term)**: Unlike STM32F4/G0/H7, the STM32F103 stores **no factory ROM temperature calibration constants**; per DS5319 Table 50, `V25` spans `1.34–1.52 V` (`±90 mV ≈ ±21 °C` chip-to-chip). Applying an uncalibrated `Q_mid(T_mcu)` formula across production units would inject up to `±1,680` error. Because fixed centered `(4200, 4400, 3600)` already flattens the transition zone to **`±0.5–1.0 LSB`** across cold boot, battery warm-up, and USB charging with zero unit-to-unit risk, it is retained as the final production calibration.
+
+---
+
+## 9. Dual-Illuminant Color Calibration (SpyderCheckr 24 + Sony A7R5 Reference)
+
+### 9.1 Setup, Linearity Verification & Optical Glare Separation
+
+Using a **Datacolor SpyderCheckr 24** (`SpyderCheckr_Color_Data_V2`, CIE Lab D50 reference) lit by a high-CRI bi-color studio LED at 45° incidence, 9 zero-clipping RAW calibration frames (`CDI01510–CDI01518`) were captured on `v0.2.1 (fc90893)` alongside Sony A7R5 custom-WB reference readings on the 18% gray card:
+
+- **Illuminant ground truth (Sony A7R5 on 18% gray card)**:
+  - Lamp 3200K setting → A7R5 **`3200K G2`**; Lamp 5600K setting → A7R5 **`5200K G2`**.
+  - Reconciled quantitatively: SpyderCheckr's matte paper itself has mild warm-pink reflectance (`3E Gray40: a* = +0.69, b* = +1.86`, shifting neutral WB `~-380 K` under 5600K and `~-110 K` under 3200K), while the studio LED sits slightly below the daylight/Planckian locus (`duv ≈ -0.0016`, requiring `G2` / ACR Tint `~-6 .. -8` green compensation).
+- **Spatial gradient cancellation**:
+  - **5600K** (`CDI01511` + `CDI01510` 18% gray card): 2D quadratic flat-field (`residual mean 0.92%`, lens color-shading span `~4%`); with vs. without flat-fielding changed fitted CCM accuracy by only `0.01 ΔE2000`.
+  - **3200K** (`CDI01515` 0° × `CDI01517` 180° geometric mean): cancels `-28.3%/400px` horizontal and `+10.6%/300px` vertical 45° lamp gradient identically; held-out `CDI01516` (`1/100 s` 180°) cross-validated to `0.01 ΔE2000`.
+- **Independent exposure-ratio linearity & veiling-glare check (`CDI01517 1/50 s` vs `CDI01516 1/100 s`)**:
+  - Linearized `1E..5E` ratios spanned **`2.008–2.027`** (`< 0.5%` linearity error across the full tone scale), while `6E Black` also doubled (`2.064×`), proving the residual `~1.5–2%` black lift is optical veiling glare from the uncoated M12 lens rather than black-level error. Separating glare during fitting prevented over-amplifying matrix noise on dark saturated patches.
+
+### 9.2 Root Cause & Fitted Dual-Illuminant Matrices
+
+Auditing the legacy single-illuminant firmware exposed two systematic issues:
+1. The hand-tuned JPEG CCM (`R: [312, -84, +28]`, `G: [-28, 324, -40]`, `B: [-16, -48, 320]`) had the **wrong sign on `R←B` (`+28`)**, adding rather than subtracting OV7725's blue/cyan crosstalk into red, causing severe desaturation and hue shift on Cyan (`1F`), Magenta (`2F`, shifted salmon-orange), Green (`5F/5G`), and Yellow (`3F`). `playback.c` still carried an even older legacy CCM (`384/-92/-36`).
+2. `c3m1_dng.c` wrote only a single `CalibrationIlluminant1 = 21 (D65)` matrix (`ColorMatrix1`), leaving 3200K tungsten scenes under-saturated in green/yellow, and `c3m1_wb_gains_to_kelvin()` / `c3m1_cfg_wb_gains()` drifted from measured gains.
+
+**Production calibration deployed (`[Measured]`)**:
+- **DNG 1.4 Dual-Illuminant Matrices** ([c3m1_dng.c](../Core/Src/c3m1_dng.c), both single-frame and 16-bit HDR DNG; worst-case header `1,872 B / 2,048 B`, `176 B` spare):
+  - `ColorMatrix1` (`CalibrationIlluminant1 = 17`, StdA 2856 K, Q10000): `[29208, -19755, 1580; -88, 8900, 3053; 663, 296, 6557]`
+  - `ColorMatrix2` (`CalibrationIlluminant2 = 21`, D65 6504 K, Q10000): `[20229, -8752, -2076; -1256, 9677, 1339; 131, 1120, 4682]`
+  - Simulated Lightroom/ACR eyedropper on `CDI01510` 18% gray card: **`5182K, Tint -9.6`**; on `CDI01515` `3E`: **`3137K, Tint -6.8`** (matching Sony A7R5 `5200K G2` / `3200K G2`).
+- **Per-Frame WB-Interpolated Q8 CCM** ([c3m1_jpeg.h](../Core/Inc/c3m1_jpeg.h), [c3m1_jpeg.c](../Core/Src/c3m1_jpeg.c), [playback.c](../Core/Src/playback.c); exact row sums `== 256`, noise L2 `1.31–1.63×`, `0 B` `.bss` growth):
+  - `3200K` (`ratio <= 88`): `R[319, 34, -97]`, `G[-90, 398, -52]`, `B[-22, -116, 394]`
+  - `5600K` (`ratio >= 170`): `R[328, 0, -72]`, `G[-75, 405, -74]`, `B[-8, -114, 378]`
+  - Computed once per frame by `c3m1_ccm_from_wb()`, shared across VGA JPEG (warped + unwarped), DNG 160×120 thumbnail, HDR tone-mapping, and DNG LCD playback.
+- **Synced Kelvin LUT & Manual WB Presets** ([c3m1_jpeg.c](../Core/Src/c3m1_jpeg.c), [c3m1_cfg.c](../Core/Src/c3m1_cfg.c), [main.c](../Core/Src/main.c)):
+  - `c3m1_wb_gains_to_kelvin()` `r_tbl[16]`: `{50, 64, 82, 99, 115, 133, 150, 167, 183, 198, 212, 226, 238, 249, 259, 276}` (`2500–9900 K`).
+  - Manual WB presets: `3200K = (214, 667)` (`ratio 82`), `5500K = (290, 444)` (`ratio 167`), `6500K = (311, 402)` (`ratio 198`); boot/fallback daylight seed `(290, 444)`.
+
+### 9.3 Before/After Color Accuracy & Live Hardware Verification
+
+| Pipeline / Metric | 5600K `ΔE2000` (24-patch)<br>(Clean CFA / Real Glare) | 3200K `ΔE2000` (24-patch)<br>(Clean CFA / Real Glare) | 18-Color Chroma `ΔE2000`<br>(5600K / 3200K) |
+| :--- | :---: | :---: | :---: |
+| **Old JPEG CCM (`312/-84/+28`)** | `6.10` / `7.33` | `7.29` / `8.44` | `6.85` / `8.81` |
+| **Old DNG Single `CM1` (`D65`)** | `5.55` / `7.20` | `6.36` / `7.67` | — |
+| **New Dual Q8 JPEG CCM** | **`3.26` / `4.60`** | **`3.91` / `5.14`** | **`3.09` / `4.54`** |
+| **New Dual DNG `CM1 (StdA) + CM2 (D65)`** | **`3.02` / `4.19`** | **`3.34` / `4.36`** | **`2.73` / `3.60`** |
+
+- **On-device shot verification (`[Measured]`, `CDI01519–CDI01522`, `1/100 s`, `ISO 100`)**:
+  - **18% Gray Card AWB & Neutrality**: `CDI01519.jpg` (`3200K`) center sRGB = **`(102.2, 101.1, 100.1)`** (`max Δ = 2.1`, Kelvin readout **`3100 K`**); `CDI01522.jpg` (`5600K`) center sRGB = **`(98.8, 100.1, 101.0)`** (`max Δ = 2.2`, Kelvin readout **`5300 K`**).
+  - **Straight-out-of-camera JPEG 18-color Chroma `ΔE2000`**: `5600K` dropped from **`6.79 → 4.30` (-37%)** (`CDI01511` → `CDI01521`: Blue `2.21`, Red `2.73`, Light Skin `4.35`, Magenta `10.75 → 5.80`); `3200K` dropped from **`9.40 → 5.01` (-47%)** (`CDI01515` → `CDI01520`: Red `2.29`, Blue `3.30`, Orange `5.08`).
+  - **DNG header check**: All 4 captures passed strict ascending TIFF IFD0 tag validation with `CI1 = 17`, `CI2 = 21`, and exact `CM1/CM2` payloads.

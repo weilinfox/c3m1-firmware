@@ -305,14 +305,31 @@ static void write_exif_ifd(uint8_t *out, uint32_t exif_off, uint32_t off_dt,
 }
 
 /*
- * Physically grounded OV7725 ColorMatrix1 (CIE XYZ_D50 -> Camera RAW, Q10000) & shared metadata
- * tables (.rodata deduplicated across single-frame & HDR DNG header builders).
+ * SpyderCheckr 24 + Sony A7R5 (3200K G2 / 5200K G2) dual-illuminant OV7725 matrices
+ * (CIE XYZ_D50 -> Camera RAW, Q10000; deduplicated across single-frame & HDR DNG):
+ *   - ColorMatrix1: CalibrationIlluminant1 = 17 (Standard light A, 2856 K)
+ *   - ColorMatrix2: CalibrationIlluminant2 = 21 (D65, 6504 K)
  */
 static const int32_t s_color_matrix1[9] = {
-     25285, -11589, -3383,
-     -5654,  14617,  1012,
-       172,     52,  7370,
+     29208, -19755,  1580,
+       -88,   8900,  3053,
+       663,    296,  6557,
 };
+
+static const int32_t s_color_matrix2[9] = {
+     20229,  -8752, -2076,
+     -1256,   9677,  1339,
+       131,   1120,  4682,
+};
+
+static void wr_color_matrix(uint8_t *out, uint32_t off, const int32_t mat[9])
+{
+    for (uint8_t i = 0U; i < 9U; i++)
+    {
+        wr32(out, off + (uint32_t)i * 8U + 0U, (uint32_t)mat[i]);
+        wr32(out, off + (uint32_t)i * 8U + 4U, 10000U);
+    }
+}
 
 /* Exact IEEE 754 double NoiseProfile (3 planes) */
 static const uint8_t s_noise_pair[16] = {
@@ -351,7 +368,7 @@ void c3m1_dng_build_header(uint8_t *out,
     const char *desc_str = (exif != NULL) ? dng_color_mode_desc(exif->color_mode, &desc_len) : NULL;
     uint8_t has_desc = (desc_str != NULL && desc_len > 0UL) ? 1U : 0U;
 
-    const uint16_t ifd0_cnt    = has_desc ? 28U : 27U;
+    const uint16_t ifd0_cnt    = has_desc ? 30U : 29U;
     const uint32_t ifd0_off    = 8U;
     const uint32_t subifd_off  = (ifd0_off + 2U + (uint32_t)ifd0_cnt * 12U + 4U + 3U) & ~3UL;
     const uint16_t subifd_cnt  = has_op3 ? 25U : 24U;
@@ -398,11 +415,9 @@ void c3m1_dng_build_header(uint8_t *out,
     uint32_t off_lm    = (lm_len > 4UL) ? alloc_data(&data_pos, lm_len) : 0UL;
 
     uint32_t off_cm1 = alloc_data(&data_pos, 9U * 8U);
-    for (uint8_t i = 0; i < 9U; i++)
-    {
-        wr32(out, off_cm1 + (uint32_t)i * 8U + 0U, (uint32_t)s_color_matrix1[i]);
-        wr32(out, off_cm1 + (uint32_t)i * 8U + 4U, 10000U);
-    }
+    wr_color_matrix(out, off_cm1, s_color_matrix1);
+    uint32_t off_cm2 = alloc_data(&data_pos, 9U * 8U);
+    wr_color_matrix(out, off_cm2, s_color_matrix2);
 
     /* AsShotNeutral (0xC628): inverse of capture AWB gains, normalized into (0, 1] */
     if (wb_r_q8 == 0U) wb_r_q8 = 256U;
@@ -482,9 +497,11 @@ void c3m1_dng_build_header(uint8_t *out,
     wr_entry(out, &p, 0xC612U, TIFF_BYTE,      4U, 0x00000401UL);           /* DNGVersion 1.4.0.0 */
     wr_entry(out, &p, 0xC613U, TIFF_BYTE,      4U, 0x00000101UL);           /* DNGBackwardVersion 1.1.0.0 */
     wr_entry(out, &p, 0xC614U, TIFF_ASCII,     sizeof(s_unique), off_unique); /* UniqueCameraModel */
-    wr_entry(out, &p, 0xC621U, TIFF_SRATIONAL, 9U, off_cm1);                  /* ColorMatrix1 */
+    wr_entry(out, &p, 0xC621U, TIFF_SRATIONAL, 9U, off_cm1);                  /* ColorMatrix1 (StdA) */
+    wr_entry(out, &p, 0xC622U, TIFF_SRATIONAL, 9U, off_cm2);                  /* ColorMatrix2 (D65) */
     wr_entry(out, &p, 0xC628U, TIFF_RATIONAL,  3U, off_asn);                  /* AsShotNeutral (AWB) */
-    wr_entry(out, &p, 0xC65AU, TIFF_SHORT,     1U, 21U);                      /* CalibrationIlluminant1 = D65 */
+    wr_entry(out, &p, 0xC65AU, TIFF_SHORT,     1U, 17U);                      /* CalibrationIlluminant1 = StdA */
+    wr_entry(out, &p, 0xC65BU, TIFF_SHORT,     1U, 21U);                      /* CalibrationIlluminant2 = D65 */
     wr32(out, p, 0U); /* Next IFD = 0 */
 
     /* ---- Write SubIFD: Full-Resolution 644x480 GRBG Bayer RAW (tags strictly ascending) ---- */
@@ -551,7 +568,7 @@ void c3m1_dng_build_hdr_header(uint8_t *out,
     const char *desc_str = (exif != NULL) ? dng_color_mode_desc(exif->color_mode, &desc_len) : NULL;
     uint8_t has_desc = (desc_str != NULL && desc_len > 0UL) ? 1U : 0U;
 
-    const uint16_t ifd0_cnt    = has_desc ? 29U : 28U;
+    const uint16_t ifd0_cnt    = has_desc ? 31U : 30U;
     const uint32_t ifd0_off    = 8U;
     const uint32_t subifd_off  = (ifd0_off + 2U + (uint32_t)ifd0_cnt * 12U + 4U + 3U) & ~3UL;
     const uint16_t subifd_cnt  = has_op3 ? 24U : 23U;
@@ -597,11 +614,9 @@ void c3m1_dng_build_hdr_header(uint8_t *out,
     uint32_t off_lm    = (lm_len > 4UL) ? alloc_data(&data_pos, lm_len) : 0UL;
 
     uint32_t off_cm1 = alloc_data(&data_pos, 9U * 8U);
-    for (uint8_t i = 0U; i < 9U; i++)
-    {
-        wr32(out, off_cm1 + (uint32_t)i * 8U + 0U, (uint32_t)s_color_matrix1[i]);
-        wr32(out, off_cm1 + (uint32_t)i * 8U + 4U, 10000U);
-    }
+    wr_color_matrix(out, off_cm1, s_color_matrix1);
+    uint32_t off_cm2 = alloc_data(&data_pos, 9U * 8U);
+    wr_color_matrix(out, off_cm2, s_color_matrix2);
 
     if (wb_r_q8 == 0U) wb_r_q8 = 256U;
     if (wb_b_q8 == 0U) wb_b_q8 = 256U;
@@ -645,7 +660,7 @@ void c3m1_dng_build_hdr_header(uint8_t *out,
         memcpy(&out[off_op3], op3_buf, op3_len);
     }
 
-    /* ---- IFD0: 160x120 Tone-Mapped RGB Embedded Preview (28 tags, strictly ascending) ---- */
+    /* ---- IFD0: 160x120 Tone-Mapped RGB Embedded Preview (30..31 tags, strictly ascending) ---- */
     uint32_t p = ifd0_off;
     wr16(out, p, ifd0_cnt);
     p += 2U;
@@ -679,9 +694,11 @@ void c3m1_dng_build_hdr_header(uint8_t *out,
     wr_entry(out, &p, 0xC613U, TIFF_BYTE,      4U, 0x00000101UL);
     wr_entry(out, &p, 0xC614U, TIFF_ASCII,     sizeof(s_unique), off_unique);
     wr_entry(out, &p, 0xC621U, TIFF_SRATIONAL, 9U, off_cm1);
+    wr_entry(out, &p, 0xC622U, TIFF_SRATIONAL, 9U, off_cm2);
     wr_entry(out, &p, 0xC628U, TIFF_RATIONAL,  3U, off_asn);
     wr_entry(out, &p, 0xC62AU, TIFF_SRATIONAL, 1U, off_bev);                /* BaselineExposure */
-    wr_entry(out, &p, 0xC65AU, TIFF_SHORT,     1U, 21U);
+    wr_entry(out, &p, 0xC65AU, TIFF_SHORT,     1U, 17U);                    /* CalibrationIlluminant1 = StdA */
+    wr_entry(out, &p, 0xC65BU, TIFF_SHORT,     1U, 21U);                    /* CalibrationIlluminant2 = D65 */
     wr32(out, p, 0U);
 
     /* ---- SubIFD: Full-Resolution 644x480 16-bit Linear HDR GRBG RAW (23..24 tags, ascending) ---- */

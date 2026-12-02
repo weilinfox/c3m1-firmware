@@ -482,13 +482,13 @@ uint16_t c3m1_cfg_peak_rgb565(const c3m1_cfg_t *cfg)
 uint8_t c3m1_cfg_wb_gains(const c3m1_cfg_t *cfg, uint16_t *wb_r_q8, uint16_t *wb_b_q8)
 {
     /*
-     * Exact Q8 WB gains matched to OV7725 DNG ColorMatrix1 (sorted ascending by Kelvin):
-     *   1: 3200K (Tungsten film) -> R=168, B=651
-     *   2: 5500K (Standard film) -> R=274, B=371
-     *   3: 6500K (Daylight film) -> R=302, B=322
+     * Exact Q8 WB gains matched to dual-illuminant OV7725 DNG CM1/CM2 (sorted ascending by Kelvin):
+     *   1: 3200K (Tungsten film) -> R=214, B=667 (ratio=82)
+     *   2: 5500K (Standard film) -> R=290, B=444 (ratio=167)
+     *   3: 6500K (Daylight film) -> R=311, B=402 (ratio=198)
      */
-    static const uint16_t r_tbl[C3M1_WB_MODE_COUNT] = { 256U, 168U, 274U, 302U };
-    static const uint16_t b_tbl[C3M1_WB_MODE_COUNT] = { 406U, 651U, 371U, 322U };
+    static const uint16_t r_tbl[C3M1_WB_MODE_COUNT] = { 290U, 214U, 290U, 311U };
+    static const uint16_t b_tbl[C3M1_WB_MODE_COUNT] = { 444U, 667U, 444U, 402U };
 
     if (cfg->wb_mode == C3M1_WB_AUTO || cfg->wb_mode >= C3M1_WB_MODE_COUNT)
     {

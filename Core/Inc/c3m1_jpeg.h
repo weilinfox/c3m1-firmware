@@ -92,6 +92,16 @@ static inline void c3m1_lens_warp_vga_q4(uint16_t x, uint16_t y,
 }
 
 /**
+ * @brief  Per-frame Q8 linear-light 3x3 CCM (row-major, each row strictly sums to 256).
+ *         Interpolated once per frame from capture WB gains between 3200 K and 5600 K.
+ */
+typedef struct {
+    int16_t m[9];
+} c3m1_ccm_q8_t;
+
+void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out);
+
+/**
  * @brief  Convert 12-bit linear camera RGB (post-BlackLevel) to calibrated 8-bit sRGB.
  *         Shared by DNG 160x120 embedded preview thumbnail and VGA JPEG encoder.
  */
