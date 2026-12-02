@@ -30,14 +30,14 @@ make -j
 Build outputs are placed in `build/` (from `v0.2.0` onward, using a dual-partition Bootloader + App layout):
 - `build/c3m1_full.hex` (**recommended for first-time full SWD flashing**; contains `0x08000000` Bootloader + `0x08010000` App and strictly leaves the `0x08070000` shutter-counter page untouched)
 - `build/c3m1_full.bin` (combined raw binary)
-- `build/c3m1_app.c3fw` (**tool-free SD card update package**; place at `/CAYE_FW/c3m1_app.c3fw` on the SD card and flash via the `UPDATE FW` menu or by holding `4X` at power-on)
+- `build/c3m1_app.c3fw` (**tool-free SD card update package**; place at `/CAYE_FW/c3m1_app.c3fw` on the SD card and flash via the `FIRMWARE UPDATE` menu or by holding `4X` at power-on)
 - `build/c3m1_app.hex` / `build/c3m1_bootloader.hex` (individual partition images; during development, use `make flash-app-stlink` to rapidly reflash only the App)
 - `build/bootloader/c3m1_bootloader.{elf,map}` and `build/app/c3m1_app.{elf,map}` (with debug symbols and memory maps)
 - `build/fw_version.h` (auto-generated)
 
 ### Automatic Version & Git Hash Injection
 Before every build, `Makefile` automatically generates `build/fw_version.h` (with `cmp -s` change detection to avoid unnecessary rebuilds):
-- `FW_VERSION_STR` / `FW_VER_MAJOR` / `FW_VER_MINOR` / `FW_VER_PATCH`: Parsed from `FW_VERSION` in `Makefile` (overridable via `make FW_VERSION=vX.Y.Z`); used on the boot splash screen, menu footer, `SYSTEM INFO` (showing both Bootloader and App versions), `C3AP` / `C3FW` image headers, and written to the SD binary config `0:CAYE_CFG/c3m1.cfg` for firmware version tracking.
+- `FW_VERSION_STR` / `FW_VER_MAJOR` / `FW_VER_MINOR` / `FW_VER_PATCH`: Parsed from `FW_VERSION` in `Makefile` (overridable via `make FW_VERSION=vX.Y.Z`); used on the boot splash screen, menu footer, `CAMERA INFO` (showing both Bootloader and App versions), `C3AP` / `C3FW` image headers, and written to the SD binary config `0:CAYE_CFG/c3m1.cfg` for firmware version tracking.
 - `FW_GIT_HASH_STR`: Taken from `git rev-parse --short HEAD`; automatically appends `-dirty` when the working tree has uncommitted changes (e.g., `cf8b90d-dirty`), distinguishing release builds from local test builds.
 
 To clean all build artifacts:
@@ -106,7 +106,7 @@ If you do not want to compile locally, download the release files (and `SHA256SU
   openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
     -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program c3m1_full_vX.Y.Z.hex verify reset exit"
   ```
-- **Subsequent routine upgrades (cable-free SD card update)**: Download `c3m1_app_vX.Y.Z.c3fw`, rename it to `c3m1_app.c3fw`, place it at `/CAYE_FW/c3m1_app.c3fw` on the SD card, and run **`UPDATE FW`** in the camera menu (or hold **`4X`** at power-on to enter the Bootloader rescue screen and press `SHOT`).
+- **Subsequent routine upgrades (cable-free SD card update)**: Download `c3m1_app_vX.Y.Z.c3fw`, rename it to `c3m1_app.c3fw`, place it at `/CAYE_FW/c3m1_app.c3fw` on the SD card, and run **`FIRMWARE UPDATE`** in the camera menu (or hold **`4X`** at power-on to enter the Bootloader rescue screen and press `SHOT`).
 - **STM32CubeProgrammer / J-Flash**: Choose **SWD** interface and **Software system reset**, then program `c3m1_full_vX.Y.Z.hex` (or `c3m1_full_vX.Y.Z.bin` at start address `0x08000000`).
 
 ### Flashing with ST-Link V2 (Recommended After Building from Source)
@@ -162,7 +162,7 @@ python3 scripts/c3m1_swd.py get /CAYE_CFG/c3m1.cfg
 python3 scripts/c3m1_swd.py pull /CAYE_CAM/20261129 ./photos --range 1268-1272
 python3 scripts/c3m1_swd.py pull -r /CAYE_CAM ./photos --skip-existing
 
-# Upload a file to the SD card, or push a .c3fw firmware package for reader-free UPDATE FW upgrades
+# Upload a file to the SD card, or push a .c3fw firmware package for reader-free FIRMWARE UPDATE upgrades
 python3 scripts/c3m1_swd.py put ./local_file.bin /CAYE_FW/local_file.bin
 python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw
 

@@ -30,14 +30,14 @@ make -j
 构建产物输出至 `build/` 目录（`v0.2.0` 起采用 Bootloader + App 双分区布局）：
 - `build/c3m1_full.hex`（**首次 SWD 整机烧录推荐**，含 `0x08000000` Bootloader + `0x08010000` App，严格不触碰 `0x08070000` 快门计数页）
 - `build/c3m1_full.bin`（合并裸二进制）
-- `build/c3m1_app.c3fw`（**SD 卡免拆升级包**，放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` 经菜单 `UPDATE FW` 或开机按住 `4X` 刷写）
+- `build/c3m1_app.c3fw`（**SD 卡免拆升级包**，放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` 经菜单 `FIRMWARE UPDATE` 或开机按住 `4X` 刷写）
 - `build/c3m1_app.hex` / `build/c3m1_bootloader.hex`（独立分区镜像，开发时可用 `make flash-app-stlink` 仅快速重刷 App）
 - `build/bootloader/c3m1_bootloader.{elf,map}` 与 `build/app/c3m1_app.{elf,map}`（带调试符号与内存映射表）
 - `build/fw_version.h`（自动生成）
 
 ### 版本号与短哈希自动注入
 `Makefile` 在每次编译前会自动生成 `build/fw_version.h`（带 `cmp -s` 变更检测，未变化时不触发多余重编）：
-- `FW_VERSION_STR` / `FW_VER_MAJOR` / `FW_VER_MINOR` / `FW_VER_PATCH`：由 `Makefile` 中的 `FW_VERSION`（可通过 `make FW_VERSION=vX.Y.Z` 覆盖）解析，既用于开机画面、菜单底栏、`SYSTEM INFO`（同时展示 Bootloader 与 App 版本）及 `C3AP` / `C3FW` 镜像头，也写入 SD 卡二进制配置 `0:CAYE_CFG/c3m1.cfg` 做固件版本校验。
+- `FW_VERSION_STR` / `FW_VER_MAJOR` / `FW_VER_MINOR` / `FW_VER_PATCH`：由 `Makefile` 中的 `FW_VERSION`（可通过 `make FW_VERSION=vX.Y.Z` 覆盖）解析，既用于开机画面、菜单底栏、`CAMERA INFO`（同时展示 Bootloader 与 App 版本）及 `C3AP` / `C3FW` 镜像头，也写入 SD 卡二进制配置 `0:CAYE_CFG/c3m1.cfg` 做固件版本校验。
 - `FW_GIT_HASH_STR`：来自 `git rev-parse --short HEAD`；当工作区存在未提交改动时自动追加 `-dirty` 后缀（例如 `cf8b90d-dirty`），便于区分正式构建与本地调试版本。
 
 如需清理全部构建产物：
@@ -106,7 +106,7 @@ make clean
   openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
     -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program c3m1_full_vX.Y.Z.hex verify reset exit"
   ```
-- **后续日常升级（免插线 SD 卡升级）**：下载 `c3m1_app_vX.Y.Z.c3fw` 重命名为 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw`，在相机菜单进入 **`UPDATE FW`** 确认升级（或在开机时按住 **`4X`** 进入 Bootloader 救砖界面按 `SHOT` 刷写）。
+- **后续日常升级（免插线 SD 卡升级）**：下载 `c3m1_app_vX.Y.Z.c3fw` 重命名为 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw`，在相机菜单进入 **`FIRMWARE UPDATE`** 确认升级（或在开机时按住 **`4X`** 进入 Bootloader 救砖界面按 `SHOT` 刷写）。
 - **STM32CubeProgrammer / J-Flash**：接口选择 **SWD**，Reset Mode 选择 **Software system reset**，烧录 `c3m1_full_vX.Y.Z.hex`（或 `c3m1_full_vX.Y.Z.bin` 指定起始地址 `0x08000000`）。
 
 ### 使用 ST-Link V2（源码构建后推荐）
@@ -162,7 +162,7 @@ python3 scripts/c3m1_swd.py get /CAYE_CFG/c3m1.cfg
 python3 scripts/c3m1_swd.py pull /CAYE_CAM/20261129 ./photos --range 1268-1272
 python3 scripts/c3m1_swd.py pull -r /CAYE_CAM ./photos --skip-existing
 
-# 向相机 SD 卡上传文件，或一键推送 .c3fw 固件包供菜单 UPDATE FW 免读卡器升级
+# 向相机 SD 卡上传文件，或一键推送 .c3fw 固件包供菜单 FIRMWARE UPDATE 免读卡器升级
 python3 scripts/c3m1_swd.py put ./local_file.bin /CAYE_FW/local_file.bin
 python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw
 

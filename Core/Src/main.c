@@ -8944,7 +8944,7 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
     {
         if (pkg.min_bl_abi_major != C3M1_BL->abi_major || pkg.min_bl_abi_minor > C3M1_BL->abi_minor)
         {
-            err_sub = "BOOTLOADER ABI TOO OLD";
+            err_sub = "BOOTLOADER TOO OLD";
         }
         else if (pkg.payload_size >= (C3M1_APP_HDR_OFFSET + sizeof(c3m1_app_hdr_t)) &&
                  pkg.payload_size <= C3M1_FLASH_APP_SIZE &&
@@ -8957,7 +8957,7 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
 
     if (!hdr_ok)
     {
-        fw_upd_draw_msg_box("INVALID .C3FW PKG", err_sub, "RE-DOWNLOAD & COPY AGAIN", RED);
+        fw_upd_draw_msg_box("INVALID FW FILE", err_sub, "RE-DOWNLOAD & COPY AGAIN", RED);
         delay_ms(1700);
         *last_act_tick = HAL_GetTick();
         return;
@@ -8999,7 +8999,7 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
 
     lcd_draw_hline(12U, 122U, 296U, 0x4208U);
     lcd_show_string(14U, 134U, 296U, 16U, 16U, "DO NOT POWER OFF!", YELLOW);
-    lcd_show_string(14U, 158U, 296U, 12U, 12U, "ShutterCount & SD photos are preserved.", GRAY);
+    lcd_show_string(14U, 158U, 296U, 12U, 12U, "Shutter count & photos are preserved.", GRAY);
 
     lcd_fill(0U, 218U, 319U, 239U, BLACK);
     lcd_draw_hline(0U, 218U, 320U, 0x4208U);
@@ -9308,7 +9308,7 @@ int main(void)
                         }
                         else
                         {
-                            osd_show_toast("SD MOUNT FAIL!", RED, TOAST_DURATION_MS);
+                            osd_show_toast("CARD ERROR!", RED, TOAST_DURATION_MS);
                         }
                     }
                 }

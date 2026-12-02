@@ -5176,7 +5176,7 @@ static void pb_draw_delete_modal(const pb_entry_t *e, uint8_t confirm_yes)
         lcd_show_string(201U, 124U, 40U, 16U, 16U, "YES", WHITE);
     }
     g_back_color = BLACK;
-    lcd_show_string(82U, 150U, 180U, 12U, 12U, "DIAL:SEL  SHOT:OK  ASA:ESC", GRAY);
+    lcd_show_string(79U, 150U, 180U, 12U, 12U, "DIAL:SEL  SHOT:OK  ASA:BACK", GRAY);
 }
 
 /* Returns 1 if entire photo entry was deleted, 0 if cancelled / partial / failed */

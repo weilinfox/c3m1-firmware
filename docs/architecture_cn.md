@@ -42,10 +42,10 @@
 - **下次刷新前最大延迟**：$`L_{\max} = L_{\min} + T_{\text{period}}`$
 - **画面中心平均监看延迟**：$`L_{\text{avg}} = L_{\min} + T_{\text{period}} / 2`$（叠加 ST7789V3 自身 60 Hz 面板刷新平均约 `+8 ms`）
 
-| 取景模式 | 单帧绘制耗时 $`T_{\text{paint}}`$ | 帧周期 $`T_{\text{period}}`$ / 实测帧率（含非 0 `LENS VIG`） | 中心刷新延迟 $`L_{\min} \sim L_{\max}`$（均值，不含面板 ~8 ms） |
+| 取景模式 | 单帧绘制耗时 $`T_{\text{paint}}`$ | 帧周期 $`T_{\text{period}}`$ / 实测帧率（含非 0 `VIGNETTE COMP`） | 中心刷新延迟 $`L_{\min} \sim L_{\max}`$（均值，不含面板 ~8 ms） |
 | :--- | :---: | :---: | :---: |
-| **`1X`（`INCAM DISTORT = OFF`）** | `~49–60 ms` | `88.9–111.1 ms` / **`9–11 fps`** | `~42 ~ 135 ms`（均值 `~88 ms`） |
-| **`1X`（`INCAM DISTORT = ON`）** | `~65–76 ms` | `88.9–111.1 ms` / **`9–10 fps`**（优化前 `8 fps`） | `~45 ~ 140 ms`（均值 `~92 ms`） |
+| **`1X`（`IN-CAM DISTORT = OFF`）** | `~49–60 ms` | `88.9–111.1 ms` / **`9–11 fps`** | `~42 ~ 135 ms`（均值 `~88 ms`） |
+| **`1X`（`IN-CAM DISTORT = ON`）** | `~65–76 ms` | `88.9–111.1 ms` / **`9–10 fps`**（优化前 `8 fps`） | `~45 ~ 140 ms`（均值 `~92 ms`） |
 | **`4X`（原生 `1:1` 中心放大）** | `~86–94 ms` | `111.1–122.2 ms` / **`8–9 fps`**（优化前 `7 fps`） | `~55 ~ 160 ms`（均值 `~105 ms`） |
 
 #### (2) 快门延迟分解（按键物理触发 → 成片中心曝光）
@@ -62,7 +62,7 @@
 
 #### (3) 推荐工作流：4X 对焦 → 1X 监看拍摄
 - **对焦阶段用 `4X`**：跳过上下各 120 行、原生 `1:1` 像素无抽行显示并叠加高灵敏度 2D 峰值，手动拧镜头的合焦判定最精准。
-- **监看与抓拍阶段切回 `1X`（`INCAM DISTORT = OFF`）**：短按 `4X` 零 SCCB 写入瞬时切回 `1X`，视野完整、刷新更快且快门截断响应最快（`<= 2 ms`），最适合抓拍移动物体与决定性瞬间。
+- **监看与抓拍阶段切回 `1X`（`IN-CAM DISTORT = OFF`）**：短按 `4X` 零 SCCB 写入瞬时切回 `1X`，视野完整、刷新更快且快门截断响应最快（`<= 2 ms`），最适合抓拍移动物体与决定性瞬间。
 
 ---
 
@@ -73,7 +73,7 @@
 | :--- | :--- | :--- | :--- |
 | `0..8` | `1/8000 ~ 1/50` | `CLKRC=0x00`（45 fps，`DM_LN=0`），**精确拍照曝光** | **极限零时滞（`-10 ~ +33 ms`，均值 `~12–15 ms`）**：不写传感器、前沿触发、2–3 ms 截断刷屏，直接锁存并回显同一 FIFO 帧后写卡 |
 | `9..14` | `1/25, 1/8, 1/4, 1/2, 1s, 2s` | `CLKRC=0x00`，`DM_LN=0`、`AEC=500`（45 fps 传感器 → 全档位保持与常规快门一致的取景帧率），由硬件 `GAIN`（最高 31×）+ 数字 LUT（最高 4×）补偿预览亮度 | VSYNC 边界原子切入 `CLKRC=0x01`（`11,480 行/秒`）+ 真实 `DM_LN/AEC` + 用户低 ISO（无软复位；`1/8..2s` 居中显示 `EXPOSING...`），曝光 1 帧后在 VBLANK 提前锁帧、回显同一锁存帧写卡并同步切回 `CLKRC=0x00` 预览 |
-| `15` | `AUTO` | `CLKRC=0x00`，4 段抗频闪 P 曲线软件闭环 AE（`1..459` 行常规快门，或按 `MIN AUTO SHT` 扩展慢门），底栏显示 `SA:1/xxx` | 常规快门下同 `0..8` **极限零时滞（`-10 ~ +33 ms`）**；暗场慢于 `1/50` 时自动走单帧原子慢门 |
+| `15` | `AUTO` | `CLKRC=0x00`，4 段抗频闪 P 曲线软件闭环 AE（`1..459` 行常规快门，或按 `MIN AUTO SHUTTER` 扩展慢门），底栏显示 `SA:1/xxx` | 常规快门下同 `0..8` **极限零时滞（`-10 ~ +33 ms`）**；暗场慢于 `1/50` 时自动走单帧原子慢门 |
 
 > **为什么慢门 `10..14` 拍照切 `CLKRC=0x01`？**  
 > 在 `COM4=0xC1, CLKRC=0x00`（实测 30,612 行/秒）下，`2s` 需要 ~61,224 行，接近 16-bit `AECH/AEC` 与 `DM_LNH/DM_LNL` 上限；拍照瞬间将 `CLKRC` 切至 `0x01`（15,306 行/秒，保持 `COM4=0xC1` 不断锁 PLL），`2s = 30,612` 行安全落在 16-bit 范围内；又因 VSYNC_B 后有效 480 行仅需 ~31 ms 即写完进 AL422B（随后进入 `HREF=0` 的长 VBLANK），固件在 `65 ms` 处提前关闭 `WEN` 锁死帧并切回高速预览，使长曝总等待耗时仅为 `1× 快门时间 + ~0.18s`。
@@ -118,7 +118,7 @@
   3. 解除 `diskio.c` 中旧版 `disk.is_initialized[]` 静态缓存锁死，`BSP_SD_Init()` 复用 `MX_SDIO_SD_Init()` 状态，确保 FAT32 / exFAT 卡热插拔互换无残留。
 - **4-bit SDIO `DMA2_Channel4` 24 MHz 高速驱动（`Core/Src/sdio.c`、`4b6d48c` 及后续 HAL 竞态加固）**：
   1. **绕开 STM32F103 四大硬件/HAL 坑**：关闭存在 ES0340 §2.8.1 时钟毛刺勘误的 `SDIO_HARDWARE_FLOW_CONTROL_DISABLE`（原轮询模式 + HWFC 在 18 MHz 下即会在 SDHC/SDXC 全卡触发 `DCRCFAIL`/`TXUNDERR`），改用空闲的 `DMA2_Channel4`（与 LCD `DMA1_Channel1` 零冲突）；采用**同抢占、不同子优先级** `SDIO_IRQn (1,0)` / `DMA2_Channel4_5_IRQn (1,1)`（同挂起时优先响应 SDIO，同时彻底杜绝 `SDIO_IRQn` 抢占 DMA ISR 中 `CMD12` 导致 `SDMMC_GetCmdResp1` 重入卡死）；在每次 DMA 启停前显式 `__HAL_DMA_DISABLE(&hdma_sdio)` 绕过 `HAL_DMA_IRQHandler()` 保留 `DMA_CCR_EN=1` 导致写方向切换被硬件忽略的缺陷；在 `sdio_irq_handler()`、`SD_DMAReceiveCplt()` 与 TX 末态补齐末块 `DCRCFAIL`/`DATAEND` 错误优先锁存与 `RXACT` 校验，并保留 512 B 4 字节对齐中转缓冲（`s_sd_io_buf[4096]` 4 字节对齐零拷贝）。
-  2. **四级自动探底降频与屏显**：`MX_SDIO_SD_Init()` 按 **`24.0 MHz (0x01) → 18.0 MHz (0x02) → 12.0 MHz (0x04) → 9.0 MHz (0x06)`** 顺序执行双次多块 `CMD18` DMA 读取 + FNV-1a 校验，兼顾 SD 默认模式 25 MHz 规范内最高速与老卡兼容性，并在 `SYSTEM INFO` 的 `SD BUS` 行实时显示当前速率与 `(FB)` 回退状态。
+  2. **四级自动探底降频与屏显**：`MX_SDIO_SD_Init()` 按 **`24.0 MHz (0x01) → 18.0 MHz (0x02) → 12.0 MHz (0x04) → 9.0 MHz (0x06)`** 顺序执行双次多块 `CMD18` DMA 读取 + FNV-1a 校验，兼顾 SD 默认模式 25 MHz 规范内最高速与老卡兼容性，并在 `CAMERA INFO` 的 `SD BUS` 行实时显示当前速率与 `(FB)` 回退状态。
   3. **三卡实机多频段压测数据**（屏幕压测固件留档于独立提交 `ea5c62c`、`5ea5156` 已回退以保生产固件纯净，日后复测可直接 `git cherry-pick ea5c62c`；测试项为 256 KB×2 裸读校验 + 256 KB FatFs 读写逐字节校验 + 16 KB 非对齐 `buf+1` 校验，免重启热插拔各卡 3~4 轮 100% PASS）：
 
 | 存储卡 | `9.0 MHz` (裸读 / 写 / 读) | `12.0 MHz` | `14.4 MHz` | `18.0 MHz` | **`24.0 MHz` (`div=1`)** | 24M vs 9M 提速 |
@@ -163,7 +163,7 @@
      - **6.19V 升压再线性降压的倍率放大与真机实测对照**：按器件手册最坏标称静态电流累加（`3.3V/2.8V` 侧 `16 ~ 32 mA` 经 `MT3608L` 折算电池端约 `35 ~ 65 mA`、理论待机 `15 ~ 25 小时`）；而在 `v0.1.16+` 落地两阶段 `500 kHz / 20 Hz` 深度休眠 + 休眠关 SD（`CMD0/DeInit`）+ 关 OV7725 6× PLL 后，**通宵实机实测**（休眠轻载读数 `02:47 3.99V (93%) → 09:00 3.92V (86%)`，`6.22 h` 仅掉电 **`~7%`**，约 **`1.13% / h`**、折合电池端实际底流仅 **`~11–18 mA`**，满电理论待机约 **`3 ~ 3.5 天`**，详见 [ov7725_experiments.md §5.4](./ov7725_experiments_cn.md)），日常出门或隔夜待机已完全实用，但多日存放与充电仍不可替代拨断物理开关 `SW4`。
   4. **`Standby` 待机模式不可用**：STM32F103 的 `PA0-WKUP` 原理图悬空未接（电池分压 `ADC` 接在 `PA1`），且无外部 32.768 kHz 晶振，无法用按键唤醒 `Standby` 模式；而 4 枚顶板按键均接在独立 `GPIOF` 引脚上，可通过轮询或 `EXTI` 唤醒。
 - **固件 `AUTO SLEEP`、两阶段深度休眠与休眠关 SD 策略**：
-  - 菜单 `AUTO SLEEP` 提供 **`5M / 10M（默认）/ 15M / 20M / 25M / OFF`** 6 档无操作自动休眠；取景时**长按 `ASA (KEYISO)` ≥ 600 ms** 也可随时手动进入休眠。
+  - 菜单 `AUTO SLEEP` 提供 **`5 MIN / 10 MIN（默认）/ 15 MIN / 20 MIN / 25 MIN / OFF`** 6 档无操作自动休眠；取景时**长按 `ASA (KEYISO)` ≥ 600 ms** 也可随时手动进入休眠。
   - **进休眠彻底断 SD 与全量时钟/引脚门控**：进入休眠前先将最新运行时间与配置落盘，随后立即 `f_mount(NULL, "0:", 0)` + 发送 `CMD0 (GO_IDLE_STATE)` 使 SD 卡退入最低功耗 Idle + `MX_SDIO_SD_DeInit()`（关 `SDIO`/`DMA2` 时钟并将 `PC8..12/PD2` 置为 `GPIO_MODE_ANALOG` 零漏电），**休眠期间不再做任何 SD 热插拔轮询**；同时关背光、`ST7789 SLPIN`、`OV7725` 关 6× PLL（`COM4=0x01`）+ 软休眠（`COM2=0x11`）、停放 `PG1..8`/`PF6..9`/`PA8` 至 `GPIO_MODE_ANALOG`、门控关闭 `FSMC`/`DMA1`/`ADC1`/`USART1`/`AFIO` 及 `GPIOA/B/C/E/G` 时钟（仅保留 `GPIOD`/`GPIOF`/`TIM6`/`PWR`，按 RM0008 §3.3.3 保持 Flash 预取开启）。
   - **两阶段自适应休眠（兼顾前 5 分钟呼吸灯仪式感与长时极致省电）**：
     1. **阶段 1（浅休眠，前 5 分钟 `0..300 s`）**：`HCLK = 1.0 MHz (HSI/8)`、`TIM6` `250 µs` 节拍驱动 100 Hz Gamma 2.0 平滑呼吸灯（3.0 s 周期）；
@@ -180,7 +180,7 @@
   - **四档电压阈值（仅真实电池 `≥ 2.00V` 生效，避免纯 ST-Link 供电误触发）**：
     - `< 3.52V`：底栏电量变黄预警（`~25%`）；
     - `< 3.45V`：底栏电量变红警告（`~16%`）；
-    - `< 3.25V`：锁定全部 SD 卡写入（禁止拍照存卡、回看删片、格式化与写配置），菜单保存受阻时底栏明确显示红色 **`LOW BAT`** 而非 `SD ERR`；
+    - `< 3.25V`：锁定全部 SD 卡写入（禁止拍照存卡、回看删片、格式化与写配置），菜单保存受阻时底栏明确显示红色 **`LOW BAT`** 而非 `CARD ERR`；
     - `< 3.20V`（`camera_enter_low_bat_sleep()`，及阶段 2 深度休眠每 60 s 巡检轻载 `< 3.30V` 静默切入）：在**开机 LCD 初始化后（跳过开机动画与 SD 挂载）、取景运行连续 2 次 2 s 采样、普通休眠 `ASA` 唤醒复检**三处弹出 **15 s** 红色提示框明确说明正在休眠而非断电（`LOW BATTERY! / x.xxV - SLEEPING (NOT OFF) / SWITCH OFF TO CHARGE / LED BLINK = POWER STILL ON`），并在阶段 2 深度休眠整夜掉电至 `< 3.30V` 时静默无缝切入；全路径先关闭 SD（`CMD0` + `DeInit` + `ANALOG`）与非必要外设/GPIO 时钟，进入 **`500 kHz (HSI/16)` + `TIM6 20.000 Hz`（`PSC=499, ARR=49`，`0.0 ppm`）** 的 SWD 安全 `__WFI()` 超低功耗休眠：
       1. 息屏期间以 `LED1` 每 3.00 s 短双闪（`50ms ON / 100ms OFF / 50ms ON`，占空比 `3.3%`）区别于阶段 1 呼吸灯与阶段 2 每 4 s 单闪，同时每 20 拍精准调用 `c3m1_clock_advance_sec(1)` **保持软件时钟持续走时**（期间 0 SD 轮询，唤醒时统一 `sd_try_mount()` 刷新）；
       2. 每 3.00 s 在灯灭间隙暂停 `TIM6` 并调用 `adc_battery_sample_hsi8_mv()`（临时切 `HPRE=DIV1 / 8 MHz` 使 `ADCCLK = 4 MHz`，单次仅耗时 `~1.1 ms`、`0.037%` 占空比，不启 HSE/PLL、采完即关 ADC1 并还原 `500 kHz`）巡检轻载电量；一旦检测到轻载电量恢复至 **`≥ 25%`**（约 `3.56V`，对齐低电插电重启实测 `3.53/3.57V`）并连续 2 次（6 s）确认，即保持息屏 `500 kHz` 停放态**零闪烁无缝交接回阶段 2 深度休眠**（每 4 s 单闪，恢复 `ASA` 唤醒与 3 s 电量速览，零递归调用栈，支持开机态、运行态与深度休眠全部入口）；
@@ -188,7 +188,7 @@
 
 ### 3.11 机内 12-bit / 14-bit / 16-bit HDR 包围合成与 OV7725 时序要点
 - **恒定 ISO、纯快门包围策略（不强限 ISO）**：
-  - `HDR MERGE`（`12B 2F`：`-1/+1 EV`，`14B 3F`：`-2/0/+2 EV`，`16B 4F`：`-3/-1/+1/+3 EV`，相邻帧恒定 2.0 EV / 4× 重叠，最高 64× 动态范围跨度填满 16-bit `WhiteLevel ≈ 64,576`）在整组拍摄中**锁定同一 `GAIN` 寄存器（ISO 不变）**，仅通过 `AEC / AECH` 与 `DM_LN / CLKRC` 调节积分行数实现曝光步进。
+  - `HDR MODE`（`12B 2F`：`-1/+1 EV`，`14B 3F`：`-2/0/+2 EV`，`16B 4F`：`-3/-1/+1/+3 EV`，相邻帧恒定 2.0 EV / 4× 重叠，最高 64× 动态范围跨度填满 16-bit `WhiteLevel ≈ 64,576`）在整组拍摄中**锁定同一 `GAIN` 寄存器（ISO 不变）**，仅通过 `AEC / AECH` 与 `DM_LN / CLKRC` 调节积分行数实现曝光步进。
   - 因此即便 EV 0 已经处于 `ISO 3200`（`GAIN=0xFF`），`+1 EV` / `+2 EV` 长帧依然靠延长快门完成，**不存在“超过 ISO 3200 无法处理”的增益溢位问题**；唯一硬边界为快门极限（最短 `1` 行 = `1/23000s`，最长 `45,918` 行 = `2.0s`），触及时固件自动平移钳位，确保各分帧曝光严格递增无重复。
   - 固件刻意**不对 HDR 模式强加 ISO 上限**，以保持“除按下快门后执行流程不同外，其余操控与测光语义与普通拍照完全一致”。不过，OV7725 在 `ISO 1600/3200` 下模拟增益本身会抬高暗电流黑电平并压缩约 3–4 EV 有效动态范围，且 `AUTO 快门 + AUTO ISO` 的 P 曲线默认按手持防抖设计（暗场优先在 `1/50s` 上拉高 ISO）；因此**三脚架 HDR 拍摄时建议手动切至 `ISO 100` 或 `ISO 200`**，用更长快门换取最佳信噪比与色彩纯度。
 - **已验证并根除的两项 OV7725 硬件时序陷阱**：
@@ -199,14 +199,14 @@
   - **实拍动态范围验证（`ISO 100`，详见 [ov7725_experiments.md](./ov7725_experiments_cn.md) 实验三）**：在 `1/100s` 同场景实拍中，有效动态范围从单帧 10-bit 的 **`9.32 EV`** 逐级提升至 `12B 2F` **`11.16~11.47 EV`**、`14B 3F` **`12.69~13.15 EV`**、`16B 4F` **`14.13~14.60 EV`**（`16B 4F` 较 `14B 3F` 实测再增 **`+1.21~+1.45 EV`**，高光实得 `+0.96 EV` 可将 `1/50s` 压测下 `0.88%` 过曝灯条拉回至 `0.00%`，暗部在散粒噪声区再增 `+2.2~+3.6 dB`）。
 
 ### 3.12 JSR 超分连拍模式（`JSR BURST` + 匹配黑场 + 满阱容量参考）
-为方便三脚架拍摄多帧同曝光 RAW 序列并直接导入 **Jiangtherapee-Super-Resolution-World-Best（JSR）** 进行多帧超分重建与降噪，固件新增纯运行态挥发选项 `JSR BURST`（`OFF / 7F / 14F / 30F`，位于菜单 `HDR MERGE` 正下方，不写入 `c3m1.cfg`，开机复位 `OFF`，零新增 `.bss` RAM）：
-- **与 `HDR MERGE` 正交组合 & 快门计数规则**：
+为方便三脚架拍摄多帧同曝光 RAW 序列并直接导入 **Jiangtherapee-Super-Resolution-World-Best（JSR）** 进行多帧超分重建与降噪，固件新增纯运行态挥发选项 `JSR BURST`（`OFF / 7F / 14F / 30F`，位于菜单 `HDR MODE` 正下方，不写入 `c3m1.cfg`，开机复位 `OFF`，零新增 `.bss` RAM）：
+- **与 `HDR MODE` 正交组合 & 快门计数规则**：
   - `JSR BURST` + `HDR = OFF`：锁定首帧曝光行、增益与白平衡，连续零 SCCB 抖动采集 `7 / 14 / 30` 张 10-bit 线性化 DNG（左上角显示 `JSR7 / JSR14 / JSR30`），每张实际曝光快门计数 `+1`（连同黑场共 `N + 1` 次）。
   - `JSR BURST` + `HDR = 12B 2F / 14B 3F / 16B 4F`：连续拍摄 `7 / 14 / 30` 张机内流式合成的 12/14/16-bit 线性 HDR DNG（左上角显示 `H12x7 / H14x14 / H16x30`）；**首帧标定并锁定整组 `ratio_q8`、`WhiteLevel`、`BaselineExposure`**，后续全部亮帧与黑场完全复用同一套标定系数以消除帧间亮度微抖；快门计数与独立 HDR 一致，按实际物理曝光次数累计（每组 HDR `+nf`，连同黑场共 `(N + 1) × nf` 次）。
-- **目录与文件命名、黑场提示及后置删单帧开关（`DEL HDR BRK`）**：
+- **目录与文件命名、黑场提示及后置删单帧开关（`DELETE HDR SOURCE`）**：
   - 子目录以本次连拍第一张照片编号加张数后缀命名：`0:CAYE_CAM/YYYYMMDD/CDIxxxxx_7`（或 `_14` / `_30`）；`playback.c` 自动识别此类 JSR 子目录并将整组折叠为 1 条回看条目，默认选取首张代表亮帧（`CDIxxxxx.dng` 或 `CDIxxxxx_hdr.dng`）渲染 1X / CLIP / INFO / 1:1 放大，在底栏与 `INFO` 页以品红色标注具体拍摄类型（`JSR 7F/14F/30F` 或 `J7/J14/J30 H12/H14/H16`），`INFO` 页汇总目录内实际亮帧数、黑场完整性及整组体积，删除时二次确认整组清理目录。
   - 目录内文件命名与普通 / HDR 模式完全一致：10-bit 模式亮帧为 `CDIxxxxx.dng`，黑场为 `CDIyyyyy_dark.dng`；HDR 模式亮帧为 `CDIxxxxx_0.._(nf-1).dng` + `CDIxxxxx_hdr.dng`，黑场为 `CDIyyyyy_0.._(nf-1).dng` + `CDIyyyyy_dark.dng`。
-  - 拍摄流程：按快门 → 3 秒脚架自拍倒计时（`JSR DELAY 3s..1s`，可按 `ASA/4X/扳手` 取消）→ 连续拍完 `N` 张亮帧（中途帧间按 `ASA` 可安全中止并保留已存帧）→ 弹出全屏醒目提示 **`JSR DARK FRAME / COVER LENS COMPLETELY`**，提醒用户**完全遮挡镜头**后按 `SHOT` 拍摄最后一张黑场 `CDIyyyyy_dark.dng`（也可按 `ASA` 跳过）→ 若菜单 `DEL HDR BRK`（位于 `PB SKIP BRK` 下方，`c3m1.cfg` schema v12，默认 `OFF`）开启，则在**全部亮帧与黑场拍完并合成完毕后**统一删除所有 `_0.._(nf-1)` 包围单帧（独立 `HDR MERGE` 模式亦同步受此开关控制），最后恢复取景并一次写 Flash 更新 `ShutterCount`。
+  - 拍摄流程：按快门 → 3 秒脚架自拍倒计时（`JSR DELAY 3s..1s`，可按 `ASA/4X/扳手` 取消）→ 连续拍完 `N` 张亮帧（中途帧间按 `ASA` 可安全中止并保留已存帧）→ 弹出全屏醒目提示 **`JSR DARK FRAME / COVER LENS COMPLETELY`**，提醒用户**完全遮挡镜头**后按 `SHOT` 拍摄最后一张黑场 `CDIyyyyy_dark.dng`（也可按 `ASA` 跳过）→ 若菜单 `DELETE HDR SOURCE`（位于 `HIDE HDR SOURCE` 下方，`c3m1.cfg` schema v12，默认 `OFF`）开启，则在**全部亮帧与黑场拍完并合成完毕后**统一删除所有 `_0.._(nf-1)` 包围单帧（独立 `HDR MODE` 模式亦同步受此开关控制），最后恢复取景并一次写 Flash 更新 `ShutterCount`。
 - **JSR 满阱容量（Full Well Capacity, 电子数 $`e^-`$）参数换算与参考表**：
   - **传感器基准**：OmniVision OV7725（`6.0 µm` 像素）数据手册标称阱容 `17,000–26,000 e⁻`；基于 C3M1 实机 `ISO 100` 平滑块光子转移斜率（PTC）实测估算 $`K_{12} \approx 4.5\ e^-/\text{ADU}_{12}`$，有效基准满阱容量 $`\text{FWC}_{\text{ISO 100}} \approx \mathbf{18,000\ e^-}`$（`17,000–20,000 e⁻`）。
   - **随 ISO 变化规律**：模拟增益 $`g = \text{ISO} / 100`$ 使单电子对应的数字输出放大 $`g`$ 倍，ADC 在 $`1/g`$ 物理电子数处提前饱和，故单帧等效满阱容量按增益反比下降：
@@ -234,10 +234,10 @@
 ### 4.1 为什么将配置固化在 SD 卡而非内部 Flash？以及快门计数页磨损均衡
 - 避免频繁切换 ISO / 调整菜单反复擦写 STM32F103 单 Bank 内部 Flash（页擦除会阻塞中断 20~40 ms 且存在擦写寿命限制），内部 Flash 仅保留位于最后 64 KB 保留区起点的 `0x08070000` 快门计数页（链接脚本 `STM32F103ZETX_FLASH.ld` 硬锁固件上限 `448 KB = 0x08000000..0x0806FFFF` 防止越界覆写）。
 - **快门计数页自动识别与 1,022 槽磨损均衡（`Drivers/BSP/STMFLASH/stmflash.{h,c}`）**：
-  - 单页 `2 KB`（1,024 半字）支持 **`STOCK`**（原厂单槽：`slot[0]` 存计数值、`slot[1..1023] = 0xFFFF`）与 **`WEAR-LVL`**（`slot[0..1021]` 顺序追加写 + 页尾 `slot[1022..1023] = 0x574C / 0x4333` `"C3WL"` 魔数，写满 1,022 次才擦 1 次页，寿命 > 1,000 万次）两种格式；开机与写盘自动通过页尾魔数判别，并通过菜单 `FORMAT SD` 下方的 **`COUNTER FMT`** 开关热切换（低电 `<3.25V` 拦截）。
+  - 单页 `2 KB`（1,024 半字）支持 **`STOCK`**（原厂单槽：`slot[0]` 存计数值、`slot[1..1023] = 0xFFFF`）与 **`WEAR-LVL`**（`slot[0..1021]` 顺序追加写 + 页尾 `slot[1022..1023] = 0x574C / 0x4333` `"C3WL"` 魔数，写满 1,022 次才擦 1 次页，寿命 > 1,000 万次）两种格式；开机与写盘自动通过页尾魔数判别，并通过菜单 `FORMAT SD` 下方的 **`COUNTER FORMAT`** 开关热切换（低电 `<3.25V` 拦截）。
   - **`STOCK → WEAR-LVL` 零擦除原地升级**：检测到 `slot[1..1023]` 全 `0xFFFF` 时直接补写页尾 `"C3WL"` 魔数（0 擦除、无断电窗口）；**`WEAR-LVL → STOCK` 降级**：擦页后仅写 `slot[0] = 最新计数`，与原厂格式 100% 字节一致。
   - **翻页防掉电顺序与 2 KB `.bss` 回收**：满槽擦除后严格先写 `slot[0]`、最后写 `magic_lo / magic_hi`（写魔数前掉电仍可按 `STOCK` 无损读回 `slot[0]`）；全路径校验 `HAL_FLASH_*` 返回值并立即回读比对，保留 `0xFFFF` 作空槽哨兵（`shutter_count_add()` 将有效计数回绕至 `1..65534`）；彻底移除原厂 `g_flashbuf[1024]`，永久回收 **`2,048 B` `.bss`**。
-- **坏卡/无卡分级菜单访问**：插卡但未格式化或文件系统损坏时仍允许进菜单（底栏提示 `BAD SD`）并执行 `FORMAT SD` 救卡；无 SD 卡时亦允许进菜单查看 `SYSTEM INFO`、切换片内 Flash `COUNTER FMT` 及临时调节参数（底栏提示 `NO SD`、确认时显示 `RAM ONLY` 不触碰 FatFs）；若在菜单打开期间热拔已插入的 SD 卡，菜单会立即检测到 `SDOK` 变化并安全退出、卸载文件系统。
+- **坏卡/无卡分级菜单访问**：插卡但未格式化或文件系统损坏时仍允许进菜单（底栏提示 `CARD ERR`）并执行 `FORMAT SD` 救卡；无 SD 卡时亦允许进菜单查看 `CAMERA INFO`、切换片内 Flash `COUNTER FORMAT` 及临时调节参数（底栏提示 `NO SD`、确认时显示 `UNSAVED` 不触碰 FatFs）；若在菜单打开期间热拔已插入的 SD 卡，菜单会立即检测到 `SDOK` 变化并安全退出、卸载文件系统。
 
 ### 4.2 52 字节二进制配置文件格式（schema v20）与无损迁移
 配置结构 `c3m1_cfg_t`（`Core/Inc/c3m1_cfg.h`，`_Static_assert(sizeof == 52)`）保存在 `0:CAYE_CFG/c3m1.cfg`：
@@ -249,34 +249,34 @@
 
 ### 4.3 菜单交互、机内格式化与版本哈希注入
 - **按键解耦**：`KEY4X (PF3)` 采用“松手触发短按（切换 1X/4X 放大）、按住 ≥ 600 ms 触发长按（进入菜单）”；`KEYISO (PF1)` 采用“松手触发短按（切换 ISO / 菜单返回 / 休眠唤醒）、按住 ≥ 600 ms 触发长按（手动休眠并保存时间）”；退出菜单时等待顶板按键全部释放再调用 `key_init_state()`，防止按 `SHOT` 选 `EXIT MENU` 后误触发快门。
-- **可配置 4 段 P 曲线**：菜单中的 `MAX AUTO ISO`、`MIN AUTO SHT`、`ANTI-FLICKER` 直接驱动软件 AE 闭环（`50HZ` 折点 `1/100↔1/50`，`60HZ` 折点 `1/120↔1/60`，`OFF` 直连）；当 `MIN AUTO SHT` 允许慢于 `1/50s`（如 `1/25 / 1/15 / 1/8`）且暗光下 ISO 已顶至上限后，P 曲线进入第 4 段继续放慢快门（预览仍保 45 fps / 15F，拍照自动走慢门单帧原子曝光路径）。
+- **可配置 4 段 P 曲线**：菜单中的 `MAX AUTO ISO`、`MIN AUTO SHUTTER`、`ANTI-FLICKER` 直接驱动软件 AE 闭环（`50HZ` 折点 `1/100↔1/50`，`60HZ` 折点 `1/120↔1/60`，`OFF` 直连）；当 `MIN AUTO SHUTTER` 允许慢于 `1/50s`（如 `1/25 / 1/15 / 1/8`）且暗光下 ISO 已顶至上限后，P 曲线进入第 4 段继续放慢快门（预览仍保 45 fps / 15F，拍照自动走慢门单帧原子曝光路径）。
 - **零额外 RAM 机内格式化（`FORMAT SD`）**：开启 `FF_USE_MKFS = 1` 并修复 `sd_diskio.c` 中 `GET_BLOCK_SIZE` 返回值（`1` 扇区而非旧版 `512` 字节）；`f_mkfs()` 复用 DNG 写盘静态缓冲 `s_sd_io_buf[4096]`（零额外 SRAM 开销），使用 `FM_ANY` 自动按卡容量格式化为 FAT32（≤32 GB）或 exFAT（≥64 GB），格式化前检查 `>= 3.25V` 与二次确认，完成后自动重挂并重建 `CAYE_CAM` 与 `CAYE_CFG/c3m1.cfg`。
-- **构建期自动版本与短哈希**：`Makefile` 在编译前自动生成 `build/fw_version.h`（带 `cmp -s` 变更检测避免无意义全量重编），定义 `FW_VERSION_STR` 与 `FW_GIT_HASH_STR`（工作区有改动时自动追加 `-dirty`），显示于开机动画、菜单底栏及 `SYSTEM INFO` 页面。
+- **构建期自动版本与短哈希**：`Makefile` 在编译前自动生成 `build/fw_version.h`（带 `cmp -s` 变更检测避免无意义全量重编），定义 `FW_VERSION_STR` 与 `FW_GIT_HASH_STR`（工作区有改动时自动追加 `-dirty`），显示于开机动画、菜单底栏及 `CAMERA INFO` 页面。
 
 ### 4.4 零闪烁取景叠加层（迷你直方图、常驻峰值对焦、三分构图线）
 三项取景辅助全部在 `ov7725_camera_refresh()` 的 DMA 行缓冲（`s_line_buf`）内联合成，**单次 DMA 发送完成、零闪烁、总静态开销仅 512 B SRAM**：
 - **64 档实时迷你直方图（`HISTOGRAM` 菜单可开关）**：在 `1/4` 抽样行叠加统计之前（峰值对焦修改像素之前）按 `0.25R + 0.5G + 0.25B` 归入 64 档 sRGB 亮度桶（`128 B`），帧末归一化为 `0..22 px` 柱高（`64 B`）；下一帧在 `y = 192..217`（严格对齐 1X 双行偶奇边界）右下角直接内联渲染 `66×26 px` 暗底直方图与 1/4 刻度线，高光截断 >2% 时右侧边框与高光柱亮红警示。
-- **常驻 2D 峰值对焦（`PEAK COLOR` 菜单选 `RED / YELLOW / WHITE / BLUE`）**：提取解马赛克后 6-bit `G6` 通道（`0..63` sRGB 感知均匀空间），采用水平 1px NMS 细丝 + 对称垂直差分与双行乒乓 `s_peak_g[2][320]` + `s_lut_g6[256]` 零拷贝单遍扫描；使用两张 32 B Flash 亚线性噪声表按增益自适应调整阈值（`1X: 11..18 / 15..22`，`4X: 6..11 / 7..12`，精准匹配 `4X` 滑窗绿均值梯度折半特性并兼顾 `ISO 100–3200` 纯净平场零噪点）；`1X` 开启 U1 抗锯齿时，仅将竖向边缘 NMS 命中镜像到 `y1`（横边保留在 `y0` 维持 1 px 细丝不发粗，竖边连续不断线，背景仍全抗锯齿）。
-- **半透明三分构图线（`GRID 3X3` 菜单可开关）**：在 `1X` 构图模式下于 `x = 106, 213` 与 `y = 79, 159` 处以 2 条整数指令执行 50% 半透明提亮混合，1px 精细不遮挡主体；两条竖线贯通至屏幕最底端 `y = 239` 且先绘制于底栏之下，使其在底栏区被 50% 半透明暗底自然压暗；`4X` 放大对焦时自动隐藏。
+- **常驻 2D 峰值对焦（`PEAKING COLOR` 菜单选 `RED / YELLOW / WHITE / BLUE`）**：提取解马赛克后 6-bit `G6` 通道（`0..63` sRGB 感知均匀空间），采用水平 1px NMS 细丝 + 对称垂直差分与双行乒乓 `s_peak_g[2][320]` + `s_lut_g6[256]` 零拷贝单遍扫描；使用两张 32 B Flash 亚线性噪声表按增益自适应调整阈值（`1X: 11..18 / 15..22`，`4X: 6..11 / 7..12`，精准匹配 `4X` 滑窗绿均值梯度折半特性并兼顾 `ISO 100–3200` 纯净平场零噪点）；`1X` 开启 U1 抗锯齿时，仅将竖向边缘 NMS 命中镜像到 `y1`（横边保留在 `y0` 维持 1 px 细丝不发粗，竖边连续不断线，背景仍全抗锯齿）。
+- **半透明三分构图线（`GRID LINE` 菜单可开关）**：在 `1X` 构图模式下于 `x = 106, 213` 与 `y = 79, 159` 处以 2 条整数指令执行 50% 半透明提亮混合，1px 精细不遮挡主体；两条竖线贯通至屏幕最底端 `y = 239` 且先绘制于底栏之下，使其在底栏区被 50% 半透明暗底自然压暗；`4X` 放大对焦时自动隐藏。
 - **无顶线 50% 半透明底栏（取景与全屏回看统一视觉）**：取景底栏（`vf_overlay_osd_row()`）与全屏回看 1X（`CLEAN`/`CLIP`）/ 4X `ZOOM`（`playback.c` 全路径含 18-bit RGB666 与 RGB565）均覆盖完整 `320×240` 画面并在 `y = 220..239` 内联叠加 **50% 半透明暗底**（无顶部分割横线；1X 抗锯齿同步覆盖底栏 20 px 消除 `y = 220` 交界断层）；回看通过 `c3m1_pb_ctx_t.bar_buf` 复用空闲的 `s_osd_bar_buf[12][160]`（0 B `.bss` 增长，最深调用链含中断 `~5,360 B < 6,144 B` `_Min_Stack_Size`），退出回看立即重建取景底栏。
 
 ### 4.5 DNG 嵌入预览图（`IFD0` + `SubIFD`）、`OpcodeList3` 镜头矫正与流式 VGA JPEG 直出
 - **多 IFD DNG 1.4 布局（`Core/Src/c3m1_dng.c`）**：程序化生成 `2,048 B` 文件头，`IFD0` 承载 `160×120×3` 未压缩校准色彩（或黑白模式下对应影调）RGB 预览图（`57,600 B`，偏移 `0x800`；`ANTI-ALIASING = ON` 时采用 `4×4` 全区域线性光盒式下采样），通过 `SubIFDs (0x014A)` 指向承载完整 `644×480` 10-bit Gamma 压扩 GRBG RAW 的 `SubIFD`（`309,120 B`，含 `LinearizationTable`、动态分通道 `BlackLevel`、`ColorMatrix1`、`ActiveArea`、`NoiseProfile`）。拍照锁帧后分两遍借助 AL422B `/RRST` 读指针复位流式写出，兼顾桌面/手机系统原生缩略图与机内秒开回看。
-- **镜头预设列表（`LENS PROFILE`）、EXIF 元数据（`LENS FOCAL` / `LENS APERTURE`）、DNG 1.4 `OpcodeList3 (0xC74E)` 与全链路机内矫正（标定见 [ov7725_experiments.md 实验 6 / 实验 7](./ov7725_experiments_cn.md)）**：菜单 `MIN AUTO SHT` 下方、`LENS FOCAL` 正上方提供持久化镜头列表 `LENS PROFILE`（默认 `0 = UNKNOWN`；`1 = C3M1 6mm F1.6` 自动填充 `6mm / F1.6 / -0.072 / +1.15`；`2 = C3M1 4mm F2.1` 自动填充 `4mm / F2.1 / 0 / 0`，畸变与暗角待后续标定）：选择已知镜头时自动填充下方 `LENS FOCAL` / `LENS APERTURE` / `LENS DIST` / `LENS VIG`（之后仍允许单独自定义微调），并在 DNG（常规与 HDR）与直出 JPEG 的 `ExifIFD` 写入标准 `LensModel (0xA434)`（如 `"C3M1 6mm F1.6"` / `"C3M1 4mm F2.1"`）；选择 `UNKNOWN` 时保持当前四项配置不变，且 EXIF `LensModel` 留空（不写入）；下方依次提供 `LENS FOCAL`（`lens_focal_mm ∈ {0, 4..500}`，结构体直接存镜头原始标称毫米值，非零时同步写入标准 EXIF `FocalLength (0x920A)` 及按 `9×` 换算的 `FocalLengthIn35mmFilm (0xA405)`）、`LENS APERTURE`（`lens_fnum_x10 ∈ [0, 320]`，步进 `0.1`、范围 `F0..F32.0`，同步写入 `FNumber (0x829D)`）、`LENS DIST`（`-0.200..+0.200`，步进 `0.002`）、`LENS VIG`（`0..+2.50`，步进 `0.05`）、`LENS CENTER`（`CX / CY` `-64..+64 px`，步进 `2 px`，切换预设时保留不覆盖）与 `INCAM DISTORT`（默认 `OFF`）。`LENS DIST` 与 `LENS VIG` 固定以 $`m_0 = 400\text{ px}`$ 为镜头固有基准，与机身装配偏心彻底解耦；任意一项非零时在 SubIFD 写入大端序标准 `OpcodeList3`（先在原始镜头坐标执行 `FixVignetteRadial` ID=3：$`g(r) = 1 + k_0 r^2`$，再执行单平面 `WarpRectilinear` ID=1：$`r_{\text{src}} = r(k_{r0} + k_{r1} r^2)`$，写入归一化光学中心 $`c_x = (320 + \text{CX})/640`$、$`c_y = (240 + \text{CY})/480`$，按 DNG 最远角半径 $`m^2 = (320+|\text{CX}|)^2 + (240+|\text{CY}|)^2`$ 自动换算 $`k_0 = k_{0,400} \cdot m^2/400^2`$ 与 $`k_{r1} = \text{clamp}(k_{r1,400} \cdot m^2/400^2, -0.200, +0.200)`$，并按无黑边最大内接 $`k_{r0} = 1 - k_{r1}(d_{\min}^2/m^2)`$（桶形）或 $`1 - k_{r1}`$（枕形）缩放，JSR 黑场自动跳过，`playback.c` 回看对称解析）：
-  1. **直出 VGA JPEG（`c3m1_jpeg.c`）**：开启 `INCAM DISTORT` 时走 50 行滚动 Bayer 环形缓冲 + 逐 `16×8` MCU `warp_tile_t` 预计算瓦片缓存（`24×14` G + `14×9` R/B，配 32-bit 打包读与共享步长 `r_mm`/`b_mm` 防色溢钳位）+ MCU 四角分段双线性步进 + **白平衡域 Hamilton-Adams 边缘定向 5×5 绿通道引导恒色调重采样**（无削顶 `s_wb_lut[4][256]` + `median4` 色差 + 局部 2×2 同通道 `[min, max]` 防色溢钳位，零 `% 50` 除法，源镜头坐标无削顶线性暗角补偿）；关闭时统一走 `12` 行滑动条带（彩色 4:2:2 `16×8` 与黑白一致）+ Malvar-He-Cutler 5×5 梯度修正解马赛克快路径；
+- **镜头预设列表（`LENS PROFILE`）、EXIF 元数据（`FOCAL LENGTH` / `LENS APERTURE`）、DNG 1.4 `OpcodeList3 (0xC74E)` 与全链路机内矫正（标定见 [ov7725_experiments.md 实验 6 / 实验 7](./ov7725_experiments_cn.md)）**：菜单 `MIN AUTO SHUTTER` 下方、`FOCAL LENGTH` 正上方提供持久化镜头列表 `LENS PROFILE`（默认 `0 = UNKNOWN`；`1 = C3M1 6mm F1.6` 自动填充 `6mm / F1.6 / -0.072 / +1.15`；`2 = C3M1 4mm F2.1` 自动填充 `4mm / F2.1 / 0 / 0`，畸变与暗角待后续标定）：选择已知镜头时自动填充下方 `FOCAL LENGTH` / `LENS APERTURE` / `DISTORTION COMP` / `VIGNETTE COMP`（之后仍允许单独自定义微调），并在 DNG（常规与 HDR）与直出 JPEG 的 `ExifIFD` 写入标准 `LensModel (0xA434)`（如 `"C3M1 6mm F1.6"` / `"C3M1 4mm F2.1"`）；选择 `UNKNOWN` 时保持当前四项配置不变，且 EXIF `LensModel` 留空（不写入）；下方依次提供 `FOCAL LENGTH`（`lens_focal_mm ∈ {0, 4..500}`，结构体直接存镜头原始标称毫米值，非零时同步写入标准 EXIF `FocalLength (0x920A)` 及按 `9×` 换算的 `FocalLengthIn35mmFilm (0xA405)`）、`LENS APERTURE`（`lens_fnum_x10 ∈ [0, 320]`，步进 `0.1`、范围 `F0..F32.0`，同步写入 `FNumber (0x829D)`）、`DISTORTION COMP`（`-0.200..+0.200`，步进 `0.002`）、`VIGNETTE COMP`（`0..+2.50`，步进 `0.05`）、`OPTICAL CENTER`（`CX / CY` `-64..+64 px`，步进 `2 px`，切换预设时保留不覆盖）与 `IN-CAM DISTORT`（默认 `OFF`）。`DISTORTION COMP` 与 `VIGNETTE COMP` 固定以 $`m_0 = 400\text{ px}`$ 为镜头固有基准，与机身装配偏心彻底解耦；任意一项非零时在 SubIFD 写入大端序标准 `OpcodeList3`（先在原始镜头坐标执行 `FixVignetteRadial` ID=3：$`g(r) = 1 + k_0 r^2`$，再执行单平面 `WarpRectilinear` ID=1：$`r_{\text{src}} = r(k_{r0} + k_{r1} r^2)`$，写入归一化光学中心 $`c_x = (320 + \text{CX})/640`$、$`c_y = (240 + \text{CY})/480`$，按 DNG 最远角半径 $`m^2 = (320+|\text{CX}|)^2 + (240+|\text{CY}|)^2`$ 自动换算 $`k_0 = k_{0,400} \cdot m^2/400^2`$ 与 $`k_{r1} = \text{clamp}(k_{r1,400} \cdot m^2/400^2, -0.200, +0.200)`$，并按无黑边最大内接 $`k_{r0} = 1 - k_{r1}(d_{\min}^2/m^2)`$（桶形）或 $`1 - k_{r1}`$（枕形）缩放，JSR 黑场自动跳过，`playback.c` 回看对称解析）：
+  1. **直出 VGA JPEG（`c3m1_jpeg.c`）**：开启 `IN-CAM DISTORT` 时走 50 行滚动 Bayer 环形缓冲 + 逐 `16×8` MCU `warp_tile_t` 预计算瓦片缓存（`24×14` G + `14×9` R/B，配 32-bit 打包读与共享步长 `r_mm`/`b_mm` 防色溢钳位）+ MCU 四角分段双线性步进 + **白平衡域 Hamilton-Adams 边缘定向 5×5 绿通道引导恒色调重采样**（无削顶 `s_wb_lut[4][256]` + `median4` 色差 + 局部 2×2 同通道 `[min, max]` 防色溢钳位，零 `% 50` 除法，源镜头坐标无削顶线性暗角补偿）；关闭时统一走 `12` 行滑动条带（彩色 4:2:2 `16×8` 与黑白一致）+ Malvar-He-Cutler 5×5 梯度修正解马赛克快路径；
   2. **DNG / HDR 嵌入 `160×120` 缩略图（`main.c`）**：复用 16 行 RGB888 环形缓冲做双线性 `WarpRectilinear` + 线性暗角补偿与 `4×4` 盒式抗锯齿，使机内 1X 回看与桌面相册缩略图严格对齐 Lightroom；
-  3. **1X 实时取景监看（`main.c`）**：采用 **64 级融合暗角**（将 Padé 近似 $`g^{1/2.2}`$ 的 Q8 增益表 `s_vf_vig_lut[65]` 按 16 像素段预乘 `g7 = 7·g_q8` / `ng3 = -3·g_q8` 融合进低寄存器 Thumb-2 APB2 流水线 `raw_demosaic_320_to_ring_vig_color()` 的零溢出 `MLA` + `USAT ASR` 指令与黑白 S 曲线前缩放，彻底移除第二遍 RGB565 后处理与 `1,568 B` 暗角查表 `.bss`），配合低寄存器 Thumb-2 `fifo_read_r_320()`、11 节点水平对称 + 单行跨越 4 步二分零溢出 `vf_warp_row_1x()`、U1 行间 50/50 SWAR 混色（`vf_avg_row_be()` `LDRD/STRD`）及 100% 比特精确的 **4 像素 SWAR 峰值平缓区快跳**（`vf_apply_focus_peaking()`，实测从 `10.82 ms` 降至 `4.84 ms`），实机 `DEBUG INFO` 实测满屏 `240` 行 `6mm F1.6`（`LENS DIST=-36`、`LENS VIG=+1.15`）+ `INCAM DISTORT=ON` + `ANTI-ALIASING=ON` + 峰值/直方图/网格全开下彩色单帧仅 **`76 ms`**（`DWT->CYCCNT` 精确 `75.73 ms`，距 `4×22.22 = 88.89 ms` VSYNC 台阶留出 **`~13 ms`** 余量，全部 4 种矫正/抗锯齿组合稳跑 **`9–10 fps`**），`4X` 原生 1:1 放大（$`r \le 0.5`$ 畸变 `< 1.4 px`，始终不重采样以保对焦锐度）降至 **`94 ms`**（稳跑 **`8–9 fps`**）。
+  3. **1X 实时取景监看（`main.c`）**：采用 **64 级融合暗角**（将 Padé 近似 $`g^{1/2.2}`$ 的 Q8 增益表 `s_vf_vig_lut[65]` 按 16 像素段预乘 `g7 = 7·g_q8` / `ng3 = -3·g_q8` 融合进低寄存器 Thumb-2 APB2 流水线 `raw_demosaic_320_to_ring_vig_color()` 的零溢出 `MLA` + `USAT ASR` 指令与黑白 S 曲线前缩放，彻底移除第二遍 RGB565 后处理与 `1,568 B` 暗角查表 `.bss`），配合低寄存器 Thumb-2 `fifo_read_r_320()`、11 节点水平对称 + 单行跨越 4 步二分零溢出 `vf_warp_row_1x()`、U1 行间 50/50 SWAR 混色（`vf_avg_row_be()` `LDRD/STRD`）及 100% 比特精确的 **4 像素 SWAR 峰值平缓区快跳**（`vf_apply_focus_peaking()`，实测从 `10.82 ms` 降至 `4.84 ms`），实机 `DEBUG INFO` 实测满屏 `240` 行 `6mm F1.6`（`DISTORTION COMP=-36`、`VIGNETTE COMP=+1.15`）+ `IN-CAM DISTORT=ON` + `ANTI-ALIASING=ON` + 峰值/直方图/网格全开下彩色单帧仅 **`76 ms`**（`DWT->CYCCNT` 精确 `75.73 ms`，距 `4×22.22 = 88.89 ms` VSYNC 台阶留出 **`~13 ms`** 余量，全部 4 种矫正/抗锯齿组合稳跑 **`9–10 fps`**），`4X` 原生 1:1 放大（$`r \le 0.5`$ 畸变 `< 1.4 px`，始终不重采样以保对焦锐度）降至 **`94 ms`**（稳跑 **`8–9 fps`**）。
 - **纯整数流式 VGA JPEG 编码器（`Core/Src/c3m1_jpeg.c`，`Super Fine` Q=96 + YCbCr 4:2:2）**：彩色路径采用 `50×644 B`（`32.2 KB`，分时共享）滑动 Bayer 缓冲 + 逐 `16×8` MCU `warp_tile_t` 瓦片缓存（`2,096 B` 栈空间，与 NR/FatFs 栈帧互不重叠）完成 Malvar 5×5 / Hamilton-Adams 绿通道引导畸变解马赛克 → 12-bit 线性化扣黑 → 无削顶线性暗角与 Gray-World AWB → 保色相高光滚降与双通道饱和去饱和归白 → 去青绿串扰 OV7725 线性 CCM（`[312,-84,28; -28,324,-40; -16,-48,320]/256`）→ 4 KB Flash 精确 `c3m1_srgb4065.h` OETF 查表 → BT.601 **YCbCr 4:2:2**（`SOF0 0x21`，`16×8` MCU，垂直色度全分辨率）→ ISO 自适应三级滑窗降噪 + 带噪点死区 3×3 高斯亮度采集锐化（USM，配 `s_usm_bot_y[640]` 跨 MCU 边界缓存与暗部/白边保护）→ 融合纯整数 IJG Loeffler 8×8 DCT + Annex K **Q=96** 自然序 **Q15** 倒数无除法量化（`ceil(32768/q)`，`q==1` 无溢出）+ 标准霍夫曼编码（零浮点、零堆分配；最深 AEB 彩色畸变调用栈中断前 `6,692 B`，稳居 `_Min_Stack_Size = 0x2200 = 8,704 B` 内）；黑白路径经 `noinline` 兄弟函数 `jpeg_encode_bayer_vga_gray`（栈帧 `1,360 B`）跳过彩色 CCM 直接编码 Q=96 单通道灰度 Baseline JPEG（`SOF0 Nf=1, 1×1 8×8 MCU`）。机内回放（`c3m1_jdec.c` + `playback.c` `jpg_1x_mcu_cb`）原生支持 4:2:2（`16×8`）、4:2:0（`16×16`）与灰度（`8×8`）走快速 2:1 条带 DMA。
 
 ### 4.6 统一抗锯齿、三级高感降噪与全链路黑白胶片模式
 - **统一抗锯齿管线（`ANTI-ALIASING`，schema v18 默认 `ON`，0 新增 `.bss`）**：
-  - **1X 监看 + 快门定格预览 U1 抗锯齿**：在 `INCAM DISTORT = OFF / ON` 两条路径上用 Thumb-2 `LDRD/STRD` 8 像素展开执行行间 50/50 混色（`y1 = avg(cur_clean, next_clean)`），借 `scratch` 尾部存放双清洁行与第 3 槽 `peak_g[2]` 实现 `y0` 原地零 `memcpy` DMA，峰值对焦仅叠于 `y0` 保持 1 px 锐线；
+  - **1X 监看 + 快门定格预览 U1 抗锯齿**：在 `IN-CAM DISTORT = OFF / ON` 两条路径上用 Thumb-2 `LDRD/STRD` 8 像素展开执行行间 50/50 混色（`y1 = avg(cur_clean, next_clean)`），借 `scratch` 尾部存放双清洁行与第 3 槽 `peak_g[2]` 实现 `y0` 原地零 `memcpy` DMA，峰值对焦仅叠于 `y0` 保持 1 px 锐线；
   - **成片抗锯齿**：DNG `160×120` 缩略图采用 `4×4` 全区域线性光盒式下采样消除回看锯齿与摩尔纹；直出 VGA JPEG 常规路径采用 Malvar-He-Cutler 5×5 梯度修正解马赛克消除斜线拉链锯齿与红蓝彩边。
 - **ISO 自适应三级高感降噪（`HIGH ISO NR`，schema v18 默认 `ON`，0 软浮点）**：
   - **直出 JPEG（`c3m1_jpeg.c`）**：`ISO ≤ 200` 或关闭时旁路降噪（保留采集锐化）；`ISO 250–320` 轻度色度联合双边；`ISO 400–3200` 全程保留 5×5 Malvar / Hamilton-Adams 高解析度解马赛克并随 ISO 渐进叠加 8-bit Gamma 域热/冷像素剔除 + 强力查表色度联合双边 + 保细节轻度亮度双边 + 轻度 DCT AC 柔缩（兼容畸变开/关）；
   - **DNG 1X / 4X 机内回看（`playback.c`）**：按单文件 EXIF `ISO` 与 `HIGH ISO NR` 开关驱动（绝不修改磁盘 DNG），复用共享 `scratch` 尾部实现 1X 缩略图 3×3 联合双边与 4X 放大（畸变/非畸变、8-bit/16-bit HDR）热像素剔除 + 5-tap 色度联合双边 + 3-tap 暗部增强亮度双边，配内联 `cam12→sRGB8` 与单周期 `__USAT`/`__SSAT` 融合 RGB666 抖动输出。
 - **全链路黑白胶片模式（`COLOR MODE`，schema v19 默认 `COLOR`，0 新增 `.bss`）**：
-  - **色彩科学**：跳过 OV7725 彩色 CCM（避免负权重矩阵带来约 `1.55×` 噪声放大），在线性光域以正权重混色（`B&W` / `B&W HI`：`(64R + 174G + 18B + 128) >> 8`；`B&W RED` `#25A`：`(168R + 80G + 8B + 128) >> 8`），再经 Flash `.rodata` 三张 256 级单调 S 曲线查表输出影调；
+  - **色彩科学**：跳过 OV7725 彩色 CCM（避免负权重矩阵带来约 `1.55×` 噪声放大），在线性光域以正权重混色（`B&W` / `B&W HC`：`(64R + 174G + 18B + 128) >> 8`；`B&W RED` `#25A`：`(168R + 80G + 8B + 128) >> 8`），再经 Flash `.rodata` 三张 256 级单调 S 曲线查表输出影调；
   - **四链路贯通**：取景器采用 64 级严格中性 RGB565 查表（`R5 == G6/2 == B5` 零偏绿、保留彩色峰值与后台 AWB/AE，左上角叠加 `BW/BW+/BWR`）；直出 JPEG 编码真单通道灰度 Baseline JPEG（`SOF0 Nf=1`，S 曲线前执行保颗粒柔和亮度 NR 并跳过色度 NR）；DNG 保持 100% 无损彩色 Bayer RAW 并写 IFD0 `0x010E`（`"C3M1 B&W"` / `"C3M1 B&W HI"` / `"C3M1 B&W RED"`）与黑白嵌入缩略图；回看解析单文件 `0x010E` 还原对应黑白影调与单通道高感降噪，且 `c3m1_jdec` 原生支持 `Nf=1` 灰度 JPEG 1X / 4X / CLIP / INFO（标注 `JPEG GRAY`）。
 
 ---
@@ -299,7 +299,7 @@
   - `c3m1_rtt_init()` 在 Bootloader → App 跳转时幂等保留已激活控制块，并分字节写入 `"SEGGER RTT"` 魔数加 `__DMB()` 内存屏障，保证 Flash `.rodata/.data` 中不存在重复魔数字符串，OpenOCD 扫描 `0x20000000..0x20010000` 唯一精准命中 `_SEGGER_RTT`。
   - Bootloader 救砖模式（开机按住 `4X` / `APP CRC INVALID`）与 App 菜单 `SWD PC LINK` 共享同一套零 stdio `ls` / `get` / `put` 引擎，即使 App 损坏或无读卡器也可通过 `push-fw --flash`、`flash`、`boot` 一键救砖。
 - **独立菜单项与专有联机界面（`menu.c` + `main.c`：`MITEM_SWD_LINK` / `swd_link_run_modal()`）**：
-  - 位于菜单倒数第二项（`UPDATE FW` 下方、`EXIT MENU` 正上方），标签 `SWD PC LINK`；按 `SHOT` 进入独立全屏联机界面，按 **`ASA`** 随时中断传输并安全退出返回菜单（退出前等待按键松手并重置按键状态，避免连带退出主菜单）。
+  - 位于菜单倒数第二项（`FIRMWARE UPDATE` 下方、`EXIT MENU` 正上方），标签 `SWD PC LINK`；按 `SHOT` 进入独立全屏联机界面，按 **`ASA`** 随时中断传输并安全退出返回菜单（退出前等待按键松手并重置按键状态，避免连带退出主菜单）。
   - **彻底隔离取景器与 1 ms 低延迟响应**：进入菜单时 AL422B FIFO 已锁停（`WEN=0`），取景主循环零额外代码且与 SDIO/RTT 完全解耦；联机界面以 `1 ms` 周期轮询 RTT 并实时在屏幕渲染 3 线安全提示、连接状态、最近命令、SD 容量、1 Hz 实时时钟/电量与文件传输进度条；同步支持 SD 卡热拔检测、活跃传输期间防自动休眠与低电保护。
   - **支持命令**：`ping`、`help`、`status`（固件版本/哈希、电池电压与百分比、取景统计、快门数、增益、WB、4 通道黑电平、SDIO 频率与剩余空间）、`time`、`sync YYYY-MM-DD HH:MM:SS`（同步时钟并立即落盘至 `c3m1.cfg`）、`log 0|1`（1 Hz 状态遥测流）、`ls [path]`（借用 `s_sd_io_buf` 放 `FILINFO` 零栈膨胀）、`get <path>`（1 KB 分块读取、流式计算 IEEE 802.3 `CRC32`、屏幕进度条 + LED1 闪烁，支持按 `ASA` 即时中止并安全关文件）、`put <size> <crc32> <path>`（512 B 分块流控接收、自动创建父目录、4 KB 对齐 DMA2 写 `_swd.tmp` 校验 CRC-32 无误后原子重命名，支持 `push-fw` 免读卡器推送 `.c3fw` 升级包）。
 - **零依赖电脑端 CLI 与实机吞吐（`scripts/c3m1_swd.py`）**：纯 Python 标准库封装 `openocd` 原生 `rtt setup/start/server`（不发 `reset`/`halt`，默认 `1800 kHz` SWD 以兼容板载 `R11/R12 = 100Ω` 串阻），提供 `ping / status / time / sync-time / ls / get / pull / put / push-fw / log / shell` 一键子命令（`pull` 支持单次连接批量拉取与 `--range` / `-r` / `--match` / `--skip-existing`）。ST-Link V2（`V2J31S7`）实机验收：单张 `368,768 B` DNG 拉取速率 **`75.9 KB/s`（~4.7 s）**、`54–97 KB` JPEG 速率 **`76–84 KB/s`**、10 文件 `2,213,812 B`（5×DNG + 5×JPG）批量连续拉取均速 **`74.1 KB/s`**、`put`/`push-fw` 上传 `181,268 B` `.c3fw` 速率 **`37.9 KB/s`（~4.7 s）**，逐文件 IEEE CRC-32 校验 100% 通过，`ASA` 退出与菜单返回正常；详细用法见 [BUILD.md](../BUILD_cn.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)。
@@ -317,7 +317,7 @@
 | **Updatable App 分区** | `0x08010000` | `384 KB` | 相机主程序（`SCB->VTOR = 0x08010000`）；固定偏移 **`0x08010200`** 嵌入 128 B `C3AP` 镜像头（含 `image_size` 与 IEEE `CRC-32`） |
 | **ShutterCount 保护区** | `0x08070000` | `2 KB`（保留至 `0x0807FFFF` 共 `64 KB`） | **永不擦除**：链接脚本、`c3m1_pack_fw.py`、CI 校验脚本与 Bootloader Flash 写入器四重硬锁 `< 0x08070000`，确保升级固件与整机烧录绝不丢失快门数 |
 | **Bootloader 常驻 SRAM** | `0x20000000` | `5,600 B` | 供共享驱动（`hsd`、`hdma_sdio`、`uwTick`、FatFs 驱动链表、LCD 状态）与全局唯一 `_SEGGER_RTT` 控制块及 3 KB 环缓常驻；实占 `~5,216 B`（零 `libc_nano` stdio 缓冲） |
-| **Reset 存活信箱** | `0x200015E0` | `32 B` | `NOLOAD` 区间（`C3M1_MBOX_MAGIC` + 命令 + 校验和），供 App 菜单 `UPDATE FW` 触发 `NVIC_SystemReset()` 后通知 Bootloader 自动升级 |
+| **Reset 存活信箱** | `0x200015E0` | `32 B` | `NOLOAD` 区间（`C3M1_MBOX_MAGIC` + 命令 + 校验和），供 App 菜单 `FIRMWARE UPDATE` 触发 `NVIC_SystemReset()` 后通知 Bootloader 自动升级 |
 | **App SRAM / BL Scratch** | `0x20001600` | `58.5 KB` | Bootloader 刷写与 RTT 救砖阶段将 `FATFS` / `FIL` / `4 KB` 缓冲放于 `.bl_scratch`（`0x20001600..`）；跳转至 App 后该 `58.5 KB` 连同 `_estack = 0x20010000` **100% 归还 App**（实余 `~12.4 KB` 栈余量） |
 
 ### 6.2 共享驱动服务表（`shared/c3m1_bl_api.h`，`C3BL ABI 2.0`）
@@ -325,7 +325,7 @@
 - **零取景器性能回退**：App 独占 `OV7725`、AL422B FIFO、FSMC `DMA1_Channel2` 像素流、所有取景/解马赛克/畸变/峰值/JPEG/DNG 热循环，全部直连硬件寄存器并常驻 Flash ICode 总线，实测与单镜像版 `1X 76 ms / 4X 94 ms` 完全一致。
 
 ### 6.3 两种 SD 卡升级入口与防变砖机制
-1. **菜单一键升级（常规路径）**：将发行包 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` → 菜单进入 `UPDATE FW` → App 预检电池（`>= 3.45 V`，SWD 供电 `< 2.0 V` 自动放行）与 64 B `C3FW` 包头校验和并显示版本确认框 → 按 `SHOT` 写信箱并软复位交由 Bootloader 执行升级。
+1. **菜单一键升级（常规路径）**：将发行包 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` → 菜单进入 `FIRMWARE UPDATE` → App 预检电池（`>= 3.45 V`，SWD 供电 `< 2.0 V` 自动放行）与 64 B `C3FW` 包头校验和并显示版本确认框 → 按 `SHOT` 写信箱并软复位交由 Bootloader 执行升级。
 2. **开机按住 `4X`（`PF3`）物理与 SWD RTT 救砖模式**：即使 App 意外损坏（或开机 CRC-32 校验失败），Bootloader 自动进入可视化救砖界面并同步开启 SEGGER RTT（支持 `ping/help/status/ls/get/put/flash/boot`）——既可插卡按 `SHOT` 刷写，也可通过 ST-Link SWD 直接运行 `python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw --flash` 一键推送并刷写 `/CAYE_FW/c3m1_app.c3fw`（有效 App 状态下按 `ASA` 或执行 `c3m1_swd.py boot` 即可正常启动）。
 3. **两遍先验后擦流程**：Bootloader 先整包流式校验 `C3FW` 的 `payload_crc32` 与内嵌 `C3AP` 的 `image_crc32`，确认 100% 完整且电池安全后才逐 2 KB 页擦写与逐半字回读校验，写完后重算整区 Flash CRC-32，成功则重命名为 `/CAYE_FW/c3m1_app.c3fw.done` 并自动跳转新固件。
 
