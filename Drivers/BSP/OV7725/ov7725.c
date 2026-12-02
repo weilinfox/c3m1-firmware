@@ -933,6 +933,22 @@ uint8_t ov7725_get_active_gain_x(void)
     return (uint8_t)gx;
 }
 
+uint16_t ov7725_get_active_aec_fast(void)
+{
+    if (!s_raw_cache_valid || s_raw_last_clkrc != 0x00U || s_raw_last_dummy != 0U)
+    {
+        return 500U;
+    }
+    if (s_raw_last_aec < 1U)   return 1U;
+    if (s_raw_last_aec > 500U) return 500U;
+    return s_raw_last_aec;
+}
+
+uint16_t ov7725_get_active_gain_q4(void)
+{
+    return s_raw_cache_valid ? ov7725_gain_reg_to_q4(s_raw_last_gain) : 16U;
+}
+
 void ov7725_set_sleep(uint8_t enable)
 {
     /* COM2[4]: Soft Sleep Mode (IDDS-SCCB ~1mA; COM3=0xD0 tri-states PCLK/data, COM4=0x01 stops 6x PLL) */

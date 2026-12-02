@@ -381,3 +381,64 @@ Characterize the geometric distortion of the stock C3M1 ~50mm-equivalent manual 
   - **`k0 = +1.05` (21 steps)**: A faint `-4% ~ -5%` (`0.95–0.96`) darkened ring remains in the outer-mid zone `r = 0.55–0.75`;
   - **`k0 = +1.15` (23 steps)**: Flattens `r = 0.05–0.85` completely to **`0.98 ~ 1.01`** (`±1–2%`), eliminating the outer-mid dark ring; the very corner tip `r = 0.95` is only `+7%` linear (~`+3%` sRGB, visually imperceptible), matching both the infinity flat-field measurement (`+1.14`) and visual inspection of `CDI01009–01012`.
 - **Firmware adoption**: Updated `.vignette` of the `6mm F1.6` lens preset in [c3m1_cfg.c](../Core/Src/c3m1_cfg.c) from `0U` to **`23U` (`+1.15`)**. Selecting the `6mm F1.6` preset automatically populates `FOCAL=6mm / F1.6 / DIST=-0.072 / VIG=+1.15`, while still allowing manual adjustment or disabling in the menu.
+
+---
+
+## Experiment 8: OV7725 Fast-Shutter Incomplete-Reset Residual Charge (`< 1/65 s`) & 1D Inverse Compensation
+
+### 8.1 Phenomenon & Motivation
+
+During 5600K/6000K color-checker and uniform 18% gray-card shoots at fast shutters (`1/500 s` – `1/1000 s`, `ISO 100`), straight-out-of-camera JPEGs and DNGs exhibited a **sharp yellow-green band / step** along the vignette-darkened left/right edges (e.g., `CDI01496`, `CDI01500` showing a `-13.7%` localized `B/G` dip around `x ≈ 450` and `x ≈ 110`, completely absent at `1/100 s` `CDI01498` and `1/25 s` `CDI01492`). Cross-checking 10+ historical captures showed the dip always occurred at a constant **idle-line integrated charge** rather than a fixed spatial coordinate, pointing to an OV7725 rolling-shutter pixel reset anomaly.
+
+- **Data provenance**:
+  - `[Measured]`: Controlled live-hardware register sweep (Experiment A: `A0–A6`) and exposure/ISO/dummy-line sweep (Experiment B: `B1`, 10 conditions × 32 horizontal 20×64-px bins) acquired directly from the OV7725 AL422B FIFO on the stationary 5600K 18% gray card (`x = 130..510`), plus out-of-sample real DNGs (`CDI01500` `1/500 s`, `CDI01496` `1/500 s`, `CDI01493` `1/1000 s`).
+  - `[Script Stats]`: Nonlinear logistic fit over all 12 hardware sweeps and verification of pure-integer monotonicity and residual `B/G` error.
+
+### 8.2 Experiment A: Hardware Root-Cause Isolation (`AEC = 46`, `1/500 s`, `ISO 100`, Stationary 5600K Gray Card)
+
+| Test | OV7725 Register Change | `B/G` Dip (`x=130..510`) | Key Linear Observation (`linB` @ `x=330` vs `x=450`) | Conclusion |
+| :--- | :--- | :---: | :--- | :--- |
+| `A0` Baseline | Stock `ov7725_RAW_init()` (`DM_LN=0`, `45 fps`) | **`-13.9%`** | `539.5` vs `320.8` (`B/G: 0.621 → 0.536`) | Reference yellow-green step |
+| `A1` BPC/WPC OFF | `DSP_Ctrl1 (0x64) = 0x84` | `-14.0%` | Identical to `A0` | **Ruled out** (not defect-pixel correction) |
+| `A2` Gamma OFF | `COM7 = 0x11`, `DSP_Ctrl1 = 0x80` (linear raw) | **`-17.2%`** | Step **persists** in pure linear raw | **Proves pre-DSP / pre-Gamma analog origin** |
+| `A3` ABLC OFF | `COM13 = 0x00 / 0x80 / 0xE2` | `-13.7% .. -14.1%` | Identical to `A0` | **Ruled out** (not black-level clamp) |
+| `A6` Misc Timing | `COM12 = 0x00/0x80/0xC0`, `COM6 = 0xC5/0x43`, `COM8 = 0x00` | `-13.3% .. -14.3%` | Identical to `A0` | **Ruled out** (not HREF/reset/AE-digital) |
+| **`A4` Dummy Lines** | `DM_LN = 250 / 500 / 1000` (fixed `AEC = 46`) | `-13.9%` → **`-3.5%`** | `x=450` Blue jumps **`320.8 → 405.4 (+84.6 LSB)`** while `x=330` locks at `540.9 (+1.4 LSB)` | **Proves fixed `+76..85 LSB` saturation ceiling driven by $`T_{\text{idle}} = (500 + \text{DM\_LN}) - \text{AEC}`$** |
+| **`A5` Frame Rate** | `COM4 = 0xC1` (`60 fps`, `AEC = 61`, same `1/500 s`) | Step **moves to center** | Center `x=330` Blue drops **`539.5 → 457.0 (-82.5 LSB)`** | **Proves 25% shorter $`T_{\text{idle}}`$ shifts the overflow threshold right across the frame center** |
+
+**Proven silicon law**: During rolling-shutter idle lines $`T_{\text{idle}} = (500 + \text{DM\_LN}) - \text{AEC}`$, pixels accumulate un-readout charge $`Q_{\text{idle}} \propto (y_{\text{true}} / \text{GAIN}) \cdot (T_{\text{idle}} / \text{AEC})`$. Once $`Q_{\text{idle}}`$ overflows the OV7725 photodiode anti-blooming / soft-reset well (`Q_mid ≈ 3300–4200` 12-bit pre-gain units), the incomplete pixel reset leaves a fixed pre-gain residual charge $`\Delta Q_{\max} \approx +76\text{ LSB}`$ that is then amplified by analog `GAIN`:
+
+$$y_{\text{meas}} = y_{\text{true}} + \text{GAIN} \cdot \Delta Q_{\max} \cdot \sigma\!\left(\frac{Q_{\text{idle}} - Q_{\text{mid},c}}{Q_w}\right), \qquad Q_{\text{idle}} = \frac{y_{\text{true}} \cdot T_{\text{idle}}}{\text{AEC} \cdot \text{GAIN}}$$
+
+Because `G` is ~1.7× brighter than `B` under 5600K light, as lens vignetting dims the edges, `B` drops below its overflow threshold *earlier* than `G`—losing `+76 LSB` while `G` still carries `+76 LSB`, producing the sudden `-14% .. -40%` `B/G` yellow-green band. No OV7725 register disables this analog soft-reset ceiling.
+
+### 8.3 Experiment B: Pure-Integer 1D Inverse Model & Firmware Adoption
+
+- **Calibrated parameters (`[Script Stats]`, 10 `DM_LN=0` live hardware sweeps `1/1900 s .. 1/128 s`, `ISO 100..400`, centered across cold/warm die states `CDI01496 / 1500 / 1501`)**:
+  - `dQ_max = 76 LSB` (pre-gain 12-bit), `Q_w = 300`, `Q_mid_R = 4200`, `Q_mid_G = 4400`, `Q_mid_B = 3600` (per-channel JPEG/LCD/AWB, centered between cold `~3840` and hot `~3150` die states), `Q_mid_shared = 4000` (single-table DNG `0xC618`).
+  - Implemented as a 33-entry symmetric `Q10` logistic Flash LUT (`66 B` `.rodata`, `0 B` `.bss`, `0` float, `0` 64-bit div) inverted via exact integer bisection (`<= 12` iterations, proven 100% monotone across `0..4064 × all AECs × ISO 100..3200`).
+  - Strictly disabled (**bit-exact identity**) for `AEC >= 350` (`>= 1/65 s`, completely bypassing indoor 50 Hz `1/50 s` and 60 Hz `1/60 s`, where the forward step is identically zero), leaving indoor/slow/night captures 100% untouched. Shared G-anchored white-point rescale preserves `raw8 = 255 → 4064` with zero color-ratio drift.
+
+| Hardware Sweep (`5600K` Gray Card) | Raw `B/G` Dip (`x=130..510`) | Shared 1D (`Q_mid=4000`, DNG) | Per-Channel 1D (`R/G/B`, JPEG/LCD) |
+| :--- | :---: | :---: | :---: |
+| `B1_iso400_12` (`1/1900 s`, `ISO 400`) | `-39.6%` | `-14.9%` | **`-4.1%`** |
+| `B1_aec_16` (`1/1435 s`, `ISO 100`) | `-33.1%` | `-10.4%` | **`-3.3%`** |
+| `B1_aec_23` (`1/1000 s`, `ISO 100`) | `-26.2%` | `-7.3%` | **`-3.5%`** |
+| `B1_iso200_23` (`1/1000 s`, `ISO 200`) | `-25.6%` | `-7.9%` | **`-3.3%`** |
+| `B1_aec_32` (`1/717 s`, `ISO 100`) | `-18.9%` | `-5.7%` | **`-5.2%`** |
+| `B1_aec_46` (`1/500 s`, `ISO 100`) | `-13.8%` | `-6.2%` | **`-2.2%`** |
+| `B1_aec_65` (`1/353 s`, `ISO 100`) | `-10.0%` | `-4.5%` | **`-2.1%`** |
+| `B1_aec_92` (`1/250 s`, `ISO 100`) | `-6.7%` | `-3.3%` | **`-2.9%`** |
+| `B1_aec_180` (`1/128 s`, `ISO 100`) | `-3.5%` | `-3.3%` | **`-2.1%`** |
+| **Overall Pure-Integer LUT Fit (10 sweeps)** | — | — | **`RMS = 1.16%`, `max = 3.22%`** |
+| *Out-of-sample `CDI01500.dng` (`1/500 s`)* | `-13.7%` | — | **`-2.9%`** |
+
+- **Firmware integration (`0 ms` pixel-loop overhead, `+4 B` `.data`, `0 B` `.bss`)**:
+  - **JPEG** ([c3m1_jpeg.c](../Core/Src/c3m1_jpeg.c)): Per-channel `(R=4200, G=4400, B=3600)` folded into `s_wb_lut[0..3]` for all 4 paths (Color & B&W, Warped & Unwarped).
+  - **DNG** ([main.c](../Core/Src/main.c) `save_dng_from_fifo`): Shared `Q_mid=4000` `LinearizationTable (0xC618)` built in scratch SRAM (`0 B` stack/RAM) for both the DNG header and 160×120 embedded thumbnail.
+  - **Live View & AWB** ([main.c](../Core/Src/main.c) + [ov7725.c](../Drivers/BSP/OV7725/ov7725.c)): Per-channel `(4200, 4400, 3600)` folded into `s_lut_r6/g6/b6` (rebuilt only on >6% fast-shutter AEC change) and applied to Gray-World AWB frame averages `(avg_r, avg_g, avg_b)` so fast-shutter auto white balance is unbiased.
+- **On-device shot verification (`[Measured]`, 5600K 18% gray card, `ISO 100`)**:
+  - `CDI01505.jpg` (`1/500 s`, raw `B/G -12.2%`): right-edge transition zone (`x = 420..540`) flattened to sRGB `B-G = +0.3 .. -1.1 LSB` (vs. `CDI01500.jpg` `+6.3 → -3.9 LSB` olive-yellow band); all 6 top gray patches clean.
+  - `CDI01504.jpg` (`1/1000 s`, raw `B/G -21.7%`): transition zone flattened to `B-G = +1.0 .. -2.0 LSB`, zero visible band.
+  - `CDI01506.jpg` (`1/300 s`, raw `B/G -7.0%`): full-frame sRGB `B-G` swing `3.4 LSB`.
+  - Cold-vs-warm comparison (`CDI01496` cold `Q_mid_B ≈ 3840`, `CDI01501` cool `~3550`, `CDI01500 / 1505 / B1` warm `~3130–3250`) revealed ~`±10%` thermal drift of the photodiode reset threshold; centered `(4200, 4400, 3600)` balances both cold and warm die states.

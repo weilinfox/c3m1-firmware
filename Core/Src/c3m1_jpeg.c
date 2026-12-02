@@ -1497,29 +1497,268 @@ uint8_t __attribute__((optimize("O2"))) c3m1_color_hdr_to_bw_y8(uint16_t r16, ui
     return lin12_to_srgb8((int32_t)level, srgb_lut);
 }
 
+/* ---------------- OV7725 Fast-Shutter Incomplete-Reset Compensation (Experiment 8) ---------------- */
+/*
+ * 33-entry Q10 logistic LUT over z = Q_idle - Q_mid in [-1600, +1600] (step 100, Q_w = 300),
+ * clamped smoothly to 0 and 1024 at the endpoints (66 B Flash, 0 B RAM, 100% monotone).
+ */
+static const uint16_t s_ov7725_sig_q10[33] = {
+       0U,    7U,   10U,   13U,   18U,   26U,   35U,   49U,   67U,   91U,  122U,
+     163U,  214U,  275U,  347U,  427U,  512U,  597U,  677U,  749U,  810U,  861U,
+     902U,  933U,  957U,  975U,  989U,  998U, 1006U, 1011U, 1014U, 1017U, 1024U,
+};
+
+uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den)
+{
+    if (exp_num == 0UL || exp_den == 0UL)
+    {
+        return 500U;
+    }
+    /* Exposure >= 1/50 s (exp_num * 50 >= exp_den, overflow-free) -> return 500 (exact identity) */
+    if (exp_den <= 50UL || exp_num > ((exp_den - 1UL) / 50UL))
+    {
+        return 500U;
+    }
+    while (exp_num > 65535UL || exp_den > 0x40000000UL)
+    {
+        exp_num >>= 1;
+        exp_den >>= 1;
+    }
+    if (exp_den == 0UL)
+    {
+        return 500U;
+    }
+    uint32_t aec = (exp_num * 22959UL + (exp_den >> 1)) / exp_den;
+    if (aec < 1UL)   aec = 1UL;
+    if (aec > 500UL) aec = 500UL;
+    return (uint16_t)aec;
+}
+
+uint16_t c3m1_ov7725_gain_q4_from_iso(uint16_t iso)
+{
+    if (iso == 0U)
+    {
+        return 16U;
+    }
+    uint32_t gq4 = ((uint32_t)iso * 16UL + 50UL) / 100UL;
+    if (gq4 < 16UL)  gq4 = 16UL;
+    if (gq4 > 496UL) gq4 = 496UL;
+    return (uint16_t)gq4;
+}
+
+static uint32_t ov7725_dq_eval(uint32_t y_true, uint32_t t_idle, uint32_t denom,
+                               uint32_t dq_max_g, uint32_t q_mid)
+{
+    /* Max numerator: 4064 * 499 * 16 = 32,446,976 << UINT32_MAX (pure 32-bit UDIV) */
+    uint32_t q_idle = (y_true * t_idle * 16UL + (denom >> 1)) / denom;
+    int32_t  u      = (int32_t)q_idle - (int32_t)q_mid + 1600L;
+    if (u <= 0L)
+    {
+        return 0UL;
+    }
+    uint32_t sig_q10;
+    if (u >= 3200L)
+    {
+        sig_q10 = 1024UL;
+    }
+    else
+    {
+        uint32_t idx = (uint32_t)u / 100UL;
+        uint32_t rem = (uint32_t)u - idx * 100UL;
+        uint32_t s0  = (uint32_t)s_ov7725_sig_q10[idx];
+        uint32_t s1  = (uint32_t)s_ov7725_sig_q10[idx + 1UL];
+        sig_q10 = s0 + (((s1 - s0) * rem + 50UL) / 100UL);
+    }
+    return (dq_max_g * sig_q10 + 512UL) >> 10;
+}
+
+uint16_t c3m1_ov7725_unstep_12(uint16_t y_meas, uint16_t aec_fast, uint16_t gain_q4, uint16_t q_mid)
+{
+    if (aec_fast >= C3M1_OV7725_UNSTEP_MAX_AEC || y_meas == 0U)
+    {
+        return y_meas;
+    }
+    if (aec_fast < 1U)  aec_fast = 1U;
+    if (gain_q4  < 16U) gain_q4  = 16U;
+    if (gain_q4  > 496U) gain_q4 = 496U;
+
+    const uint32_t ym       = (y_meas > 4064U) ? 4064UL : (uint32_t)y_meas;
+    const uint32_t t_idle   = 500UL - (uint32_t)aec_fast;
+    const uint32_t denom    = (uint32_t)aec_fast * (uint32_t)gain_q4;
+    const uint32_t dq_max_g = (76UL * (uint32_t)gain_q4 + 8UL) >> 4;
+
+    uint32_t lo = (ym > dq_max_g) ? (ym - dq_max_g) : 0UL;
+    uint32_t hi = ym;
+    while (lo < hi)
+    {
+        uint32_t mid = (lo + hi + 1UL) >> 1;
+        if (mid + ov7725_dq_eval(mid, t_idle, denom, dq_max_g, (uint32_t)q_mid) <= ym)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid - 1UL;
+        }
+    }
+    if (lo < ym)
+    {
+        uint32_t f0 = lo + ov7725_dq_eval(lo, t_idle, denom, dq_max_g, (uint32_t)q_mid);
+        uint32_t f1 = (lo + 1UL) + ov7725_dq_eval(lo + 1UL, t_idle, denom, dq_max_g, (uint32_t)q_mid);
+        if (ym >= f0 && f1 > ym && (f1 - ym) < (ym - f0))
+        {
+            lo++;
+        }
+    }
+    return (uint16_t)lo;
+}
+
+void c3m1_ov7725_build_lin_dng(uint16_t dst[256], const uint16_t src[256], const uint16_t bl4[4],
+                               uint32_t exp_num, uint32_t exp_den, uint16_t iso)
+{
+    uint16_t aec = c3m1_ov7725_aec_from_exp(exp_num, exp_den);
+    if (aec >= C3M1_OV7725_UNSTEP_MAX_AEC)
+    {
+        memcpy(dst, src, 256U * sizeof(uint16_t));
+        return;
+    }
+
+    uint16_t gain_q4 = c3m1_ov7725_gain_q4_from_iso(iso);
+    uint16_t bl_ref  = (uint16_t)(((uint32_t)bl4[0] + (uint32_t)bl4[3] + 1UL) >> 1);
+    uint32_t wp_max  = (src[255] > bl_ref) ? (uint32_t)(src[255] - bl_ref) : 1UL;
+    uint32_t wp_un   = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)wp_max, aec, gain_q4, C3M1_OV7725_QMID_SHARED);
+    if (wp_un < 256UL)
+    {
+        wp_un = 256UL;
+    }
+
+    for (uint32_t i = 0UL; i < 256UL; i++)
+    {
+        if (src[i] <= bl_ref)
+        {
+            dst[i] = src[i];
+        }
+        else
+        {
+            uint16_t y_net = (uint16_t)(src[i] - bl_ref);
+            uint32_t y_un  = (uint32_t)c3m1_ov7725_unstep_12(y_net, aec, gain_q4, C3M1_OV7725_QMID_SHARED);
+            uint32_t y_sc  = (y_un * wp_max + (wp_un >> 1)) / wp_un;
+            uint32_t out   = (uint32_t)bl_ref + y_sc;
+            if (out > 4064UL)
+            {
+                out = 4064UL;
+            }
+            dst[i] = (uint16_t)out;
+        }
+    }
+}
+
 /* ---------------- 3x3 Bilinear GRBG Bayer Demosaic + Streaming VGA JPEG ---------------- */
 static inline __attribute__((always_inline)) uint16_t lin_sub(uint16_t v12, uint16_t bl)
 {
     return (v12 > bl) ? (uint16_t)(v12 - bl) : 0U;
 }
 
-/* Build per-channel UNCLIPPED white-balanced LUTs (BlackLevel subtracted, WB applied, capped at 16383) */
+/* Build per-channel UNCLIPPED white-balanced LUTs (BlackLevel subtracted, fast-shutter unstepped, WB applied) */
 static void jpeg_build_wb_luts(const uint16_t lin[256], const uint16_t bl4[4],
-                               uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n)
+                               uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
+                               uint32_t exp_num, uint32_t exp_den, uint16_t iso)
 {
-    const uint16_t wb4[4] = { wbg_n, wbr_n, wbb_n, wbg_n };
+    const uint16_t wb4[4]   = { wbg_n, wbr_n, wbb_n, wbg_n };
+    const uint16_t qmid4[4] = {
+        C3M1_OV7725_QMID_G, C3M1_OV7725_QMID_R, C3M1_OV7725_QMID_B, C3M1_OV7725_QMID_G
+    };
+    const uint16_t aec      = c3m1_ov7725_aec_from_exp(exp_num, exp_den);
+    const uint16_t gain_q4  = c3m1_ov7725_gain_q4_from_iso(iso);
+    uint32_t wp_max = 1UL, wp_un = 1UL;
+    if (aec < C3M1_OV7725_UNSTEP_MAX_AEC)
+    {
+        uint16_t bl_g_ref = (uint16_t)(((uint32_t)bl4[0] + (uint32_t)bl4[3] + 1UL) >> 1);
+        wp_max = (lin[255] > bl_g_ref) ? (uint32_t)(lin[255] - bl_g_ref) : 1UL;
+        wp_un  = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)wp_max, aec, gain_q4, C3M1_OV7725_QMID_G);
+        if (wp_un < 256UL)
+        {
+            wp_un = 256UL;
+        }
+    }
+
     for (uint8_t ch = 0U; ch < 4U; ch++)
     {
-        uint16_t bl = bl4[ch];
-        uint32_t wb = (uint32_t)wb4[ch];
+        uint16_t bl   = bl4[ch];
+        uint32_t wb   = (uint32_t)wb4[ch];
+        uint16_t qmid = qmid4[ch];
         uint16_t *dst = s_wb_lut[ch];
         for (uint32_t i = 0UL; i < 256UL; i++)
         {
             uint32_t v = (lin[i] > bl) ? (uint32_t)(lin[i] - bl) : 0UL;
+            if (aec < C3M1_OV7725_UNSTEP_MAX_AEC && v > 0UL)
+            {
+                v = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)v, aec, gain_q4, qmid);
+                v = (v * wp_max + (wp_un >> 1)) / wp_un;
+                if (v > 4064UL)
+                {
+                    v = 4064UL;
+                }
+            }
             uint32_t w = (v * wb + 128UL) >> 8;
             dst[i] = (w > 16383UL) ? 16383U : (uint16_t)w;
         }
     }
+}
+
+/* Build per-channel G/R/B unstepped 12-bit linearization tables in idle s_wb_lut[0..2] for distort == 0 */
+static void jpeg_build_unstep_lin3(const uint16_t lin[256], const uint16_t bl4[4],
+                                   uint32_t exp_num, uint32_t exp_den, uint16_t iso,
+                                   const uint16_t **out_g, const uint16_t **out_r, const uint16_t **out_b)
+{
+    uint16_t aec = c3m1_ov7725_aec_from_exp(exp_num, exp_den);
+    if (aec >= C3M1_OV7725_UNSTEP_MAX_AEC)
+    {
+        *out_g = lin;
+        *out_r = lin;
+        *out_b = lin;
+        return;
+    }
+
+    uint16_t gain_q4  = c3m1_ov7725_gain_q4_from_iso(iso);
+    uint16_t bl_g_ref = (uint16_t)(((uint32_t)bl4[0] + (uint32_t)bl4[3] + 1UL) >> 1);
+    const uint16_t bl_ch[3] = { bl_g_ref, bl4[1], bl4[2] };
+    const uint16_t qmid[3]  = { C3M1_OV7725_QMID_G, C3M1_OV7725_QMID_R, C3M1_OV7725_QMID_B };
+    uint32_t wp_max = (lin[255] > bl_g_ref) ? (uint32_t)(lin[255] - bl_g_ref) : 1UL;
+    uint32_t wp_un  = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)wp_max, aec, gain_q4, C3M1_OV7725_QMID_G);
+    if (wp_un < 256UL)
+    {
+        wp_un = 256UL;
+    }
+
+    for (uint8_t ch = 0U; ch < 3U; ch++)
+    {
+        uint16_t  bl  = bl_ch[ch];
+        uint16_t  qm  = qmid[ch];
+        uint16_t *dst = s_wb_lut[ch];
+        for (uint32_t i = 0UL; i < 256UL; i++)
+        {
+            if (lin[i] <= bl)
+            {
+                dst[i] = lin[i];
+            }
+            else
+            {
+                uint16_t y_net = (uint16_t)(lin[i] - bl);
+                uint32_t y_un  = (uint32_t)c3m1_ov7725_unstep_12(y_net, aec, gain_q4, qm);
+                uint32_t y_sc  = (y_un * wp_max + (wp_un >> 1)) / wp_un;
+                uint32_t out   = (uint32_t)bl + y_sc;
+                if (out > 4064UL)
+                {
+                    out = 4064UL;
+                }
+                dst[i] = (uint16_t)out;
+            }
+        }
+    }
+    *out_g = s_wb_lut[0];
+    *out_r = s_wb_lut[1];
+    *out_b = s_wb_lut[2];
 }
 
 /*
@@ -2991,7 +3230,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
 
     if (distort != 0)
     {
-        jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n);
+        jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n, ctx->exp_num, ctx->exp_den, ctx->iso);
         int32_t kr0_q16 = 65536L, kr1_q16 = 0L;
         c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
         uint16_t next_fifo_row = 0U;
@@ -3040,6 +3279,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
     {
         const uint8_t use_malvar  = (ctx->anti_alias && !nr.use_bilin_nr) ? 1U : 0U;
         const uint8_t raw_imp_thr = nr.raw_imp_thr;
+        const uint16_t *lin_g, *lin_r, *lin_b;
+        jpeg_build_unstep_lin3(lin, bl4, ctx->exp_num, ctx->exp_den, ctx->iso, &lin_g, &lin_r, &lin_b);
 
         for (uint8_t by = 0U; by < blk_rows; by++)
         {
@@ -3118,30 +3359,31 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                                     c_raw = bayer_despeckle_u8(c_raw, rc[xm2], rc[xp2], rp2[x], rn2[x], raw_imp_thr);
                                 }
                             }
-                            int32_t c_val = (int32_t)lin[c_raw];
                             int32_t rv, gv, bv;
                             if (even_y)
                             {
                                 if (even_x)
                                 {
-                                    int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                                   (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
-                                    int32_t h2   = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]];
-                                    int32_t v2   = (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
+                                    int32_t c_val = (int32_t)lin_g[c_raw];
+                                    int32_t diag = (int32_t)lin_g[rp[xm]] + (int32_t)lin_g[rp[xp]] +
+                                                   (int32_t)lin_g[rn[xm]] + (int32_t)lin_g[rn[xp]];
+                                    int32_t h2   = (int32_t)lin_g[rc[xm2]] + (int32_t)lin_g[rc[xp2]];
+                                    int32_t v2   = (int32_t)lin_g[rp2[x]]  + (int32_t)lin_g[rn2[x]];
                                     gv = c_val;
-                                    rv = (10 * c_val + 8 * ((int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]]) -
+                                    rv = (10 * c_val + 8 * ((int32_t)lin_r[rc[xm]] + (int32_t)lin_r[rc[xp]]) -
                                           2 * (diag + h2) + v2 + 8) >> 4;
-                                    bv = (10 * c_val + 8 * ((int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]])  -
+                                    bv = (10 * c_val + 8 * ((int32_t)lin_b[rp[x]]  + (int32_t)lin_b[rn[x]])  -
                                           2 * (diag + v2) + h2 + 8) >> 4;
                                 }
                                 else
                                 {
-                                    int32_t hv1  = (int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]] +
-                                                   (int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]];
-                                    int32_t hv2  = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]] +
-                                                   (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
-                                    int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                                   (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
+                                    int32_t c_val = (int32_t)lin_r[c_raw];
+                                    int32_t hv1  = (int32_t)lin_g[rc[xm]] + (int32_t)lin_g[rc[xp]] +
+                                                   (int32_t)lin_g[rp[x]]  + (int32_t)lin_g[rn[x]];
+                                    int32_t hv2  = (int32_t)lin_r[rc[xm2]] + (int32_t)lin_r[rc[xp2]] +
+                                                   (int32_t)lin_r[rp2[x]]  + (int32_t)lin_r[rn2[x]];
+                                    int32_t diag = (int32_t)lin_b[rp[xm]] + (int32_t)lin_b[rp[xp]] +
+                                                   (int32_t)lin_b[rn[xm]] + (int32_t)lin_b[rn[xp]];
                                     rv = c_val;
                                     gv = (4 * c_val + 2 * hv1 - hv2 + 4) >> 3;
                                     bv = (12 * c_val + 4 * diag - 3 * hv2 + 8) >> 4;
@@ -3151,26 +3393,28 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                             {
                                 if (even_x)
                                 {
-                                    int32_t hv1  = (int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]] +
-                                                   (int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]];
-                                    int32_t hv2  = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]] +
-                                                   (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
-                                    int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                                   (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
+                                    int32_t c_val = (int32_t)lin_b[c_raw];
+                                    int32_t hv1  = (int32_t)lin_g[rc[xm]] + (int32_t)lin_g[rc[xp]] +
+                                                   (int32_t)lin_g[rp[x]]  + (int32_t)lin_g[rn[x]];
+                                    int32_t hv2  = (int32_t)lin_b[rc[xm2]] + (int32_t)lin_b[rc[xp2]] +
+                                                   (int32_t)lin_b[rp2[x]]  + (int32_t)lin_b[rn2[x]];
+                                    int32_t diag = (int32_t)lin_r[rp[xm]] + (int32_t)lin_r[rp[xp]] +
+                                                   (int32_t)lin_r[rn[xm]] + (int32_t)lin_r[rn[xp]];
                                     bv = c_val;
                                     gv = (4 * c_val + 2 * hv1 - hv2 + 4) >> 3;
                                     rv = (12 * c_val + 4 * diag - 3 * hv2 + 8) >> 4;
                                 }
                                 else
                                 {
-                                    int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                                   (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
-                                    int32_t h2   = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]];
-                                    int32_t v2   = (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
+                                    int32_t c_val = (int32_t)lin_g[c_raw];
+                                    int32_t diag = (int32_t)lin_g[rp[xm]] + (int32_t)lin_g[rp[xp]] +
+                                                   (int32_t)lin_g[rn[xm]] + (int32_t)lin_g[rn[xp]];
+                                    int32_t h2   = (int32_t)lin_g[rc[xm2]] + (int32_t)lin_g[rc[xp2]];
+                                    int32_t v2   = (int32_t)lin_g[rp2[x]]  + (int32_t)lin_g[rn2[x]];
                                     gv = c_val;
-                                    bv = (10 * c_val + 8 * ((int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]]) -
+                                    bv = (10 * c_val + 8 * ((int32_t)lin_b[rc[xm]] + (int32_t)lin_b[rc[xp]]) -
                                           2 * (diag + h2) + v2 + 8) >> 4;
-                                    rv = (10 * c_val + 8 * ((int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]])  -
+                                    rv = (10 * c_val + 8 * ((int32_t)lin_r[rp[x]]  + (int32_t)lin_r[rn[x]])  -
                                           2 * (diag + v2) + h2 + 8) >> 4;
                                 }
                             }
@@ -3201,30 +3445,30 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                             {
                                 if (even_x)
                                 {
-                                    g12 = lin[c_raw];
-                                    r12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]] + 1U) >> 1);
-                                    b12 = (uint16_t)(((uint32_t)lin[rp[x]]  + lin[rn[x]]  + 1U) >> 1);
+                                    g12 = lin_g[c_raw];
+                                    r12 = (uint16_t)(((uint32_t)lin_r[rc[xm]] + lin_r[rc[xp]] + 1U) >> 1);
+                                    b12 = (uint16_t)(((uint32_t)lin_b[rp[x]]  + lin_b[rn[x]]  + 1U) >> 1);
                                 }
                                 else
                                 {
-                                    r12 = lin[c_raw];
-                                    g12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]] + lin[rp[x]] + lin[rn[x]] + 2U) >> 2);
-                                    b12 = (uint16_t)(((uint32_t)lin[rp[xm]] + lin[rp[xp]] + lin[rn[xm]] + lin[rn[xp]] + 2U) >> 2);
+                                    r12 = lin_r[c_raw];
+                                    g12 = (uint16_t)(((uint32_t)lin_g[rc[xm]] + lin_g[rc[xp]] + lin_g[rp[x]] + lin_g[rn[x]] + 2U) >> 2);
+                                    b12 = (uint16_t)(((uint32_t)lin_b[rp[xm]] + lin_b[rp[xp]] + lin_b[rn[xm]] + lin_b[rn[xp]] + 2U) >> 2);
                                 }
                             }
                             else
                             {
                                 if (even_x)
                                 {
-                                    b12 = lin[c_raw];
-                                    g12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]] + lin[rp[x]] + lin[rn[x]] + 2U) >> 2);
-                                    r12 = (uint16_t)(((uint32_t)lin[rp[xm]] + lin[rp[xp]] + lin[rn[xm]] + lin[rn[xp]] + 2U) >> 2);
+                                    b12 = lin_b[c_raw];
+                                    g12 = (uint16_t)(((uint32_t)lin_g[rc[xm]] + lin_g[rc[xp]] + lin_g[rp[x]] + lin_g[rn[x]] + 2U) >> 2);
+                                    r12 = (uint16_t)(((uint32_t)lin_r[rp[xm]] + lin_r[rp[xp]] + lin_r[rn[xm]] + lin_r[rn[xp]] + 2U) >> 2);
                                 }
                                 else
                                 {
-                                    g12 = lin[c_raw];
-                                    b12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]] + 1U) >> 1);
-                                    r12 = (uint16_t)(((uint32_t)lin[rp[x]]  + lin[rn[x]]  + 1U) >> 1);
+                                    g12 = lin_g[c_raw];
+                                    b12 = (uint16_t)(((uint32_t)lin_b[rc[xm]] + lin_b[rc[xp]] + 1U) >> 1);
+                                    r12 = (uint16_t)(((uint32_t)lin_r[rp[x]]  + lin_r[rn[x]]  + 1U) >> 1);
                                 }
                             }
                         }
@@ -3696,7 +3940,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
          *  - Piecewise-bilinear WarpRectilinear across each 16x8 MCU (4 warp calls per 128 px, <0.06 px err)
          *  - Malvar 5x5 full-res Green + smooth (R-G)/(B-G) constant-hue reconstruction
          */
-        jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n);
+        jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n, ctx->exp_num, ctx->exp_den, ctx->iso);
         const uint8_t use_fast_srgb = (memcmp(srgb, s_srgb_ref256, 256U) == 0) ? 1U : 0U;
         int32_t kr0_q16 = 65536L, kr1_q16 = 0L;
         c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
@@ -3822,6 +4066,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
     /* At ISO >= 800 with NR ON, fall back from 5x5 sharpening to smooth 3x3 bilinear (faster + zero noise boost) */
     const uint8_t use_malvar  = (ctx->anti_alias && !nr.use_bilin_nr) ? 1U : 0U;
     const uint8_t raw_imp_thr = nr.raw_imp_thr;
+    const uint16_t *lin_g, *lin_r, *lin_b;
+    jpeg_build_unstep_lin3(lin, bl4, ctx->exp_num, ctx->exp_den, ctx->iso, &lin_g, &lin_r, &lin_b);
 
     for (uint8_t mcu_y = 0; mcu_y < MCU_ROWS; mcu_y++)
     {
@@ -3907,32 +4153,33 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                                 c_raw = bayer_despeckle_u8(c_raw, rc[xm2], rc[xp2], rp2[x], rn2[x], raw_imp_thr);
                             }
                         }
-                        int32_t c_val = (int32_t)lin[c_raw];
                         int32_t rv, gv, bv;
                         if (even_y)
                         {
                             if (even_x)
                             {
                                 /* G on R row */
-                                int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                               (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
-                                int32_t h2   = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]];
-                                int32_t v2   = (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
+                                int32_t c_val = (int32_t)lin_g[c_raw];
+                                int32_t diag = (int32_t)lin_g[rp[xm]] + (int32_t)lin_g[rp[xp]] +
+                                               (int32_t)lin_g[rn[xm]] + (int32_t)lin_g[rn[xp]];
+                                int32_t h2   = (int32_t)lin_g[rc[xm2]] + (int32_t)lin_g[rc[xp2]];
+                                int32_t v2   = (int32_t)lin_g[rp2[x]]  + (int32_t)lin_g[rn2[x]];
                                 gv = c_val;
-                                rv = (10 * c_val + 8 * ((int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]]) -
+                                rv = (10 * c_val + 8 * ((int32_t)lin_r[rc[xm]] + (int32_t)lin_r[rc[xp]]) -
                                       2 * (diag + h2) + v2 + 8) >> 4;
-                                bv = (10 * c_val + 8 * ((int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]])  -
+                                bv = (10 * c_val + 8 * ((int32_t)lin_b[rp[x]]  + (int32_t)lin_b[rn[x]])  -
                                       2 * (diag + v2) + h2 + 8) >> 4;
                             }
                             else
                             {
                                 /* R site */
-                                int32_t hv1  = (int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]] +
-                                               (int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]];
-                                int32_t hv2  = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]] +
-                                               (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
-                                int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                               (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
+                                int32_t c_val = (int32_t)lin_r[c_raw];
+                                int32_t hv1  = (int32_t)lin_g[rc[xm]] + (int32_t)lin_g[rc[xp]] +
+                                               (int32_t)lin_g[rp[x]]  + (int32_t)lin_g[rn[x]];
+                                int32_t hv2  = (int32_t)lin_r[rc[xm2]] + (int32_t)lin_r[rc[xp2]] +
+                                               (int32_t)lin_r[rp2[x]]  + (int32_t)lin_r[rn2[x]];
+                                int32_t diag = (int32_t)lin_b[rp[xm]] + (int32_t)lin_b[rp[xp]] +
+                                               (int32_t)lin_b[rn[xm]] + (int32_t)lin_b[rn[xp]];
                                 rv = c_val;
                                 gv = (4 * c_val + 2 * hv1 - hv2 + 4) >> 3;
                                 bv = (12 * c_val + 4 * diag - 3 * hv2 + 8) >> 4;
@@ -3943,12 +4190,13 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                             if (even_x)
                             {
                                 /* B site */
-                                int32_t hv1  = (int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]] +
-                                               (int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]];
-                                int32_t hv2  = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]] +
-                                               (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
-                                int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                               (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
+                                int32_t c_val = (int32_t)lin_b[c_raw];
+                                int32_t hv1  = (int32_t)lin_g[rc[xm]] + (int32_t)lin_g[rc[xp]] +
+                                               (int32_t)lin_g[rp[x]]  + (int32_t)lin_g[rn[x]];
+                                int32_t hv2  = (int32_t)lin_b[rc[xm2]] + (int32_t)lin_b[rc[xp2]] +
+                                               (int32_t)lin_b[rp2[x]]  + (int32_t)lin_b[rn2[x]];
+                                int32_t diag = (int32_t)lin_r[rp[xm]] + (int32_t)lin_r[rp[xp]] +
+                                               (int32_t)lin_r[rn[xm]] + (int32_t)lin_r[rn[xp]];
                                 bv = c_val;
                                 gv = (4 * c_val + 2 * hv1 - hv2 + 4) >> 3;
                                 rv = (12 * c_val + 4 * diag - 3 * hv2 + 8) >> 4;
@@ -3956,14 +4204,15 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                             else
                             {
                                 /* G on B row */
-                                int32_t diag = (int32_t)lin[rp[xm]] + (int32_t)lin[rp[xp]] +
-                                               (int32_t)lin[rn[xm]] + (int32_t)lin[rn[xp]];
-                                int32_t h2   = (int32_t)lin[rc[xm2]] + (int32_t)lin[rc[xp2]];
-                                int32_t v2   = (int32_t)lin[rp2[x]]  + (int32_t)lin[rn2[x]];
+                                int32_t c_val = (int32_t)lin_g[c_raw];
+                                int32_t diag = (int32_t)lin_g[rp[xm]] + (int32_t)lin_g[rp[xp]] +
+                                               (int32_t)lin_g[rn[xm]] + (int32_t)lin_g[rn[xp]];
+                                int32_t h2   = (int32_t)lin_g[rc[xm2]] + (int32_t)lin_g[rc[xp2]];
+                                int32_t v2   = (int32_t)lin_g[rp2[x]]  + (int32_t)lin_g[rn2[x]];
                                 gv = c_val;
-                                bv = (10 * c_val + 8 * ((int32_t)lin[rc[xm]] + (int32_t)lin[rc[xp]]) -
+                                bv = (10 * c_val + 8 * ((int32_t)lin_b[rc[xm]] + (int32_t)lin_b[rc[xp]]) -
                                       2 * (diag + h2) + v2 + 8) >> 4;
-                                rv = (10 * c_val + 8 * ((int32_t)lin[rp[x]]  + (int32_t)lin[rn[x]])  -
+                                rv = (10 * c_val + 8 * ((int32_t)lin_r[rp[x]]  + (int32_t)lin_r[rn[x]])  -
                                       2 * (diag + v2) + h2 + 8) >> 4;
                             }
                         }
@@ -3987,22 +4236,21 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                                 c_raw = bayer_despeckle_u8(c_raw, rc[xm2], rc[xp2], rp2[x], rn2[x], raw_imp_thr);
                             }
                         }
-                        uint16_t c12 = lin[c_raw];
                         if (even_y)
                         {
                             if (even_x)
                             {
                                 /* G site */
-                                g12 = c12;
-                                r12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]]) >> 1);
-                                b12 = (uint16_t)(((uint32_t)lin[rp[x]]  + lin[rn[x]])  >> 1);
+                                g12 = lin_g[c_raw];
+                                r12 = (uint16_t)(((uint32_t)lin_r[rc[xm]] + lin_r[rc[xp]]) >> 1);
+                                b12 = (uint16_t)(((uint32_t)lin_b[rp[x]]  + lin_b[rn[x]])  >> 1);
                             }
                             else
                             {
                                 /* R site */
-                                r12 = c12;
-                                g12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]] + lin[rp[x]] + lin[rn[x]]) >> 2);
-                                b12 = (uint16_t)(((uint32_t)lin[rp[xm]] + lin[rp[xp]] + lin[rn[xm]] + lin[rn[xp]]) >> 2);
+                                r12 = lin_r[c_raw];
+                                g12 = (uint16_t)(((uint32_t)lin_g[rc[xm]] + lin_g[rc[xp]] + lin_g[rp[x]] + lin_g[rn[x]]) >> 2);
+                                b12 = (uint16_t)(((uint32_t)lin_b[rp[xm]] + lin_b[rp[xp]] + lin_b[rn[xm]] + lin_b[rn[xp]]) >> 2);
                             }
                         }
                         else
@@ -4010,16 +4258,16 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                             if (even_x)
                             {
                                 /* B site */
-                                b12 = c12;
-                                g12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]] + lin[rp[x]] + lin[rn[x]]) >> 2);
-                                r12 = (uint16_t)(((uint32_t)lin[rp[xm]] + lin[rp[xp]] + lin[rn[xm]] + lin[rn[xp]]) >> 2);
+                                b12 = lin_b[c_raw];
+                                g12 = (uint16_t)(((uint32_t)lin_g[rc[xm]] + lin_g[rc[xp]] + lin_g[rp[x]] + lin_g[rn[x]]) >> 2);
+                                r12 = (uint16_t)(((uint32_t)lin_r[rp[xm]] + lin_r[rp[xp]] + lin_r[rn[xm]] + lin_r[rn[xp]]) >> 2);
                             }
                             else
                             {
                                 /* G site */
-                                g12 = c12;
-                                b12 = (uint16_t)(((uint32_t)lin[rc[xm]] + lin[rc[xp]]) >> 1);
-                                r12 = (uint16_t)(((uint32_t)lin[rp[x]]  + lin[rn[x]])  >> 1);
+                                g12 = lin_g[c_raw];
+                                b12 = (uint16_t)(((uint32_t)lin_b[rc[xm]] + lin_b[rc[xp]]) >> 1);
+                                r12 = (uint16_t)(((uint32_t)lin_r[rp[x]]  + lin_r[rn[x]])  >> 1);
                             }
                         }
                     }

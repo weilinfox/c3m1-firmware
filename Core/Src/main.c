@@ -110,6 +110,8 @@ static uint16_t g_lut_last_r_q8        = 0U;
 static uint16_t g_lut_last_b_q8        = 0U;
 static uint16_t g_lut_last_boost_q8    = 0U;
 static uint8_t  g_lut_last_gain_x      = 1U;   /* Active hardware gain_x (1..32) for per-channel 12-bit BlackLevel */
+static uint16_t g_lut_last_aec         = 500U; /* Active fast-shutter AEC lines (1..500) for incomplete-reset LUT */
+static uint16_t g_lut_last_gain_q4     = 16U;  /* Active sensor analog gain in Q4 (16..496) */
 static uint16_t g_preview_boost_q8     = 256U; /* 256 = 1.0x digital boost for extreme slow shutters */
 static uint8_t  g_ae_settle_frames     = 0U;   /* Skip 1 frame after SCCB write so new exposure settles */
 static uint8_t  g_pending_ae_apply     = 0U;   /* Applied atomically right after VSYNC (g_vsync_state==1) */
@@ -272,7 +274,8 @@ static uint8_t battery_is_cutoff_low(void)
     return (g_bat_mv >= BAT_PRESENT_MIN_MV && g_bat_mv < BAT_CUTOFF_MV) ? 1U : 0U;
 }
 
-static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t boost_q8, uint8_t gain_x);
+static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t boost_q8,
+                                     uint8_t gain_x, uint16_t aec_fast, uint16_t gain_q4);
 
 static int8_t meter_eff_q4_to_ev_x10(uint32_t eff_q4)
 {
@@ -317,7 +320,8 @@ static void cfg_apply_to_runtime(void)
     {
         g_wb_r_q8 = wbr;
         g_wb_b_q8 = wbb;
-        raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8, g_lut_last_gain_x);
+        raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8,
+                                 g_lut_last_gain_x, g_lut_last_aec, g_lut_last_gain_q4);
     }
 
     if (!g_cfg.film_lever)
@@ -922,7 +926,8 @@ static inline uint8_t linear12_to_srgb8(uint32_t v12)
     return (uint8_t)(s0 + (((s1 - s0) * frac + 8UL) >> 4));
 }
 
-static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t boost_q8, uint8_t gain_x)
+static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t boost_q8,
+                                     uint8_t gain_x, uint16_t aec_fast, uint16_t gain_q4)
 {
     /* Normalize whitepoint by min(wb_r, 1.0, wb_b) so clipped warm-WB/3200K highlights stay neutral white */
     uint32_t min_wb = 256UL;
@@ -947,12 +952,45 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
     const uint16_t bl_g12 = bl4[3]; /* 1x viewfinder samples odd-row G1 */
     const uint16_t bl_b12 = bl4[2];
 
+    uint32_t wp_max = 1UL, wp_un = 1UL;
+    if (aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC)
+    {
+        wp_max = (s_inv_gamma_12[255] > bl_g12) ? (uint32_t)(s_inv_gamma_12[255] - bl_g12) : 1UL;
+        wp_un  = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)wp_max, aec_fast, gain_q4, C3M1_OV7725_QMID_G);
+        if (wp_un < 256UL)
+        {
+            wp_un = 256UL;
+        }
+    }
+
     for (uint16_t i = 0; i < 256U; i++)
     {
         uint16_t v12   = s_inv_gamma_12[i];
         uint32_t lin_r = (v12 > bl_r12) ? (uint32_t)(v12 - bl_r12) : 0UL;
         uint32_t lin_g = (v12 > bl_g12) ? (uint32_t)(v12 - bl_g12) : 0UL;
         uint32_t lin_b = (v12 > bl_b12) ? (uint32_t)(v12 - bl_b12) : 0UL;
+
+        if (aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC)
+        {
+            if (lin_r > 0UL)
+            {
+                lin_r = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)lin_r, aec_fast, gain_q4, C3M1_OV7725_QMID_R);
+                lin_r = (lin_r * wp_max + (wp_un >> 1)) / wp_un;
+                if (lin_r > 4064UL) lin_r = 4064UL;
+            }
+            if (lin_g > 0UL)
+            {
+                lin_g = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)lin_g, aec_fast, gain_q4, C3M1_OV7725_QMID_G);
+                lin_g = (lin_g * wp_max + (wp_un >> 1)) / wp_un;
+                if (lin_g > 4064UL) lin_g = 4064UL;
+            }
+            if (lin_b > 0UL)
+            {
+                lin_b = (uint32_t)c3m1_ov7725_unstep_12((uint16_t)lin_b, aec_fast, gain_q4, C3M1_OV7725_QMID_B);
+                lin_b = (lin_b * wp_max + (wp_un >> 1)) / wp_un;
+                if (lin_b > 4064UL) lin_b = 4064UL;
+            }
+        }
 
         s_lut_r6[i] = (uint8_t)(linear12_to_srgb8((lin_r * scale_r) >> 8) >> 2);
         s_lut_g6[i] = (uint8_t)(linear12_to_srgb8((lin_g * scale_g) >> 8) >> 2);
@@ -963,6 +1001,8 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
     g_lut_last_b_q8     = wb_b_q8;
     g_lut_last_boost_q8 = boost_q8;
     g_lut_last_gain_x   = gain_x;
+    g_lut_last_aec      = aec_fast;
+    g_lut_last_gain_q4  = gain_q4;
 }
 
 /*
@@ -1072,12 +1112,28 @@ static void ae_seed_on_mode_transition(uint8_t prev_dial, uint8_t prev_iso)
 static void raw_apply_preview_exposure(uint8_t mark_dirty)
 {
     uint8_t auto_gain_reg = ov7725_gain_q4_to_reg(g_auto_gain_q4);
-    uint16_t boost  = ov7725_apply_always_raw_preview(g_dial_pos, g_iso_idx, g_auto_aec, auto_gain_reg);
-    uint8_t  gain_x = ov7725_get_active_gain_x();
+    uint16_t boost    = ov7725_apply_always_raw_preview(g_dial_pos, g_iso_idx, g_auto_aec, auto_gain_reg);
+    uint8_t  gain_x   = ov7725_get_active_gain_x();
+    uint16_t aec_fast = ov7725_get_active_aec_fast();
+    uint16_t gain_q4  = ov7725_get_active_gain_q4();
     g_preview_boost_q8 = boost;
-    if (boost != g_lut_last_boost_q8 || gain_x != g_lut_last_gain_x)
+    uint8_t aec_dirty = 0U;
+    if (aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC || g_lut_last_aec < C3M1_OV7725_UNSTEP_MAX_AEC)
     {
-        raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, boost, gain_x);
+        uint16_t da    = (aec_fast > g_lut_last_aec) ? (uint16_t)(aec_fast - g_lut_last_aec)
+                                                     : (uint16_t)(g_lut_last_aec - aec_fast);
+        uint16_t dg    = (gain_q4  > g_lut_last_gain_q4) ? (uint16_t)(gain_q4 - g_lut_last_gain_q4)
+                                                         : (uint16_t)(g_lut_last_gain_q4 - gain_q4);
+        uint16_t thr_a = (uint16_t)((aec_fast >> 4) + 1U);
+        if ((aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC) != (g_lut_last_aec < C3M1_OV7725_UNSTEP_MAX_AEC) ||
+            da >= thr_a || dg >= 4U)
+        {
+            aec_dirty = 1U;
+        }
+    }
+    if (boost != g_lut_last_boost_q8 || gain_x != g_lut_last_gain_x || aec_dirty)
+    {
+        raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, boost, gain_x, aec_fast, gain_q4);
     }
     if (mark_dirty)
     {
@@ -1132,12 +1188,35 @@ static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint
             uint32_t avg_b = (uint32_t)net_b / wb_cnt;
             if (avg_r >= 48UL && avg_g >= 48UL && avg_b >= 32UL)
             {
-                /* Shift >> 3 keeps (sg_s * 256) <= 2.41e9 < UINT32_MAX with pure 32-bit UDIV */
-                uint32_t sr_s = (uint32_t)net_r >> 3;
-                uint32_t sg_s = (uint32_t)net_g >> 3;
-                uint32_t sb_s = (uint32_t)net_b >> 3;
-                uint32_t tr   = (sg_s * 256UL + (sr_s >> 1)) / sr_s;
-                uint32_t tb   = (sg_s * 256UL + (sb_s >> 1)) / sb_s;
+                uint32_t tr, tb;
+                uint16_t aec_fast = ov7725_get_active_aec_fast();
+                uint8_t  used_unstep = 0U;
+                if (aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC)
+                {
+                    uint16_t gain_q4 = ov7725_get_active_gain_q4();
+                    uint32_t cr = c3m1_ov7725_unstep_12((uint16_t)((avg_r > 4064UL) ? 4064UL : avg_r),
+                                                        aec_fast, gain_q4, C3M1_OV7725_QMID_R);
+                    uint32_t cg = c3m1_ov7725_unstep_12((uint16_t)((avg_g > 4064UL) ? 4064UL : avg_g),
+                                                        aec_fast, gain_q4, C3M1_OV7725_QMID_G);
+                    uint32_t cb = c3m1_ov7725_unstep_12((uint16_t)((avg_b > 4064UL) ? 4064UL : avg_b),
+                                                        aec_fast, gain_q4, C3M1_OV7725_QMID_B);
+                    if ((cr != avg_r || cg != avg_g || cb != avg_b) &&
+                        cr >= 24UL && cg >= 24UL && cb >= 16UL)
+                    {
+                        tr = (cg * 256UL + (cr >> 1)) / cr;
+                        tb = (cg * 256UL + (cb >> 1)) / cb;
+                        used_unstep = 1U;
+                    }
+                }
+                if (!used_unstep)
+                {
+                    /* Shift >> 3 keeps (sg_s * 256) <= 2.41e9 < UINT32_MAX with pure 32-bit UDIV */
+                    uint32_t sr_s = (uint32_t)net_r >> 3;
+                    uint32_t sg_s = (uint32_t)net_g >> 3;
+                    uint32_t sb_s = (uint32_t)net_b >> 3;
+                    tr = (sg_s * 256UL + (sr_s >> 1)) / sr_s;
+                    tb = (sg_s * 256UL + (sb_s >> 1)) / sb_s;
+                }
                 if (tr < 150UL)  tr = 150UL;
                 if (tr > 560UL)  tr = 560UL;
                 if (tb < 180UL)  tb = 180UL;
@@ -1152,7 +1231,8 @@ static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint
                 if (db < 0) db = -db;
                 if (dr >= 4 || db >= 4 || g_preview_boost_q8 != g_lut_last_boost_q8)
                 {
-                    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8, g_lut_last_gain_x);
+                    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8,
+                                             g_lut_last_gain_x, g_lut_last_aec, g_lut_last_gain_q4);
                 }
 
                 uint16_t cur_k = c3m1_wb_gains_to_kelvin(g_wb_r_q8, g_wb_b_q8);
@@ -4412,6 +4492,7 @@ static void __attribute__((optimize("O2"))) thumb_warp_row_rgb888(uint8_t *dst_r
 static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *dst_rgb480, uint16_t src_ty,
                                                                      uint8_t *even_row0, uint8_t *odd_row0,
                                                                      uint8_t *even_row1, uint8_t *odd_row1,
+                                                                     const uint16_t *lin,
                                                                      const uint16_t bl4[4], uint32_t vig_scale)
 {
     const uint8_t use_box4 = (even_row1 != NULL && odd_row1 != NULL) ? 1U : 0U;
@@ -4435,29 +4516,29 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
         if (use_box4)
         {
             /* Full 4x4 linear-light box average (4R + 8G + 4B GRBG quads): eliminates 1X playback moire & aliasing */
-            r12 = (uint16_t)(((uint32_t)s_inv_gamma_12[even_row0[x + 1U]] +
-                              (uint32_t)s_inv_gamma_12[even_row0[x + 3U]] +
-                              (uint32_t)s_inv_gamma_12[even_row1[x + 1U]] +
-                              (uint32_t)s_inv_gamma_12[even_row1[x + 3U]] + 2UL) >> 2);
-            b12 = (uint16_t)(((uint32_t)s_inv_gamma_12[odd_row0[x + 0U]] +
-                              (uint32_t)s_inv_gamma_12[odd_row0[x + 2U]] +
-                              (uint32_t)s_inv_gamma_12[odd_row1[x + 0U]] +
-                              (uint32_t)s_inv_gamma_12[odd_row1[x + 2U]] + 2UL) >> 2);
-            g12 = (uint16_t)(((uint32_t)s_inv_gamma_12[even_row0[x + 0U]] +
-                              (uint32_t)s_inv_gamma_12[even_row0[x + 2U]] +
-                              (uint32_t)s_inv_gamma_12[odd_row0[x + 1U]]  +
-                              (uint32_t)s_inv_gamma_12[odd_row0[x + 3U]]  +
-                              (uint32_t)s_inv_gamma_12[even_row1[x + 0U]] +
-                              (uint32_t)s_inv_gamma_12[even_row1[x + 2U]] +
-                              (uint32_t)s_inv_gamma_12[odd_row1[x + 1U]]  +
-                              (uint32_t)s_inv_gamma_12[odd_row1[x + 3U]]  + 4UL) >> 3);
+            r12 = (uint16_t)(((uint32_t)lin[even_row0[x + 1U]] +
+                              (uint32_t)lin[even_row0[x + 3U]] +
+                              (uint32_t)lin[even_row1[x + 1U]] +
+                              (uint32_t)lin[even_row1[x + 3U]] + 2UL) >> 2);
+            b12 = (uint16_t)(((uint32_t)lin[odd_row0[x + 0U]] +
+                              (uint32_t)lin[odd_row0[x + 2U]] +
+                              (uint32_t)lin[odd_row1[x + 0U]] +
+                              (uint32_t)lin[odd_row1[x + 2U]] + 2UL) >> 2);
+            g12 = (uint16_t)(((uint32_t)lin[even_row0[x + 0U]] +
+                              (uint32_t)lin[even_row0[x + 2U]] +
+                              (uint32_t)lin[odd_row0[x + 1U]]  +
+                              (uint32_t)lin[odd_row0[x + 3U]]  +
+                              (uint32_t)lin[even_row1[x + 0U]] +
+                              (uint32_t)lin[even_row1[x + 2U]] +
+                              (uint32_t)lin[odd_row1[x + 1U]]  +
+                              (uint32_t)lin[odd_row1[x + 3U]]  + 4UL) >> 3);
         }
         else
         {
-            g12 = (uint16_t)(((uint32_t)s_inv_gamma_12[even_row0[x]] +
-                              (uint32_t)s_inv_gamma_12[odd_row0[x + 1U]]) >> 1);
-            r12 = s_inv_gamma_12[even_row0[x + 1U]];
-            b12 = s_inv_gamma_12[odd_row0[x]];
+            g12 = (uint16_t)(((uint32_t)lin[even_row0[x]] +
+                              (uint32_t)lin[odd_row0[x + 1U]]) >> 1);
+            r12 = lin[even_row0[x + 1U]];
+            b12 = lin[odd_row0[x]];
         }
 
         uint16_t bl_g_avg = (uint16_t)(((uint32_t)bl4[0] + bl4[3] + 1UL) >> 1);
@@ -4507,7 +4588,18 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
     FRESULT fres;
 
     /* 1. Write 2,048-byte multi-IFD DNG 1.4 header (IFD0 preview + SubIFD RAW + ExifIFD + OpcodeList3) */
-    c3m1_dng_build_header(buf, s_inv_gamma_12, bl4, g_wb_r_q8, g_wb_b_q8, exif, lens);
+    uint32_t scratch_sz = 0UL;
+    uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
+    uint16_t *lin_dng   = (scratch != NULL && scratch_sz >= (7680UL + 1288UL + 512UL))
+                        ? (uint16_t *)(void *)(scratch + 7680UL + 1288UL)
+                        : (uint16_t *)(void *)&buf[2048];
+    c3m1_ov7725_build_lin_dng(lin_dng, s_inv_gamma_12, bl4,
+                              (exif != NULL) ? exif->exp_num : 1UL,
+                              (exif != NULL) ? exif->exp_den : 100UL,
+                              (exif != NULL) ? exif->iso     : 100U);
+    const uint16_t *thumb_lin = (lin_dng != (uint16_t *)(void *)&buf[2048]) ? lin_dng : s_inv_gamma_12;
+
+    c3m1_dng_build_header(buf, lin_dng, bl4, g_wb_r_q8, g_wb_b_q8, exif, lens);
     fres = f_write(fp, buf, C3M1_DNG_HEADER_SIZE, &written);
     if (fres != FR_OK || written != C3M1_DNG_HEADER_SIZE)
     {
@@ -4517,8 +4609,6 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
 
     /* 2. Pass 1: Stream 160x120 RGB embedded preview thumbnail (57,600 B) from AL422B */
     fifo_prepare_read();
-    uint32_t scratch_sz = 0UL;
-    uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
     uint8_t *const even_row0 = s_raw_row_buf;         /* 648 B, 4B aligned */
     uint8_t *const odd_row0  = (uint8_t *)s_line_buf; /* 644 B inside contiguous 1,280 B s_line_buf */
     /* Borrow 2x644 B (4B aligned) past ring16 (7,680 B) for 4x4 box AA when anti_alias=ON (0 B .bss) */
@@ -4549,7 +4639,7 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
             {
                 dng_decode_thumb_src_row(ring16 + (uint32_t)(next_src_ty & 15U) * (C3M1_DNG_THUMB_W * 3U),
                                          next_src_ty, even_row0, odd_row0, even_row1, odd_row1,
-                                         bl4, vig_scale);
+                                         thumb_lin, bl4, vig_scale);
                 next_src_ty++;
             }
             thumb_warp_row_rgb888(row_dst, ring16, ty, kr0_q16, kr1_q16);
@@ -4557,7 +4647,7 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
         else
         {
             dng_decode_thumb_src_row(row_dst, ty, even_row0, odd_row0, even_row1, odd_row1,
-                                     bl4, vig_scale);
+                                     thumb_lin, bl4, vig_scale);
         }
 
         if (row_dst == &buf[buf_idx])
@@ -6624,11 +6714,15 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
 {
     uint16_t prev_boost = g_lut_last_boost_q8;
     uint8_t  prev_gx    = g_lut_last_gain_x;
+    uint16_t prev_aec   = g_lut_last_aec;
+    uint16_t prev_gq4   = g_lut_last_gain_q4;
     uint8_t  cap_gx     = (uint8_t)((camera_get_capture_iso() + 50U) / 100U);
     if (cap_gx < 1U) cap_gx = 1U;
+    uint16_t cap_aec    = camera_needs_slow_capture() ? 500U : ov7725_get_active_aec_fast();
+    uint16_t cap_gq4    = camera_needs_slow_capture() ? 16U  : ov7725_get_active_gain_q4();
 
     osd_rebuild_bar_buf(status_label, status_color);
-    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, 256U, cap_gx);
+    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, 256U, cap_gx, cap_aec, cap_gq4);
 
     const uint16_t pair_cnt = VIEWFINDER_HEIGHT / 2U; /* 120 full pairs = full 320x240 */
     const int8_t   vf_dist  = g_cfg.lens_dist_incam ? g_cfg.lens_distort : 0;
@@ -6809,7 +6903,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
     }
     lcd_dma_wait();
 
-    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, prev_boost, prev_gx);
+    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, prev_boost, prev_gx, prev_aec, prev_gq4);
 }
 
 static uint8_t camera_capture_one_to_fifo(uint8_t is_first_frame, const char *save_bar_label)
@@ -8983,7 +9077,7 @@ int main(void)
         C3M1_LOG("CMOS_Init_Successfully\r\n");
     }
     ov7725_RAW_init();
-    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8, 1U);
+    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8, 1U, 500U, 16U);
     raw_apply_preview_exposure(1U);
 
     boot_anim_finish(boot_t0);

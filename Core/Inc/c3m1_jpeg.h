@@ -131,6 +131,26 @@ uint8_t c3m1_color_bw_cam12_to_y8(uint16_t r12, uint16_t g12, uint16_t b12,
 /* Map calibrated OV7725 AWB Q8 gains (wb_r, wb_b) to nearest 100 K CCT (2500..9900 K) */
 uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8);
 
+/*
+ * OV7725 fast-shutter (< 1/65 s, AEC < 350 lines @22,959 lines/s) incomplete-reset
+ * residual-charge compensation (Experiment 8):
+ *   Forward silicon law: y_meas = y_true + (76 * gain_q4 / 16) * sig((Q_idle - Q_mid) / 300)
+ *   where Q_idle = y_true * (500 - AEC) * 16 / (AEC * gain_q4).
+ *   Exact 32-bit integer monotone inverse; bit-exact identity for AEC >= 350 (dq == 0 for all AEC >= 347,
+ *   completely bypassing indoor 50 Hz 1/50 s = 459 and 60 Hz 1/60 s = 383).
+ */
+#define C3M1_OV7725_UNSTEP_MAX_AEC  350U
+#define C3M1_OV7725_QMID_R          4200U
+#define C3M1_OV7725_QMID_G          4400U
+#define C3M1_OV7725_QMID_B          3600U
+#define C3M1_OV7725_QMID_SHARED     4000U
+
+uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den);
+uint16_t c3m1_ov7725_gain_q4_from_iso(uint16_t iso);
+uint16_t c3m1_ov7725_unstep_12(uint16_t y_meas, uint16_t aec_fast, uint16_t gain_q4, uint16_t q_mid);
+void     c3m1_ov7725_build_lin_dng(uint16_t dst[256], const uint16_t src[256], const uint16_t bl4[4],
+                                   uint32_t exp_num, uint32_t exp_den, uint16_t iso);
+
 /**
  * @brief  Convert 16-bit linear HDR camera RGB directly to pre-tone sRGB luma (0..255), skipping color CCM.
  */
