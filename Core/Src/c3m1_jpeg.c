@@ -3231,21 +3231,21 @@ static void __attribute__((noinline, optimize("O2"))) warp_fill_one_blk_gray(
 /* Noinline leaf helper sharing one warp_tile_t across a 16x8 pair of B&W 8x8 blocks (halves precomputes) */
 static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_pair_gray(
     uint16_t x0, uint16_t y0, uint16_t y_bot,
-    int32_t kr0_q16, int32_t kr1_q16,
+    const c3m1_lens_warp_t *warp,
     uint32_t vig_scale, uint8_t cmode, const uint8_t *srgb,
     int8_t y_blk_l[8][8], int8_t y_blk_r[8][8])
 {
     uint16_t lx00, ly00, lx10, ly10, lx01, ly01, lx11, ly11;
     uint16_t rx00, ry00, rx10, ry10, rx01, ry01, rx11, ry11;
-    c3m1_lens_warp_vga_q4(x0,                   y0,    kr0_q16, kr1_q16, &lx00, &ly00);
-    c3m1_lens_warp_vga_q4((uint16_t)(x0 + 7U),  y0,    kr0_q16, kr1_q16, &lx10, &ly10);
-    c3m1_lens_warp_vga_q4(x0,                   y_bot, kr0_q16, kr1_q16, &lx01, &ly01);
-    c3m1_lens_warp_vga_q4((uint16_t)(x0 + 7U),  y_bot, kr0_q16, kr1_q16, &lx11, &ly11);
+    c3m1_lens_warp_vga_q4_ex(x0,                   y0,    warp, &lx00, &ly00);
+    c3m1_lens_warp_vga_q4_ex((uint16_t)(x0 + 7U),  y0,    warp, &lx10, &ly10);
+    c3m1_lens_warp_vga_q4_ex(x0,                   y_bot, warp, &lx01, &ly01);
+    c3m1_lens_warp_vga_q4_ex((uint16_t)(x0 + 7U),  y_bot, warp, &lx11, &ly11);
 
-    c3m1_lens_warp_vga_q4((uint16_t)(x0 + 8U),  y0,    kr0_q16, kr1_q16, &rx00, &ry00);
-    c3m1_lens_warp_vga_q4((uint16_t)(x0 + 15U), y0,    kr0_q16, kr1_q16, &rx10, &ry10);
-    c3m1_lens_warp_vga_q4((uint16_t)(x0 + 8U),  y_bot, kr0_q16, kr1_q16, &rx01, &ry01);
-    c3m1_lens_warp_vga_q4((uint16_t)(x0 + 15U), y_bot, kr0_q16, kr1_q16, &rx11, &ry11);
+    c3m1_lens_warp_vga_q4_ex((uint16_t)(x0 + 8U),  y0,    warp, &rx00, &ry00);
+    c3m1_lens_warp_vga_q4_ex((uint16_t)(x0 + 15U), y0,    warp, &rx10, &ry10);
+    c3m1_lens_warp_vga_q4_ex((uint16_t)(x0 + 8U),  y_bot, warp, &rx01, &ry01);
+    c3m1_lens_warp_vga_q4_ex((uint16_t)(x0 + 15U), y_bot, warp, &rx11, &ry11);
 
     const uint16_t xs[8] = { lx00, lx10, lx01, lx11, rx00, rx10, rx01, rx11 };
     const uint16_t ys[8] = { ly00, ly10, ly01, ly11, ry00, ry10, ry01, ry11 };
@@ -3262,10 +3262,12 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_pair_gray(
     uint32_t gq8_l = 256UL, gq8_r = 256UL;
     if (vig_scale != 0UL)
     {
-        gq8_l = c3m1_lens_vig_gain_q8((uint16_t)(((uint32_t)lx00 + lx10 + lx01 + lx11) >> 6),
-                                      (uint16_t)(((uint32_t)ly00 + ly10 + ly01 + ly11) >> 6), vig_scale);
-        gq8_r = c3m1_lens_vig_gain_q8((uint16_t)(((uint32_t)rx00 + rx10 + rx01 + rx11) >> 6),
-                                      (uint16_t)(((uint32_t)ry00 + ry10 + ry01 + ry11) >> 6), vig_scale);
+        gq8_l = c3m1_lens_vig_gain_q8_ex((uint16_t)(((uint32_t)lx00 + lx10 + lx01 + lx11) >> 6),
+                                         (uint16_t)(((uint32_t)ly00 + ly10 + ly01 + ly11) >> 6),
+                                         warp->cx, warp->cy, vig_scale);
+        gq8_r = c3m1_lens_vig_gain_q8_ex((uint16_t)(((uint32_t)rx00 + rx10 + rx01 + rx11) >> 6),
+                                         (uint16_t)(((uint32_t)ry00 + ry10 + ry01 + ry11) >> 6),
+                                         warp->cx, warp->cy, vig_scale);
     }
 
     warp_fill_one_blk_gray(&tile, lx00, ly00, lx10, ly10, lx01, ly01, lx11, ly11, gq8_l, cmode, srgb, y_blk_l);
@@ -3304,7 +3306,11 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
     const uint16_t        wbr       = ctx->wb_r_q8;
     const uint16_t        wbb       = ctx->wb_b_q8;
     const uint8_t         cmode     = ctx->color_mode;
-    const uint32_t        vig_scale = c3m1_lens_vig_scale_q16(ctx->lens_vignette);
+    const int8_t          cx_off    = c3m1_lens_clamp_ctr_off(ctx->lens_cx_off);
+    const int8_t          cy_off    = c3m1_lens_clamp_ctr_off(ctx->lens_cy_off);
+    const int16_t         vig_cx    = (int16_t)(320 + (int16_t)cx_off);
+    const int16_t         vig_cy    = (int16_t)(240 + (int16_t)cy_off);
+    const uint32_t        vig_scale = c3m1_lens_vig_scale_q16_ex(ctx->lens_vignette, cx_off, cy_off);
     int8_t                distort   = ctx->lens_distort;
     if (distort < -100) distort = -100;
     if (distort >  100) distort =  100;
@@ -3328,8 +3334,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
     if (distort != 0)
     {
         jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n, ctx->exp_num, ctx->exp_den, ctx->iso);
-        int32_t kr0_q16 = 65536L, kr1_q16 = 0L;
-        c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
+        c3m1_lens_warp_t warp;
+        c3m1_lens_warp_init(&warp, distort, cx_off, cy_off);
+        const uint16_t chk_x[3] = { 0U, (uint16_t)warp.cx, 639U };
         uint16_t next_fifo_row = 0U;
 
         for (uint8_t by = 0U; by < blk_rows; by++)
@@ -3338,11 +3345,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
             const uint16_t y_bot = (uint16_t)(y0 + 7U);
 
             uint16_t req_max = 3U;
-            static const uint16_t s_chk_x[3] = { 0U, 320U, 639U };
             for (uint8_t k = 0U; k < 3U; k++)
             {
                 uint16_t sx_q4, sy_q4;
-                c3m1_lens_warp_vga_q4(s_chk_x[k], y_bot, kr0_q16, kr1_q16, &sx_q4, &sy_q4);
+                c3m1_lens_warp_vga_q4_ex(chk_x[k], y_bot, &warp, &sx_q4, &sy_q4);
                 uint16_t sy0 = (uint16_t)(sy_q4 >> 4);
                 uint16_t hi  = (sy0 + 3U < JPEG_H) ? (uint16_t)(sy0 + 3U) : (uint16_t)(JPEG_H - 1U);
                 if (hi > req_max) req_max = hi;
@@ -3358,7 +3364,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
             {
                 const uint16_t x0 = (uint16_t)bx * 8U;
 
-                jpeg_warp_fill_pair_gray(x0, y0, y_bot, kr0_q16, kr1_q16,
+                jpeg_warp_fill_pair_gray(x0, y0, y_bot, &warp,
                                          vig_scale, cmode, srgb, y_blk, y_blk_r);
 
                 jpeg_bw_nr_tone_and_encode(&js, &nr, tone_lut, prev_bot_y, prev_right_y,
@@ -3428,7 +3434,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                     const uint8_t *rn2 = s_bayer_strip[dy + 4U];
                     const uint8_t  even_y = (uint8_t)((dy & 1U) == 0U);
                     const uint16_t py     = (uint16_t)((uint16_t)by * 8U + dy);
-                    const int32_t  vdy    = (int32_t)py - 240;
+                    const int32_t  vdy    = (int32_t)py - (int32_t)vig_cy;
                     const uint32_t vdy2   = (uint32_t)(vdy * vdy);
                     uint32_t       vig_gq8 = 256UL;
 
@@ -3578,7 +3584,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                         {
                             if ((dx & 3U) == 0U)
                             {
-                                int32_t  vdx = (int32_t)x + 1 - 320;
+                                int32_t  vdx = (int32_t)x + 1 - (int32_t)vig_cx;
                                 uint32_t d2  = (uint32_t)(vdx * vdx) + vdy2;
                                 vig_gq8 = 256UL + ((d2 * vig_scale + 32768UL) >> 16);
                             }
@@ -3688,7 +3694,7 @@ static void __attribute__((noinline, optimize("O2"))) warp_tile_sample_row_int(
     const warp_tile_t *t,
     int32_t sx_q12, int32_t sy_q12,
     int32_t dsx, int32_t dsy,
-    uint32_t vig_scale,
+    int16_t vig_cx, int16_t vig_cy, uint32_t vig_scale,
     uint16_t r_row[16], uint16_t g_row[16], uint16_t b_row[16])
 {
     uint32_t sxy[16];
@@ -3792,8 +3798,8 @@ static void __attribute__((noinline, optimize("O2"))) warp_tile_sample_row_int(
         for (uint32_t bx = 0UL; bx < 16UL; bx += 4UL)
         {
             uint32_t pk      = sxy[bx];
-            uint32_t vig_gq8 = c3m1_lens_vig_gain_q8((uint16_t)((pk & 0xFFFFUL) >> 4),
-                                                     (uint16_t)(pk >> 20), vig_scale);
+            uint32_t vig_gq8 = c3m1_lens_vig_gain_q8_ex((uint16_t)((pk & 0xFFFFUL) >> 4),
+                                                        (uint16_t)(pk >> 20), vig_cx, vig_cy, vig_scale);
             for (uint32_t k = 0UL; k < 4UL; k++)
             {
                 uint32_t idx = bx + k;
@@ -3823,7 +3829,7 @@ static void __attribute__((noinline, optimize("O2"))) warp_tile_sample_row_edge(
     const warp_tile_t *t,
     int32_t sx_q12, int32_t sy_q12,
     int32_t dsx, int32_t dsy,
-    uint32_t vig_scale,
+    int16_t vig_cx, int16_t vig_cy, uint32_t vig_scale,
     uint16_t r_row[16], uint16_t g_row[16], uint16_t b_row[16])
 {
     sx_q12 += 128L;
@@ -3844,8 +3850,8 @@ static void __attribute__((noinline, optimize("O2"))) warp_tile_sample_row_edge(
     {
         uint16_t sx0     = (uint16_t)((uint32_t)sx_q12 >> 8);
         uint16_t sy0     = (uint16_t)((uint32_t)sy_q12 >> 8);
-        uint32_t vig_gq8 = c3m1_lens_vig_gain_q8((uint16_t)(sx0 >> 4),
-                                                 (uint16_t)(sy0 >> 4), vig_scale);
+        uint32_t vig_gq8 = c3m1_lens_vig_gain_q8_ex((uint16_t)(sx0 >> 4),
+                                                    (uint16_t)(sy0 >> 4), vig_cx, vig_cy, vig_scale);
         for (uint8_t k = 0U; k < 4U; k++)
         {
             uint16_t sx_q4 = (uint16_t)((uint32_t)sx_q12 >> 8);
@@ -3870,7 +3876,7 @@ static void __attribute__((optimize("O2"))) jpeg_warp_sample_8rows_color(
     const warp_tile_t *tile,
     uint16_t xtl, uint16_t ytl, uint16_t xtr, uint16_t ytr,
     uint16_t xbl, uint16_t ybl, uint16_t xbr, uint16_t ybr,
-    uint8_t interior, uint32_t vig_scale, const c3m1_ccm_q8_t *ccm,
+    uint8_t interior, int16_t vig_cx, int16_t vig_cy, uint32_t vig_scale, const c3m1_ccm_q8_t *ccm,
     const uint8_t *srgb, uint8_t use_fast_srgb,
     int8_t y_mcu[8][16], int8_t cb_mcu[8][8], int8_t cr_mcu[8][8])
 {
@@ -3899,11 +3905,11 @@ static void __attribute__((optimize("O2"))) jpeg_warp_sample_8rows_color(
 
         if (__builtin_expect(interior != 0U, 1))
         {
-            warp_tile_sample_row_int(tile, sx_q12, sy_q12, dsx, dsy, vig_scale, r_row, g_row, b_row);
+            warp_tile_sample_row_int(tile, sx_q12, sy_q12, dsx, dsy, vig_cx, vig_cy, vig_scale, r_row, g_row, b_row);
         }
         else
         {
-            warp_tile_sample_row_edge(tile, sx_q12, sy_q12, dsx, dsy, vig_scale, r_row, g_row, b_row);
+            warp_tile_sample_row_edge(tile, sx_q12, sy_q12, dsx, dsy, vig_cx, vig_cy, vig_scale, r_row, g_row, b_row);
         }
 
         if (use_fast_srgb)
@@ -3917,11 +3923,11 @@ static void __attribute__((optimize("O2"))) jpeg_warp_sample_8rows_color(
     }
 }
 
-/* Noinline leaf helper sampling one 16x8 color MCU (used for |distort| > 45 with 50-row ring) */
+/* Noinline leaf helper sampling one 16x8 color MCU (used when 16x16 super-tile span > 34) */
 static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_mcu_color(
     uint16_t xtl, uint16_t ytl, uint16_t xtr, uint16_t ytr,
     uint16_t xbl, uint16_t ybl, uint16_t xbr, uint16_t ybr,
-    uint32_t vig_scale, const c3m1_ccm_q8_t *ccm, const uint8_t *srgb, uint8_t use_fast_srgb,
+    int16_t vig_cx, int16_t vig_cy, uint32_t vig_scale, const c3m1_ccm_q8_t *ccm, const uint8_t *srgb, uint8_t use_fast_srgb,
     int8_t y_mcu[8][16], int8_t cb_mcu[8][8], int8_t cr_mcu[8][8])
 {
     uint16_t sx_min = xtl, sx_max = xtl;
@@ -3939,17 +3945,17 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_mcu_color(
     warp_tile_t tile;
     warp_tile_precompute_box(&tile, sx_min, sx_max, sy_min, sy_max, s_ring_rows, s_mod50);
     jpeg_warp_sample_8rows_color(&tile, xtl, ytl, xtr, ytr, xbl, ybl, xbr, ybr,
-                                 interior, vig_scale, ccm, srgb, use_fast_srgb,
+                                 interior, vig_cx, vig_cy, vig_scale, ccm, srgb, use_fast_srgb,
                                  y_mcu, cb_mcu, cr_mcu);
 }
 
 /*
  * Noinline leaf helper sharing ONE 16x16 warp_tile_t across a vertical pair of 16x8 4:2:2 MCUs
- * (|distort| <= 45, 34-row ring -> halves warp_tile_precompute_box calls from 2,400 to 1,200, 100% bit-exact!).
+ * (34-row ring -> halves warp_tile_precompute_box calls from 2,400 to 1,200, 100% bit-exact!).
  */
 static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_super16_color(
     uint16_t x0, uint16_t y0,
-    int32_t kr0_q16, int32_t kr1_q16,
+    const c3m1_lens_warp_t *warp,
     uint32_t vig_scale, const c3m1_ccm_q8_t *ccm, const uint8_t *srgb, uint8_t use_fast_srgb,
     int8_t y_top[8][16], int8_t cb_top[8][8], int8_t cr_top[8][8],
     mcu_buf_422_t *bot)
@@ -3958,15 +3964,15 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_super16_col
     uint16_t t_xtl, t_ytl, t_xtr, t_ytr, t_xbl, t_ybl, t_xbr, t_ybr;
     uint16_t b_xtl, b_ytl, b_xtr, b_ytr, b_xbl, b_ybl, b_xbr, b_ybr;
 
-    c3m1_lens_warp_vga_q4(x0, y0,                  kr0_q16, kr1_q16, &t_xtl, &t_ytl);
-    c3m1_lens_warp_vga_q4(x1, y0,                  kr0_q16, kr1_q16, &t_xtr, &t_ytr);
-    c3m1_lens_warp_vga_q4(x0, (uint16_t)(y0 + 7U), kr0_q16, kr1_q16, &t_xbl, &t_ybl);
-    c3m1_lens_warp_vga_q4(x1, (uint16_t)(y0 + 7U), kr0_q16, kr1_q16, &t_xbr, &t_ybr);
+    c3m1_lens_warp_vga_q4_ex(x0, y0,                  warp, &t_xtl, &t_ytl);
+    c3m1_lens_warp_vga_q4_ex(x1, y0,                  warp, &t_xtr, &t_ytr);
+    c3m1_lens_warp_vga_q4_ex(x0, (uint16_t)(y0 + 7U), warp, &t_xbl, &t_ybl);
+    c3m1_lens_warp_vga_q4_ex(x1, (uint16_t)(y0 + 7U), warp, &t_xbr, &t_ybr);
 
-    c3m1_lens_warp_vga_q4(x0, (uint16_t)(y0 + 8U),  kr0_q16, kr1_q16, &b_xtl, &b_ytl);
-    c3m1_lens_warp_vga_q4(x1, (uint16_t)(y0 + 8U),  kr0_q16, kr1_q16, &b_xtr, &b_ytr);
-    c3m1_lens_warp_vga_q4(x0, (uint16_t)(y0 + 15U), kr0_q16, kr1_q16, &b_xbl, &b_ybl);
-    c3m1_lens_warp_vga_q4(x1, (uint16_t)(y0 + 15U), kr0_q16, kr1_q16, &b_xbr, &b_ybr);
+    c3m1_lens_warp_vga_q4_ex(x0, (uint16_t)(y0 + 8U),  warp, &b_xtl, &b_ytl);
+    c3m1_lens_warp_vga_q4_ex(x1, (uint16_t)(y0 + 8U),  warp, &b_xtr, &b_ytr);
+    c3m1_lens_warp_vga_q4_ex(x0, (uint16_t)(y0 + 15U), warp, &b_xbl, &b_ybl);
+    c3m1_lens_warp_vga_q4_ex(x1, (uint16_t)(y0 + 15U), warp, &b_xbr, &b_ybr);
 
     const uint16_t xs[8] = { t_xtl, t_xtr, t_xbl, t_xbr, b_xtl, b_xtr, b_xbl, b_xbr };
     const uint16_t ys[8] = { t_ytl, t_ytr, t_ybl, t_ybr, b_ytl, b_ytr, b_ybl, b_ybr };
@@ -3983,10 +3989,10 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_super16_col
     warp_tile_precompute_box(&tile, sx_min, sx_max, sy_min, sy_max, s_ring_rows, s_mod34);
 
     jpeg_warp_sample_8rows_color(&tile, t_xtl, t_ytl, t_xtr, t_ytr, t_xbl, t_ybl, t_xbr, t_ybr,
-                                 interior, vig_scale, ccm, srgb, use_fast_srgb,
+                                 interior, warp->cx, warp->cy, vig_scale, ccm, srgb, use_fast_srgb,
                                  y_top, cb_top, cr_top);
     jpeg_warp_sample_8rows_color(&tile, b_xtl, b_ytl, b_xtr, b_ytr, b_xbl, b_ybl, b_xbr, b_ybr,
-                                 interior, vig_scale, ccm, srgb, use_fast_srgb,
+                                 interior, warp->cx, warp->cy, vig_scale, ccm, srgb, use_fast_srgb,
                                  bot->y, bot->cb, bot->cr);
 }
 
@@ -4014,7 +4020,11 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
     const uint16_t        bl_g_avg  = (uint16_t)(((uint32_t)bl_g0 + bl_g1 + 1UL) >> 1);
     const uint16_t        wbr       = ctx->wb_r_q8;
     const uint16_t        wbb       = ctx->wb_b_q8;
-    const uint32_t        vig_scale = c3m1_lens_vig_scale_q16(ctx->lens_vignette);
+    const int8_t          cx_off    = c3m1_lens_clamp_ctr_off(ctx->lens_cx_off);
+    const int8_t          cy_off    = c3m1_lens_clamp_ctr_off(ctx->lens_cy_off);
+    const int16_t         vig_cx    = (int16_t)(320 + (int16_t)cx_off);
+    const int16_t         vig_cy    = (int16_t)(240 + (int16_t)cy_off);
+    const uint32_t        vig_scale = c3m1_lens_vig_scale_q16_ex(ctx->lens_vignette, cx_off, cy_off);
     int8_t                distort   = ctx->lens_distort;
     if (distort < -100) distort = -100;
     if (distort >  100) distort =  100;
@@ -4045,15 +4055,44 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
          */
         jpeg_build_wb_luts(lin, bl4, wbr_n, wbg_n, wbb_n, ctx->exp_num, ctx->exp_den, ctx->iso);
         const uint8_t use_fast_srgb = (memcmp(srgb, s_srgb_ref256, 256U) == 0) ? 1U : 0U;
-        int32_t kr0_q16 = 65536L, kr1_q16 = 0L;
-        c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
+        c3m1_lens_warp_t warp;
+        c3m1_lens_warp_init(&warp, distort, cx_off, cy_off);
+        const uint16_t chk_x[3] = { 0U, (uint16_t)warp.cx, 639U };
+
+        /* Verify exact worst-case 16-row super-tile Bayer ring span before engaging 34-row ring */
+        uint8_t use_super16 = 0U;
+        if (distort >= -45 && distort <= 45)
+        {
+            uint16_t max_span16 = 0U;
+            static const uint16_t s_chk_y0[2] = { 0U, 464U };
+            for (uint8_t yi = 0U; yi < 2U; yi++)
+            {
+                uint16_t req = 3U, lo = JPEG_H - 1U;
+                for (uint8_t k = 0U; k < 3U; k++)
+                {
+                    uint16_t sx_q4, sy_t, sy_b;
+                    c3m1_lens_warp_vga_q4_ex(chk_x[k], s_chk_y0[yi], &warp, &sx_q4, &sy_t);
+                    c3m1_lens_warp_vga_q4_ex(chk_x[k], (uint16_t)(s_chk_y0[yi] + 15U), &warp, &sx_q4, &sy_b);
+                    uint16_t hi = ((sy_b >> 4) + 3U < JPEG_H) ? (uint16_t)((sy_b >> 4) + 3U) : (uint16_t)(JPEG_H - 1U);
+                    uint16_t mn = ((sy_t >> 4) > 2U) ? (uint16_t)((sy_t >> 4) - 2U) : 0U;
+                    if (hi > req) req = hi;
+                    if (mn < lo)  lo  = mn;
+                }
+                uint16_t sp = (uint16_t)(req - lo + 1U);
+                if (sp > max_span16) max_span16 = sp;
+            }
+            if (max_span16 <= BAYER_RING_SUPER_MOD)
+            {
+                use_super16 = 1U;
+            }
+        }
 
         uint16_t next_fifo_row = 0U;
 
-        if (distort >= -45 && distort <= 45)
+        if (use_super16)
         {
             /*
-             * 16x16 Super-Tile fast path for |distort| <= 45 (covers 6mm F1.6 -36):
+             * 16x16 Super-Tile fast path (max_span16 <= 34):
              *  - 34-row Bayer ring (s_bayer_strip[0..33]) + 40 bottom 16x8 MCUs (s_bayer_strip[34..49], 10,240 B)
              *  - Halves warp_tile_precompute_box calls from 2,400 -> 1,200 (100% bit-exact with 16x8!)
              */
@@ -4065,11 +4104,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 const uint16_t y_bot = (uint16_t)(y0 + 15U);
 
                 uint16_t req_max = 3U;
-                static const uint16_t s_chk_x[3] = { 0U, 320U, 639U };
                 for (uint8_t k = 0U; k < 3U; k++)
                 {
                     uint16_t sx_q4, sy_q4;
-                    c3m1_lens_warp_vga_q4(s_chk_x[k], y_bot, kr0_q16, kr1_q16, &sx_q4, &sy_q4);
+                    c3m1_lens_warp_vga_q4_ex(chk_x[k], y_bot, &warp, &sx_q4, &sy_q4);
                     uint16_t sy0 = (uint16_t)(sy_q4 >> 4);
                     uint16_t hi  = (sy0 + 3U < JPEG_H) ? (uint16_t)(sy0 + 3U) : (uint16_t)(JPEG_H - 1U);
                     if (hi > req_max) req_max = hi;
@@ -4083,7 +4121,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 for (uint8_t mcu_x = 0U; mcu_x < MCU_COLS; mcu_x++)
                 {
                     const uint16_t x0 = (uint16_t)mcu_x * 16U;
-                    jpeg_warp_fill_super16_color(x0, y0, kr0_q16, kr1_q16,
+                    jpeg_warp_fill_super16_color(x0, y0, &warp,
                                                  vig_scale, &ccm, srgb, use_fast_srgb,
                                                  y_mcu, cb_mcu, cr_mcu, &bot_row[mcu_x]);
 
@@ -4112,11 +4150,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
 
                 /* Advance FIFO to cover max source Bayer row (+3 margin for Malvar 5x5 G & R/B cdiff) */
                 uint16_t req_max = 3U;
-                static const uint16_t s_chk_x[3] = { 0U, 320U, 639U };
                 for (uint8_t k = 0U; k < 3U; k++)
                 {
                     uint16_t sx_q4, sy_q4;
-                    c3m1_lens_warp_vga_q4(s_chk_x[k], y_bot, kr0_q16, kr1_q16, &sx_q4, &sy_q4);
+                    c3m1_lens_warp_vga_q4_ex(chk_x[k], y_bot, &warp, &sx_q4, &sy_q4);
                     uint16_t sy0 = (uint16_t)(sy_q4 >> 4);
                     uint16_t hi  = (sy0 + 3U < JPEG_H) ? (uint16_t)(sy0 + 3U) : (uint16_t)(JPEG_H - 1U);
                     if (hi > req_max) req_max = hi;
@@ -4134,13 +4171,13 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
 
                     /* Evaluate WarpRectilinear at the 4 corners of this 16x8 MCU */
                     uint16_t xtl, ytl, xtr, ytr, xbl, ybl, xbr, ybr;
-                    c3m1_lens_warp_vga_q4(x0, y0,    kr0_q16, kr1_q16, &xtl, &ytl);
-                    c3m1_lens_warp_vga_q4(x1, y0,    kr0_q16, kr1_q16, &xtr, &ytr);
-                    c3m1_lens_warp_vga_q4(x0, y_bot, kr0_q16, kr1_q16, &xbl, &ybl);
-                    c3m1_lens_warp_vga_q4(x1, y_bot, kr0_q16, kr1_q16, &xbr, &ybr);
+                    c3m1_lens_warp_vga_q4_ex(x0, y0,    &warp, &xtl, &ytl);
+                    c3m1_lens_warp_vga_q4_ex(x1, y0,    &warp, &xtr, &ytr);
+                    c3m1_lens_warp_vga_q4_ex(x0, y_bot, &warp, &xbl, &ybl);
+                    c3m1_lens_warp_vga_q4_ex(x1, y_bot, &warp, &xbr, &ybr);
 
                     jpeg_warp_fill_mcu_color(xtl, ytl, xtr, ytr, xbl, ybl, xbr, ybr,
-                                             vig_scale, &ccm, srgb, use_fast_srgb, y_mcu, cb_mcu, cr_mcu);
+                                             warp.cx, warp.cy, vig_scale, &ccm, srgb, use_fast_srgb, y_mcu, cb_mcu, cr_mcu);
 
                     jpeg_nr_and_encode_mcu(&js, &nr, &nr_brd, mcu_x, mcu_y,
                                            y_mcu, cb_mcu, cr_mcu,
@@ -4225,7 +4262,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 const uint8_t *rn2 = s_bayer_strip[dy + 4U]; /* y + 2 */
                 const uint8_t  even_y = (uint8_t)((dy & 1U) == 0U);
                 const uint16_t py = (uint16_t)((uint16_t)mcu_y * 8U + dy);
-                const int32_t  vdy = (int32_t)py - 240;
+                const int32_t  vdy = (int32_t)py - (int32_t)vig_cy;
                 const uint32_t vdy2 = (uint32_t)(vdy * vdy);
                 uint32_t vig_gq8 = 256UL;
                 int32_t  cb_even = 0L, cr_even = 0L;
@@ -4383,7 +4420,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                     {
                         if ((dx & 3U) == 0U)
                         {
-                            int32_t  vdx = (int32_t)x + 1 - 320;
+                            int32_t  vdx = (int32_t)x + 1 - (int32_t)vig_cx;
                             vig_gq8 = 256UL + ((((uint32_t)(vdx * vdx) + vdy2) * vig_scale + 32768UL) >> 16);
                         }
                         uint32_t rr  = ((uint32_t)rl * vig_gq8 + 128UL) >> 8;

@@ -112,8 +112,13 @@ typedef struct
     uint16_t wb_b_q8;       /* Q8 Blue WB gain */
     int16_t  baseline_ev_x100; /* Signed BaselineExposure (0xC62A) * 100 */
     uint32_t vig_scale_q16; /* OpcodeList3 FixVignetteRadial scale (0 = none) */
+    int16_t  vig_cx;        /* OpcodeList3 FixVignetteRadial center X in VGA px (def 320) */
+    int16_t  vig_cy;        /* OpcodeList3 FixVignetteRadial center Y in VGA px (def 240) */
     int32_t  warp_kr0_q16;  /* OpcodeList3 WarpRectilinear kr0 (Q16) */
     int32_t  warp_kr1_q16;  /* OpcodeList3 WarpRectilinear kr1 (Q16) */
+    uint32_t warp_inv_m2_q31; /* round(2^31 / m^2) for WarpRectilinear (def 13422) */
+    int16_t  warp_cx;       /* OpcodeList3 WarpRectilinear center X in VGA px (def 320) */
+    int16_t  warp_cy;       /* OpcodeList3 WarpRectilinear center Y in VGA px (def 240) */
     uint32_t exp_num;       /* EXIF ExposureTime numerator */
     uint32_t exp_den;       /* EXIF ExposureTime denominator */
     uint16_t fnum_x10;      /* EXIF FNumber * 10 (0 = absent) */
@@ -959,22 +964,46 @@ static void dng_parse_opcode_list3(const uint8_t *op, uint32_t len, dng_info_t *
             int32_t k0_q16 = pb_f64_be_to_q16(&op[pos]);
             if (k0_q16 > 0L && k0_q16 <= (4L << 16))
             {
-                info->vig_scale_q16 = ((uint32_t)k0_q16 * 2UL + 625UL) / 1250UL;
+                int32_t cx_q16 = pb_f64_be_to_q16(&op[pos + 40U]);
+                int32_t cy_q16 = pb_f64_be_to_q16(&op[pos + 48U]);
+                if (cx_q16 < 16384L || cx_q16 > 49152L) cx_q16 = 32768L;
+                if (cy_q16 < 16384L || cy_q16 > 49152L) cy_q16 = 32768L;
+                int32_t  vcx    = (cx_q16 * 640L + 32768L) >> 16;
+                int32_t  vcy    = (cy_q16 * 480L + 32768L) >> 16;
+                uint32_t dx_max = (vcx >= 320L) ? (uint32_t)vcx : (uint32_t)(640L - vcx);
+                uint32_t dy_max = (vcy >= 240L) ? (uint32_t)vcy : (uint32_t)(480L - vcy);
+                uint32_t m2     = dx_max * dx_max + dy_max * dy_max;
+                info->vig_cx        = (int16_t)vcx;
+                info->vig_cy        = (int16_t)vcy;
+                info->vig_scale_q16 = (uint32_t)(((uint64_t)(uint32_t)k0_q16 * 256ULL + (m2 >> 1)) / m2);
             }
         }
         else if (id == 1UL && plen >= 68UL)
         {
             /* WarpRectilinear: uint32 planes, then kr0, kr1 (|kr1| <= 0.2014 covers C3M1 distort=-100..+100) */
             uint32_t planes = exif_rd32(op, pos, 1U);
-            if (planes >= 1UL)
+            if (planes >= 1UL && planes <= 4UL && plen >= (4UL + planes * 48UL + 16UL))
             {
                 int32_t kr0 = pb_f64_be_to_q16(&op[pos + 4U]);
                 int32_t kr1 = pb_f64_be_to_q16(&op[pos + 12U]);
                 if (kr0 >= 32768L && kr0 <= 98304L && kr1 != 0L && kr1 >= -13200L && kr1 <= 13200L)
                 {
-                    info->warp_kr0_q16 = kr0;
-                    info->warp_kr1_q16 = kr1;
-                    info->has_warp     = 1U;
+                    uint32_t c_off  = pos + 4UL + planes * 48UL;
+                    int32_t  cx_q16 = pb_f64_be_to_q16(&op[c_off]);
+                    int32_t  cy_q16 = pb_f64_be_to_q16(&op[c_off + 8UL]);
+                    if (cx_q16 < 16384L || cx_q16 > 49152L) cx_q16 = 32768L;
+                    if (cy_q16 < 16384L || cy_q16 > 49152L) cy_q16 = 32768L;
+                    int32_t  wcx    = (cx_q16 * 640L + 32768L) >> 16;
+                    int32_t  wcy    = (cy_q16 * 480L + 32768L) >> 16;
+                    uint32_t dx_max = (wcx >= 320L) ? (uint32_t)wcx : (uint32_t)(640L - wcx);
+                    uint32_t dy_max = (wcy >= 240L) ? (uint32_t)wcy : (uint32_t)(480L - wcy);
+                    uint32_t m2     = dx_max * dx_max + dy_max * dy_max;
+                    info->warp_kr0_q16    = kr0;
+                    info->warp_kr1_q16    = kr1;
+                    info->warp_cx         = (int16_t)wcx;
+                    info->warp_cy         = (int16_t)wcy;
+                    info->warp_inv_m2_q31 = (uint32_t)((2147483648ULL + ((uint64_t)m2 >> 1)) / (uint64_t)m2);
+                    info->has_warp        = 1U;
                 }
             }
         }
@@ -1146,6 +1175,11 @@ static uint8_t dng_parse_header(FIL *fp, uint8_t *hdr_buf, uint16_t hdr_buf_sz,
     info->bl4[3]      = 24U;
     info->wb_r_q8     = 290U;
     info->wb_b_q8     = 444U; /* Default OV7725 5500K daylight */
+    info->vig_cx      = 320;
+    info->vig_cy      = 240;
+    info->warp_cx     = 320;
+    info->warp_cy     = 240;
+    info->warp_inv_m2_q31 = 13422UL;
 
     uint32_t read_len = (hdr_buf_sz >= 2048U) ? 2048U : hdr_buf_sz;
     UINT br = 0U;
@@ -2892,14 +2926,15 @@ static inline __attribute__((always_inline)) uint32_t pb_mod35(uint32_t y)
 }
 
 static inline void pb_warp_knot_vga(int32_t dx, uint32_t dy2, int32_t dy,
+                                    int16_t cx, int16_t cy, uint32_t inv_m2_q31,
                                     int32_t kr0_q16, int32_t kr1_q16,
                                     int32_t *out_sx_q16, int32_t *out_sy_q16)
 {
     uint32_t d2     = (uint32_t)(dx * dx) + dy2;
-    uint32_t r2_q16 = (d2 * 13422UL) >> 15;
+    uint32_t r2_q16 = (d2 * inv_m2_q31) >> 15;
     int32_t  s_q16  = kr0_q16 + ((kr1_q16 * (int32_t)r2_q16) >> 16);
-    int32_t  sx     = (320L << 16) + dx * s_q16;
-    int32_t  sy     = (240L << 16) + dy * s_q16;
+    int32_t  sx     = ((int32_t)cx << 16) + dx * s_q16;
+    int32_t  sy     = ((int32_t)cy << 16) + dy * s_q16;
     if (sx < 0L)           sx = 0L;
     if (sx > (639L << 16)) sx = (639L << 16);
     if (sy < 0L)           sy = 0L;
@@ -2926,25 +2961,30 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     const uint16_t raw_h     = info->raw_h;
     const int32_t  kr0       = info->warp_kr0_q16;
     const int32_t  kr1       = info->warp_kr1_q16;
+    const int16_t  wcx       = info->warp_cx;
+    const int16_t  wcy       = info->warp_cy;
+    const uint32_t inv_m2    = info->warp_inv_m2_q31;
+    const uint16_t wcx_u     = (wcx > 0) ? (uint16_t)wcx : 0U;
+    const uint16_t wcy_u     = (wcy > 0) ? (uint16_t)wcy : 0U;
 
     /* Compute global source X/Y bounds over the 320x220 viewport from the 3x3 monotonic extrema.
      * Note: ex_x[2] = pan_x + 320 matches knot k=20 right endpoint so req_max never undershoots by 1 row. */
     uint16_t ex_x[3] = { pan_x,
-                         (pan_x > 320U) ? pan_x : ((pan_x + 320U < 320U) ? (uint16_t)(pan_x + 320U) : 320U),
+                         (pan_x > wcx_u) ? pan_x : ((pan_x + 320U < wcx_u) ? (uint16_t)(pan_x + 320U) : wcx_u),
                          (uint16_t)(pan_x + 320U) };
     uint16_t ex_y[3] = { pan_y,
-                         (pan_y > 240U) ? pan_y : ((pan_y + PB_VIEW_H - 1U < 240U) ? (uint16_t)(pan_y + PB_VIEW_H - 1U) : 240U),
+                         (pan_y > wcy_u) ? pan_y : ((pan_y + PB_VIEW_H - 1U < wcy_u) ? (uint16_t)(pan_y + PB_VIEW_H - 1U) : wcy_u),
                          (uint16_t)(pan_y + PB_VIEW_H - 1U) };
     int32_t min_sx = 639L, max_sx = 0L, min_sy = 479L, max_sy = 0L;
     for (uint8_t iy = 0U; iy < 3U; iy++)
     {
-        int32_t  dy  = (int32_t)ex_y[iy] - 240L;
+        int32_t  dy  = (int32_t)ex_y[iy] - (int32_t)wcy;
         uint32_t dy2 = (uint32_t)(dy * dy);
         int32_t  row_lo = 479L, row_hi = 0L;
         for (uint8_t ix = 0U; ix < 3U; ix++)
         {
             int32_t sx_q16, sy_q16;
-            pb_warp_knot_vga((int32_t)ex_x[ix] - 320L, dy2, dy, kr0, kr1, &sx_q16, &sy_q16);
+            pb_warp_knot_vga((int32_t)ex_x[ix] - (int32_t)wcx, dy2, dy, wcx, wcy, inv_m2, kr0, kr1, &sx_q16, &sy_q16);
             int32_t sx = (sx_q16 + 32768L) >> 16;
             int32_t sy = (sy_q16 + 32768L) >> 16;
             if (sx < min_sx) min_sx = sx;
@@ -3073,6 +3113,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     c3m1_ccm_q8_t  ccm;
     c3m1_ccm_from_wb_iso(wb_r, wb_b, info->has_iso ? info->iso : 100U, &ccm);
     const uint32_t vig_scale = info->vig_scale_q16;
+    const int16_t  vig_cx    = info->vig_cx;
+    const int16_t  vig_cy    = info->vig_cy;
     const uint8_t  is_hdr16  = (!is_8bit && info->has_bev && info->baseline_ev_x100 >= 0) ? 1U : 0U;
     uint16_t       wl        = info->white_level;
     uint32_t       ref_white = 1UL;
@@ -3093,7 +3135,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     for (uint16_t dy = 0U; dy < PB_VIEW_H; dy++)
     {
         int32_t  fy  = (int32_t)pan_y + (int32_t)dy;
-        int32_t  ldy = fy - 240L;
+        int32_t  ldy = fy - (int32_t)wcy;
         uint32_t dy2 = (uint32_t)(ldy * ldy);
 
         /* Compute [req_min..req_max] source rows (including +-1 Bayer margin) and cap batch
@@ -3103,7 +3145,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
         for (uint8_t ix = 0U; ix < 3U; ix++)
         {
             int32_t sx_q16, sy_q16;
-            pb_warp_knot_vga((int32_t)ex_x[ix] - 320L, dy2, ldy, kr0, kr1, &sx_q16, &sy_q16);
+            pb_warp_knot_vga((int32_t)ex_x[ix] - (int32_t)wcx, dy2, ldy, wcx, wcy, inv_m2, kr0, kr1, &sx_q16, &sy_q16);
             int32_t sy_c = (sy_q16 + 32768L) >> 16;
             if (sy_c - 1L < req_min) req_min = sy_c - 1L;
             if (sy_c + 1L > req_max) req_max = sy_c + 1L;
@@ -3153,12 +3195,12 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
 
         uint8_t *out = nr_on ? znr.dma_buf[znr.buf_idx] : dma_buf[buf_idx];
         int32_t  sx0, sy0;
-        pb_warp_knot_vga((int32_t)pan_x - 320L, dy2, ldy, kr0, kr1, &sx0, &sy0);
+        pb_warp_knot_vga((int32_t)pan_x - (int32_t)wcx, dy2, ldy, wcx, wcy, inv_m2, kr0, kr1, &sx0, &sy0);
 
         for (uint16_t k = 1U; k <= 20U; k++)
         {
             int32_t sx1, sy1;
-            pb_warp_knot_vga((int32_t)(pan_x + k * 16U) - 320L, dy2, ldy, kr0, kr1, &sx1, &sy1);
+            pb_warp_knot_vga((int32_t)(pan_x + k * 16U) - (int32_t)wcx, dy2, ldy, wcx, wcy, inv_m2, kr0, kr1, &sx1, &sy1);
 
             int32_t dsx = (sx1 - sx0) >> 4;
             int32_t dsy = (sy1 - sy0) >> 4;
@@ -3171,7 +3213,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
             {
                 uint16_t mx = (uint16_t)((uint32_t)(cx + dsx * 8L) >> 16);
                 uint16_t my = (uint16_t)((uint32_t)(cy + dsy * 8L) >> 16);
-                gq8 = c3m1_lens_vig_gain_q8(mx, my, vig_scale);
+                gq8 = c3m1_lens_vig_gain_q8_ex(mx, my, vig_cx, vig_cy, vig_scale);
             }
 
             uint16_t dx_base = (uint16_t)((k - 1U) * 16U);
@@ -3505,6 +3547,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
     int32_t  max_batch  = is_8bit ? (use_despeckle ? 14 : 16) : (nr_on ? 12 : 16);
     uint8_t  buf_idx    = 0U;
     const uint32_t vig_scale = info->vig_scale_q16;
+    const int16_t  vig_cx    = info->vig_cx;
+    const int16_t  vig_cy    = info->vig_cy;
 
     if (nr_on)
     {
@@ -3666,7 +3710,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     uint32_t bc12 = sub_bl12(b12, bl_b);
                     if (vig_scale != 0UL)
                     {
-                        uint32_t gq8 = c3m1_lens_vig_gain_q8(x, (uint16_t)sy, vig_scale);
+                        uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
                         rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
                         gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
                         bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;
@@ -3744,7 +3788,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     uint32_t bc12 = sub_bl12(b12, bl_b);
                     if (vig_scale != 0UL)
                     {
-                        uint32_t gq8 = c3m1_lens_vig_gain_q8(x, (uint16_t)sy, vig_scale);
+                        uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
                         rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
                         gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
                         bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;
@@ -3845,7 +3889,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 }
                 if (vig_scale != 0UL)
                 {
-                    uint32_t gq8 = c3m1_lens_vig_gain_q8(x, (uint16_t)sy, vig_scale);
+                    uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
                     r16 = (r16 * gq8 + 128UL) >> 8; if (r16 > wl) r16 = wl;
                     g16 = (g16 * gq8 + 128UL) >> 8; if (g16 > wl) g16 = wl;
                     b16 = (b16 * gq8 + 128UL) >> 8; if (b16 > wl) b16 = wl;
@@ -3948,7 +3992,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 uint32_t bc12 = sub_bl12(b12, bl_b);
                 if (vig_scale != 0UL)
                 {
-                    uint32_t gq8 = c3m1_lens_vig_gain_q8(x, (uint16_t)sy, vig_scale);
+                    uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
                     rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
                     gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
                     bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;

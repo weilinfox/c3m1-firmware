@@ -1699,7 +1699,11 @@ static const uint16_t s_vf_bw_rgb565_le[3][64] = {
 /* 64-step radial sRGB vignette gain LUT (Q8: 256=1.00x .. 400=1.56x) + 20-span horizontal dx^2 */
 static uint16_t s_vf_vig_lut[65];
 static uint8_t  s_vf_vig_lut_val = 0xFFU;
-static const uint16_t s_vf_vig_dx2[20] = {
+static int8_t   s_vf_vig_lut_cx  = 127;
+static int8_t   s_vf_vig_lut_cy  = 127;
+static int32_t  s_vf_vig_cy      = 120L;
+static uint32_t s_vf_vig_idx_mul = 105UL;
+static uint16_t s_vf_vig_dx2[20] = {
     23104U, 18496U, 14400U, 10816U, 7744U, 5184U, 3136U, 1600U, 576U, 64U,
        64U,   576U,  1600U,  3136U, 5184U, 7744U, 10816U, 14400U, 18496U, 23104U
 };
@@ -1810,7 +1814,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
 
     for (uint32_t bx = 0U; bx < 20U; bx++)
     {
-        uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+        uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
         if (idx > 63UL) idx = 63UL;
         int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
         int32_t  g7   = g_q8 * 7L;
@@ -1841,7 +1845,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
 static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_vig(
     const uint8_t *r_row, uint8_t *dst, uint16_t yp)
 {
-    int32_t       dy  = (int32_t)yp * 2L - 120L;
+    int32_t       dy  = (int32_t)yp * 2L - s_vf_vig_cy;
     uint32_t      dy2 = (uint32_t)(dy * dy);
     const uint8_t cm  = g_cfg.color_mode;
 
@@ -1866,7 +1870,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
         const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
         for (uint32_t bx = 0U; bx < 20U; bx++)
         {
-            uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+            uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
             if (idx > 63UL) idx = 63UL;
             int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
             uint32_t k    = 8U;
@@ -1905,7 +1909,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
 
     for (uint32_t bx = 0U; bx < 20U; bx++)
     {
-        uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+        uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
         if (idx > 63UL) idx = 63UL;
         int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
         int32_t  g7   = g_q8 * 7L;
@@ -1954,7 +1958,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
     const uint16_t       *r16       = (const uint16_t *)r_row;
     uint32_t             *dst32     = (uint32_t *)dst;
     uint16_t             *g16       = (uint16_t *)g_dst;
-    int32_t               dy        = (int32_t)yp * 2L - 120L;
+    int32_t               dy        = (int32_t)yp * 2L - s_vf_vig_cy;
     uint32_t              dy2       = (uint32_t)(dy * dy);
     const uint8_t         cm        = g_cfg.color_mode;
 
@@ -1964,7 +1968,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
         const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
         for (uint32_t bx = 0U; bx < 20U; bx++)
         {
-            uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+            uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
             if (idx > 63UL) idx = 63UL;
             int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
             uint32_t k    = 8U;
@@ -2004,7 +2008,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
 
     for (uint32_t bx = 0U; bx < 20U; bx++)
     {
-        uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+        uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
         if (idx > 63UL) idx = 63UL;
         int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
         int32_t  g7   = g_q8 * 7L;
@@ -2286,7 +2290,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled_r
     uint32_t             dy2       = 0UL;
     if (vig_yp >= 0)
     {
-        int32_t dy = (int32_t)vig_yp * 2L - 120L;
+        int32_t dy = (int32_t)vig_yp * 2L - s_vf_vig_cy;
         dy2 = (uint32_t)(dy * dy);
     }
 
@@ -2295,7 +2299,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled_r
         int32_t g_q8 = 256L;
         if (vig_yp >= 0)
         {
-            uint32_t idx = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * 105UL) >> 16;
+            uint32_t idx = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
             if (idx > 63UL) idx = 63UL;
             g_q8 = (int32_t)s_vf_vig_lut[idx];
         }
@@ -2367,7 +2371,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
     uint32_t              dy2       = 0UL;
     if (vig_yp >= 0)
     {
-        int32_t dy = (int32_t)vig_yp * 2L - 120L;
+        int32_t dy = (int32_t)vig_yp * 2L - s_vf_vig_cy;
         dy2 = (uint32_t)(dy * dy);
     }
     int32_t g_q8 = 256L;
@@ -2378,7 +2382,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
     {
         if (vig_yp >= 0 && (q & 3U) == 0U)
         {
-            uint32_t idx = (((uint32_t)s_vf_vig_dx2[q >> 2] + dy2) * 105UL) >> 16;
+            uint32_t idx = (((uint32_t)s_vf_vig_dx2[q >> 2] + dy2) * s_vf_vig_idx_mul) >> 16;
             if (idx > 63UL) idx = 63UL;
             g_q8 = (int32_t)s_vf_vig_lut[idx];
             g7   = g_q8 * 7L;
@@ -3054,10 +3058,29 @@ static uint32_t u32_isqrt(uint32_t x)
     return res;
 }
 
-static void vf_vig_rebuild_lut(uint8_t vig_steps)
+static void vf_vig_rebuild_lut(uint8_t vig_steps, int8_t cx_off, int8_t cy_off)
 {
-    if (s_vf_vig_lut_val == vig_steps) return;
+    cx_off = c3m1_lens_clamp_ctr_off(cx_off);
+    cy_off = c3m1_lens_clamp_ctr_off(cy_off);
+    if (s_vf_vig_lut_val == vig_steps && s_vf_vig_lut_cx == cx_off && s_vf_vig_lut_cy == cy_off) return;
     s_vf_vig_lut_val = vig_steps;
+    s_vf_vig_lut_cx  = cx_off;
+    s_vf_vig_lut_cy  = cy_off;
+
+    int32_t  cx_vf = 160L + ((int32_t)cx_off / 2L);
+    int32_t  cy_vf = 120L + ((int32_t)cy_off / 2L);
+    uint32_t m2    = c3m1_lens_m2_vga(cx_off, cy_off);
+    uint32_t m_vf2 = m2 >> 2;
+    s_vf_vig_cy      = cy_vf;
+    s_vf_vig_idx_mul = (4194304UL + (m_vf2 >> 1)) / m_vf2;
+    for (uint32_t bx = 0U; bx < 20U; bx++)
+    {
+        int32_t dx = (int32_t)(bx * 16U + 8U) - cx_vf;
+        s_vf_vig_dx2[bx] = (uint16_t)(dx * dx);
+    }
+
+    /* Decoupled vignette at farthest corner r=1: k0_dng = (vig_steps / 20) * (m^2 / 160,000) */
+    uint64_t k0_q16_max = ((uint64_t)vig_steps * 65536ULL * (uint64_t)m2 + 1600000ULL) / 3200000ULL;
     for (uint32_t i = 0UL; i <= 64UL; i++)
     {
         if (vig_steps == 0U)
@@ -3066,8 +3089,8 @@ static void vf_vig_rebuild_lut(uint8_t vig_steps)
         }
         else
         {
-            /* Linear gain g = 1 + (vig*0.05)*(i/64) in Q16 -> sRGB gain g^(1/2.2) in Q8 via isqrt + Pade(1,1) */
-            uint32_t g_q16 = 65536UL + (((uint32_t)vig_steps * 512UL * i + 5UL) / 10UL);
+            /* Linear gain g = 1 + k0_dng*(i/64) in Q16 -> sRGB gain g^(1/2.2) in Q8 via isqrt + Pade(1,1) */
+            uint32_t g_q16 = 65536UL + (uint32_t)((k0_q16_max * (uint64_t)i + 32ULL) >> 6);
             uint32_t s_q8  = u32_isqrt(g_q16);
             uint32_t d     = (s_q8 > 256UL) ? (s_q8 - 256UL) : 0UL;
             uint32_t num   = 11UL * 256UL + 5UL * d;
@@ -3079,22 +3102,25 @@ static void vf_vig_rebuild_lut(uint8_t vig_steps)
     }
 }
 
-static uint16_t vf_req_max_src_yp(uint16_t yp, int32_t kr0_q16, int32_t kr1_q16)
+static uint16_t vf_req_max_src_yp(uint16_t yp, const c3m1_lens_warp_t *w)
 {
-    int32_t  dy  = (int32_t)yp * 2L - 120L;
-    uint32_t dy2 = (uint32_t)(dy * dy);
-    int32_t  dyp = (int32_t)yp - 60L;
+    const int32_t  cx_vf = (int32_t)(w->cx >> 1);
+    const int32_t  cy_vf = (int32_t)(w->cy >> 1);
+    const int32_t  dy    = (int32_t)yp * 2L - cy_vf;
+    const uint32_t dy2   = (uint32_t)(dy * dy);
+    const uint32_t inv_m2_vf = w->inv_m2_q31 << 2;
+    const int32_t  chk_dx[3] = { -cx_vf, 0L, 320L - cx_vf };
+    int32_t req = 0L;
 
-    /* Radial scale is monotonic in r^2: extrema are always at center (dx=0) and left edge (dx=-160) */
-    uint32_t r2_c  = (dy2 * 53687UL) >> 15;
-    int32_t  s_c   = kr0_q16 + ((kr1_q16 * (int32_t)r2_c) >> 16);
-    int32_t  syp_c = 60L + ((dyp * s_c + 32768L) >> 16);
-
-    uint32_t r2_e  = ((25600UL + dy2) * 53687UL) >> 15;
-    int32_t  s_e   = kr0_q16 + ((kr1_q16 * (int32_t)r2_e) >> 16);
-    int32_t  syp_e = 60L + ((dyp * s_e + 32768L) >> 16);
-
-    int32_t req = (syp_c > syp_e) ? syp_c : syp_e;
+    /* Radial scale is monotonic in r^2: extrema occur at optical center and left/right borders */
+    for (uint8_t k = 0U; k < 3U; k++)
+    {
+        uint32_t d2    = (uint32_t)(chk_dx[k] * chk_dx[k]) + dy2;
+        uint32_t r2    = (d2 * inv_m2_vf) >> 15;
+        int32_t  s_q16 = w->kr0_q16 + ((w->kr1_q16 * (int32_t)r2) >> 16);
+        int32_t  syp   = (((cy_vf << 15) + ((dy * s_q16) >> 1)) + 32768L) >> 16;
+        if (syp > req) req = syp;
+    }
     if (req < 0L)   req = 0L;
     if (req > 119L) req = 119L;
     return (uint16_t)req;
@@ -3234,51 +3260,42 @@ static void __attribute__((optimize("O3"), noinline)) vf_warp_split16_nog(
 
 /*
  * Fast 1X row warp (-O3, zero-spill): 20 piecewise-linear 16-pixel spans (<0.04 px err at |kr1|<=0.200)
- * exploiting exact left-right radial symmetry (11 knots instead of 21) + zero-spill Thumb-2 pair runs
+ * supporting arbitrary optical center (cx, cy) + zero-spill Thumb-2 pair runs
  * for both constant-row (iy0==iy1) and single-crossing (|iy1-iy0|==1) spans.
  */
 static void __attribute__((optimize("O3"))) vf_warp_row_1x(uint8_t *dst_line, uint8_t *dst_g,
                                                            const uint16_t *const ring_rows[16],
                                                            uint16_t yp,
-                                                           int32_t kr0_q16, int32_t kr1_q16)
+                                                           const c3m1_lens_warp_t *w)
 {
-    const int32_t   dy  = (int32_t)yp * 2L - 120L;
-    const uint32_t  dy2 = (uint32_t)(dy * dy);
-    const int32_t   dyp = (int32_t)yp - 60L;
+    const int32_t  cx_vf     = (int32_t)(w->cx >> 1);
+    const int32_t  cy_vf     = (int32_t)(w->cy >> 1);
+    const int32_t  dy        = (int32_t)yp * 2L - cy_vf;
+    const uint32_t dy2       = (uint32_t)(dy * dy);
+    const uint32_t inv_m2_vf = w->inv_m2_q31 << 2;
+    const int32_t  kr0_q16   = w->kr0_q16;
+    const int32_t  kr1_q16   = w->kr1_q16;
+    const int32_t  cx_q16    = cx_vf << 16;
+    const int32_t  cy_q15    = cy_vf << 15;
 
-    /* Compute 11 symmetric knots (dx = -160..-16, 0) and mirror to right half (+16..+160) */
+    /* Compute 21 knots (x = 0, 16, ..., 320) around optical center (cx_vf, cy_vf) */
     int32_t sx_k[21];
     int32_t sy_k[21];
     #pragma GCC unroll 1
-    for (int32_t j = 0; j < 10; j++)
+    for (int32_t j = 0; j <= 20; j++)
     {
-        int32_t  d      = (10L - j) * 16L;
-        uint32_t d2     = (uint32_t)(d * d) + dy2;
-        uint32_t r2_q16 = (d2 * 53687UL) >> 15;
+        int32_t  dx     = j * 16L - cx_vf;
+        uint32_t d2     = (uint32_t)(dx * dx) + dy2;
+        uint32_t r2_q16 = (d2 * inv_m2_vf) >> 15;
         int32_t  s_q16  = kr0_q16 + ((kr1_q16 * (int32_t)r2_q16) >> 16);
-        int32_t  off_x  = d * s_q16;
-        int32_t  sx_l   = (160L << 16) - off_x;
-        int32_t  sx_r   = (160L << 16) + off_x;
-        int32_t  syp    = ( 60L << 16) + dyp * s_q16;
-        if (sx_l < 0L)           sx_l = 0L;
-        if (sx_l > (319L << 16)) sx_l = (319L << 16);
-        if (sx_r < 0L)           sx_r = 0L;
-        if (sx_r > (319L << 16)) sx_r = (319L << 16);
-        if (syp < 0L)            syp  = 0L;
-        if (syp > (119L << 16))  syp  = (119L << 16);
-        sx_k[j]      = sx_l;
-        sy_k[j]      = syp;
-        sx_k[20 - j] = sx_r;
-        sy_k[20 - j] = syp;
-    }
-    {
-        uint32_t r2_q16 = (dy2 * 53687UL) >> 15;
-        int32_t  s_q16  = kr0_q16 + ((kr1_q16 * (int32_t)r2_q16) >> 16);
-        int32_t  syp    = (60L << 16) + dyp * s_q16;
+        int32_t  sx     = cx_q16 + dx * s_q16;
+        int32_t  syp    = cy_q15 + ((dy * s_q16) >> 1);
+        if (sx  < 0L)           sx  = 0L;
+        if (sx  > (319L << 16)) sx  = (319L << 16);
         if (syp < 0L)           syp = 0L;
         if (syp > (119L << 16)) syp = (119L << 16);
-        sx_k[10] = (160L << 16);
-        sy_k[10] = syp;
+        sx_k[j] = sx;
+        sy_k[j] = syp;
     }
 
     uint32_t *dst32 = (uint32_t *)dst_line;
@@ -3559,7 +3576,7 @@ static inline uint8_t vf_poll_shutter_abort(uint8_t keep_wind_box)
 
 static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
     vf_frame_ctx_t *ctx, uint8_t *scratch, uint8_t *vf_ring, const uint16_t *const *vf_ring_rows,
-    uint16_t *next_src_yp, int32_t vf_kr0_q16, int32_t vf_kr1_q16, uint8_t vf_vig)
+    uint16_t *next_src_yp, const c3m1_lens_warp_t *vf_warp, uint8_t vf_vig)
 {
     const uint16_t pair_cnt      = VIEWFINDER_HEIGHT / 2U;
     const uint8_t  keep_wind_box = ctx->keep_wind_box;
@@ -3580,8 +3597,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
     /* Produce clean row yp=0 into aa_clean[0] + peak_g[0], then prefetch FIFO for yp=1 */
     if (vf_ring != NULL)
     {
-        vf_warp_row_1x(aa_clean[0], peak_g[0], vf_ring_rows, 0U, vf_kr0_q16, vf_kr1_q16);
-        vf_prefetch_src_pairs(vf_ring, vf_req_max_src_yp(1U, vf_kr0_q16, vf_kr1_q16),
+        vf_warp_row_1x(aa_clean[0], peak_g[0], vf_ring_rows, 0U, vf_warp);
+        vf_prefetch_src_pairs(vf_ring, vf_req_max_src_yp(1U, vf_warp),
                               pair_cnt, next_src_yp, vf_vig, center_weight,
                               &ctx->wb_sum_r, &ctx->wb_sum_g, &ctx->wb_sum_b, &ctx->wb_cnt,
                               &ctx->ae_sum_g, &ctx->ae_cnt, &ctx->hi_cnt, ctx->lin_bins, &ctx->lin_total);
@@ -3625,7 +3642,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
             if (vf_ring != NULL)
             {
                 vf_warp_row_1x(next_clean, ((uint16_t)(nyp * 2U) < OSD_BAR_Y) ? peak_g[g_next] : NULL,
-                               vf_ring_rows, nyp, vf_kr0_q16, vf_kr1_q16);
+                               vf_ring_rows, nyp, vf_warp);
             }
             else
             {
@@ -3721,7 +3738,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
             if (vf_ring != NULL)
             {
                 vf_prefetch_src_pairs(vf_ring,
-                                      vf_req_max_src_yp((uint16_t)(yp + 2U), vf_kr0_q16, vf_kr1_q16),
+                                      vf_req_max_src_yp((uint16_t)(yp + 2U), vf_warp),
                                       pair_cnt, next_src_yp, vf_vig, center_weight,
                                       &ctx->wb_sum_r, &ctx->wb_sum_g, &ctx->wb_sum_b, &ctx->wb_cnt,
                                       &ctx->ae_sum_g, &ctx->ae_cnt, &ctx->hi_cnt, ctx->lin_bins, &ctx->lin_total);
@@ -3774,7 +3791,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
 
 static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
     vf_frame_ctx_t *ctx, uint8_t *vf_ring, const uint16_t *const *vf_ring_rows,
-    uint16_t *next_src_yp, int32_t vf_kr0_q16, int32_t vf_kr1_q16, uint8_t vf_vig)
+    uint16_t *next_src_yp, const c3m1_lens_warp_t *vf_warp, uint8_t vf_vig)
 {
     const uint16_t pair_cnt      = VIEWFINDER_HEIGHT / 2U;
     const uint8_t  keep_wind_box = ctx->keep_wind_box;
@@ -3798,7 +3815,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
         if (vf_ring != NULL)
         {
             vf_warp_row_1x(cur_line, (y0 < OSD_BAR_Y) ? cur_g : NULL,
-                           vf_ring_rows, yp, vf_kr0_q16, vf_kr1_q16);
+                           vf_ring_rows, yp, vf_warp);
             if (hist_en && (yp & 7U) == 0U)
             {
                 vf_hist_sample_row(cur_line, s_hist_bins, &ctx->hist_clip, &ctx->hist_samples);
@@ -3852,7 +3869,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
                 if (vf_ring != NULL)
                 {
                     vf_prefetch_src_pairs(vf_ring,
-                                          vf_req_max_src_yp((uint16_t)(yp + 1U), vf_kr0_q16, vf_kr1_q16),
+                                          vf_req_max_src_yp((uint16_t)(yp + 1U), vf_warp),
                                           pair_cnt, next_src_yp, vf_vig, center_weight,
                                           &ctx->wb_sum_r, &ctx->wb_sum_g, &ctx->wb_sum_b, &ctx->wb_cnt,
                                           &ctx->ae_sum_g, &ctx->ae_cnt, &ctx->hi_cnt, ctx->lin_bins, &ctx->lin_total);
@@ -3889,7 +3906,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
                 if (vf_ring != NULL)
                 {
                     vf_prefetch_src_pairs(vf_ring,
-                                          vf_req_max_src_yp((uint16_t)(yp + 1U), vf_kr0_q16, vf_kr1_q16),
+                                          vf_req_max_src_yp((uint16_t)(yp + 1U), vf_warp),
                                           pair_cnt, next_src_yp, vf_vig, center_weight,
                                           &ctx->wb_sum_r, &ctx->wb_sum_g, &ctx->wb_sum_b, &ctx->wb_cnt,
                                           &ctx->ae_sum_g, &ctx->ae_cnt, &ctx->hi_cnt, ctx->lin_bins, &ctx->lin_total);
@@ -3946,7 +3963,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
                 if (vf_ring != NULL)
                 {
                     vf_prefetch_src_pairs(vf_ring,
-                                          vf_req_max_src_yp((uint16_t)(yp + 1U), vf_kr0_q16, vf_kr1_q16),
+                                          vf_req_max_src_yp((uint16_t)(yp + 1U), vf_warp),
                                           pair_cnt, next_src_yp, vf_vig, center_weight,
                                           &ctx->wb_sum_r, &ctx->wb_sum_g, &ctx->wb_sum_b, &ctx->wb_cnt,
                                           &ctx->ae_sum_g, &ctx->ae_cnt, &ctx->hi_cnt, ctx->lin_bins, &ctx->lin_total);
@@ -4182,12 +4199,12 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
         const uint8_t  vf_vig   = g_cfg.lens_vignette;
         if (vf_vig > 0U)
         {
-            vf_vig_rebuild_lut(vf_vig);
+            vf_vig_rebuild_lut(vf_vig, g_cfg.lens_cx_off, g_cfg.lens_cy_off);
         }
 
         uint32_t scratch_sz = 0UL;
         uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
-        int32_t  vf_kr0_q16 = 65536L, vf_kr1_q16 = 0L;
+        c3m1_lens_warp_t vf_warp;
         uint8_t *vf_ring    = NULL;
         const uint16_t *vf_ring_rows[16];
         uint16_t next_src_yp = 0U;
@@ -4198,8 +4215,8 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
             {
                 vf_ring_rows[i] = (const uint16_t *)(vf_ring + (uint32_t)i * 640UL);
             }
-            c3m1_lens_dist_params_q16(vf_dist, &vf_kr0_q16, &vf_kr1_q16);
-            vf_prefetch_src_pairs(vf_ring, vf_req_max_src_yp(0U, vf_kr0_q16, vf_kr1_q16),
+            c3m1_lens_warp_init(&vf_warp, vf_dist, g_cfg.lens_cx_off, g_cfg.lens_cy_off);
+            vf_prefetch_src_pairs(vf_ring, vf_req_max_src_yp(0U, &vf_warp),
                                   pair_cnt, &next_src_yp, vf_vig, ctx.center_weight,
                                   &ctx.wb_sum_r, &ctx.wb_sum_g, &ctx.wb_sum_b, &ctx.wb_cnt,
                                   &ctx.ae_sum_g, &ctx.ae_cnt, &ctx.hi_cnt, ctx.lin_bins, &ctx.lin_total);
@@ -4215,12 +4232,12 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
         if (aa_en)
         {
             completed = vf_render_1x_aa(&ctx, scratch, vf_ring, vf_ring_rows,
-                                        &next_src_yp, vf_kr0_q16, vf_kr1_q16, vf_vig);
+                                        &next_src_yp, &vf_warp, vf_vig);
         }
         else
         {
             completed = vf_render_1x_raw(&ctx, vf_ring, vf_ring_rows,
-                                         &next_src_yp, vf_kr0_q16, vf_kr1_q16, vf_vig);
+                                         &next_src_yp, &vf_warp, vf_vig);
         }
     }
     else
@@ -4434,17 +4451,19 @@ static void camera_get_dng_lens(c3m1_dng_lens_t *out)
 {
     out->distort  = g_cfg.lens_distort;
     out->vignette = g_cfg.lens_vignette;
+    out->cx_off   = g_cfg.lens_cx_off;
+    out->cy_off   = g_cfg.lens_cy_off;
 }
 
-static uint16_t thumb_req_max_src_ty(uint16_t ty, int32_t kr0_q16, int32_t kr1_q16)
+static uint16_t thumb_req_max_src_ty(uint16_t ty, const c3m1_lens_warp_t *w)
 {
-    static const uint16_t s_chk_x[3] = { 2U, 322U, 638U };
+    const uint16_t chk_x[3] = { 2U, (uint16_t)w->cx, 638U };
     uint16_t py = (uint16_t)(ty * 4U + 2U);
     uint16_t req = 0U;
     for (uint8_t k = 0U; k < 3U; k++)
     {
         uint16_t sx_q4, sy_q4;
-        c3m1_lens_warp_vga_q4(s_chk_x[k], py, kr0_q16, kr1_q16, &sx_q4, &sy_q4);
+        c3m1_lens_warp_vga_q4_ex(chk_x[k], py, w, &sx_q4, &sy_q4);
         uint16_t sty0 = (uint16_t)(sy_q4 >> 6);
         if (sty0 >= C3M1_DNG_THUMB_H) sty0 = C3M1_DNG_THUMB_H - 1U;
         uint16_t sty1 = (sty0 + 1U < C3M1_DNG_THUMB_H) ? (uint16_t)(sty0 + 1U) : sty0;
@@ -4454,13 +4473,13 @@ static uint16_t thumb_req_max_src_ty(uint16_t ty, int32_t kr0_q16, int32_t kr1_q
 }
 
 static void __attribute__((optimize("O2"))) thumb_warp_row_rgb888(uint8_t *dst_rgb480, const uint8_t *ring16,
-                                                                  uint16_t ty, int32_t kr0_q16, int32_t kr1_q16)
+                                                                  uint16_t ty, const c3m1_lens_warp_t *w)
 {
     uint16_t py = (uint16_t)(ty * 4U + 2U);
     for (uint16_t tx = 0U; tx < C3M1_DNG_THUMB_W; tx++)
     {
         uint16_t sx_q4, sy_q4;
-        c3m1_lens_warp_vga_q4((uint16_t)(tx * 4U + 2U), py, kr0_q16, kr1_q16, &sx_q4, &sy_q4);
+        c3m1_lens_warp_vga_q4_ex((uint16_t)(tx * 4U + 2U), py, w, &sx_q4, &sy_q4);
         uint16_t stx_q4 = (uint16_t)(sx_q4 >> 2);
         uint16_t sty_q4 = (uint16_t)(sy_q4 >> 2);
         uint16_t stx0 = (uint16_t)(stx_q4 >> 4);
@@ -4494,7 +4513,8 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
                                                                      uint8_t *even_row0, uint8_t *odd_row0,
                                                                      uint8_t *even_row1, uint8_t *odd_row1,
                                                                      const uint16_t *lin,
-                                                                     const uint16_t bl4[4], uint32_t vig_scale)
+                                                                     const uint16_t bl4[4],
+                                                                     int16_t vig_cx, int16_t vig_cy, uint32_t vig_scale)
 {
     const uint8_t use_box4 = (even_row1 != NULL && odd_row1 != NULL) ? 1U : 0U;
     fifo_read_bytes(even_row0, 644U);
@@ -4548,7 +4568,7 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
         uint16_t bl = (b12 > bl4[2])   ? (uint16_t)(b12 - bl4[2])   : 0U;
         if (vig_scale != 0UL)
         {
-            uint32_t gq8 = c3m1_lens_vig_gain_q8((uint16_t)(x + (use_box4 ? 2U : 0U)), py, vig_scale);
+            uint32_t gq8 = c3m1_lens_vig_gain_q8_ex((uint16_t)(x + (use_box4 ? 2U : 0U)), py, vig_cx, vig_cy, vig_scale);
             uint32_t rr  = ((uint32_t)rl * gq8 + 128UL) >> 8;
             uint32_t gg  = ((uint32_t)gl * gq8 + 128UL) >> 8;
             uint32_t bb  = ((uint32_t)bl * gq8 + 128UL) >> 8;
@@ -4583,7 +4603,11 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
 {
     uint8_t *const buf     = s_sd_io_buf;
     const uint16_t buf_cap = (uint16_t)sizeof(s_sd_io_buf);
-    const uint32_t vig_scale = (lens != NULL) ? c3m1_lens_vig_scale_q16(lens->vignette) : 0UL;
+    const int8_t   cx_off  = (lens != NULL) ? c3m1_lens_clamp_ctr_off(lens->cx_off) : 0;
+    const int8_t   cy_off  = (lens != NULL) ? c3m1_lens_clamp_ctr_off(lens->cy_off) : 0;
+    const int16_t  vig_cx  = (int16_t)(320 + (int16_t)cx_off);
+    const int16_t  vig_cy  = (int16_t)(240 + (int16_t)cy_off);
+    const uint32_t vig_scale = (lens != NULL) ? c3m1_lens_vig_scale_q16_ex(lens->vignette, cx_off, cy_off) : 0UL;
     const int8_t   distort   = (lens != NULL && g_cfg.lens_dist_incam) ? lens->distort : 0;
     UINT written = 0;
     FRESULT fres;
@@ -4618,13 +4642,13 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
     uint8_t *const odd_row1  = (even_row1 != NULL) ? (scratch + 7680UL + 644UL) : NULL;
     uint16_t buf_idx = 0U;
 
-    int32_t  kr0_q16 = 65536L, kr1_q16 = 0L;
+    c3m1_lens_warp_t thumb_warp;
     uint8_t *ring16  = NULL;
     uint16_t next_src_ty = 0U;
     if (distort != 0 && scratch != NULL && scratch_sz >= (16UL * C3M1_DNG_THUMB_W * 3UL))
     {
         ring16 = scratch;
-        c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
+        c3m1_lens_warp_init(&thumb_warp, distort, cx_off, cy_off);
     }
 
     for (uint16_t ty = 0; ty < C3M1_DNG_THUMB_H; ty++)
@@ -4635,20 +4659,20 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
                          : thumb_row;
         if (ring16 != NULL)
         {
-            uint16_t req = thumb_req_max_src_ty(ty, kr0_q16, kr1_q16);
+            uint16_t req = thumb_req_max_src_ty(ty, &thumb_warp);
             while (next_src_ty <= req && next_src_ty < C3M1_DNG_THUMB_H)
             {
                 dng_decode_thumb_src_row(ring16 + (uint32_t)(next_src_ty & 15U) * (C3M1_DNG_THUMB_W * 3U),
                                          next_src_ty, even_row0, odd_row0, even_row1, odd_row1,
-                                         thumb_lin, bl4, vig_scale);
+                                         thumb_lin, bl4, vig_cx, vig_cy, vig_scale);
                 next_src_ty++;
             }
-            thumb_warp_row_rgb888(row_dst, ring16, ty, kr0_q16, kr1_q16);
+            thumb_warp_row_rgb888(row_dst, ring16, ty, &thumb_warp);
         }
         else
         {
             dng_decode_thumb_src_row(row_dst, ty, even_row0, odd_row0, even_row1, odd_row1,
-                                     thumb_lin, bl4, vig_scale);
+                                     thumb_lin, bl4, vig_cx, vig_cy, vig_scale);
         }
 
         if (row_dst == &buf[buf_idx])
@@ -4806,6 +4830,8 @@ static uint8_t save_jpg_from_fifo(FIL *fp, const uint16_t bl4[4],
         .lens_model    = (exif != NULL) ? exif->lens_model : NULL,
         .lens_distort  = g_cfg.lens_dist_incam ? g_cfg.lens_distort : 0,
         .lens_vignette = g_cfg.lens_vignette,
+        .lens_cx_off   = g_cfg.lens_cx_off,
+        .lens_cy_off   = g_cfg.lens_cy_off,
         .anti_alias    = g_cfg.anti_alias,
         .high_iso_nr   = g_cfg.high_iso_nr,
         .color_mode    = g_cfg.color_mode,
@@ -5740,7 +5766,11 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
     const uint16_t hdr_io_cap = (uint16_t)sizeof(s_sd_io_buf); /* 4,096 B */
     if (err == 0U)
     {
-        const uint32_t vig_scale = (lens != NULL) ? c3m1_lens_vig_scale_q16(lens->vignette) : 0UL;
+        const int8_t   cx_off    = (lens != NULL) ? c3m1_lens_clamp_ctr_off(lens->cx_off) : 0;
+        const int8_t   cy_off    = (lens != NULL) ? c3m1_lens_clamp_ctr_off(lens->cy_off) : 0;
+        const int16_t  vig_cx    = (int16_t)(320 + (int16_t)cx_off);
+        const int16_t  vig_cy    = (int16_t)(240 + (int16_t)cy_off);
+        const uint32_t vig_scale = (lens != NULL) ? c3m1_lens_vig_scale_q16_ex(lens->vignette, cx_off, cy_off) : 0UL;
         const int8_t   distort   = (lens != NULL && g_cfg.lens_dist_incam) ? lens->distort : 0;
         const uint8_t  aa_en     = g_cfg.anti_alias ? 1U : 0U;
         const uint8_t *bw_tone   = c3m1_color_bw_tone_lut(g_cfg.color_mode);
@@ -5749,14 +5779,14 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
         {
             fb[f] = scratch + (uint32_t)(f * 2U) * C3M1_DNG_RAW_W;
         }
-        int32_t  kr0_q16 = 65536L, kr1_q16 = 0L;
+        c3m1_lens_warp_t hdr_warp;
         uint8_t *ring16  = NULL;
         uint16_t next_src_ty = 0U;
         uint32_t fb_end  = (uint32_t)nf * 2UL * C3M1_DNG_RAW_W;
         if (distort != 0 && work_scratch_sz >= (fb_end + 17UL * C3M1_DNG_THUMB_W * 3UL))
         {
             ring16 = scratch + fb_end;
-            c3m1_lens_dist_params_q16(distort, &kr0_q16, &kr1_q16);
+            c3m1_lens_warp_init(&hdr_warp, distort, cx_off, cy_off);
         }
         uint8_t *row_stage = scratch + fb_end + ((ring16 != NULL) ? (16UL * C3M1_DNG_THUMB_W * 3UL) : 0UL);
 
@@ -5764,7 +5794,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
 
         for (uint16_t ty = 0U; ty < C3M1_DNG_THUMB_H; ty++)
         {
-            uint16_t req = (ring16 != NULL) ? thumb_req_max_src_ty(ty, kr0_q16, kr1_q16) : ty;
+            uint16_t req = (ring16 != NULL) ? thumb_req_max_src_ty(ty, &hdr_warp) : ty;
             while (next_src_ty <= req && next_src_ty < C3M1_DNG_THUMB_H)
             {
                 uint32_t row_off = C3M1_DNG_RAW_OFFSET + (uint32_t)next_src_ty * 4UL * C3M1_DNG_RAW_W;
@@ -5814,7 +5844,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                     uint8_t sr, sg, sb;
                     if (vig_scale != 0UL)
                     {
-                        uint32_t gq8 = c3m1_lens_vig_gain_q8((uint16_t)(x + 1U), py, vig_scale);
+                        uint32_t gq8 = c3m1_lens_vig_gain_q8_ex((uint16_t)(x + 1U), py, vig_cx, vig_cy, vig_scale);
                         r16 = (r16 * gq8 + 128UL) >> 8;
                         g16 = (g16 * gq8 + 128UL) >> 8;
                         b16 = (b16 * gq8 + 128UL) >> 8;
@@ -5847,7 +5877,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
 
             if (ring16 != NULL)
             {
-                thumb_warp_row_rgb888(row_stage, ring16, ty, kr0_q16, kr1_q16);
+                thumb_warp_row_rgb888(row_stage, ring16, ty, &hdr_warp);
             }
 
             uint16_t src = 0U;
@@ -6731,12 +6761,12 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
     const uint8_t  grid_en  = g_cfg.grid_en;
     if (vf_vig > 0U)
     {
-        vf_vig_rebuild_lut(vf_vig);
+        vf_vig_rebuild_lut(vf_vig, g_cfg.lens_cx_off, g_cfg.lens_cy_off);
     }
 
     uint32_t scratch_sz = 0UL;
     uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
-    int32_t  vf_kr0_q16 = 65536L, vf_kr1_q16 = 0L;
+    c3m1_lens_warp_t vf_warp;
     uint8_t *vf_ring    = NULL;
     const uint16_t *vf_ring_rows[16];
     uint16_t next_src_yp = 0U;
@@ -6747,7 +6777,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
         {
             vf_ring_rows[i] = (const uint16_t *)(vf_ring + (uint32_t)i * 640UL);
         }
-        c3m1_lens_dist_params_q16(vf_dist, &vf_kr0_q16, &vf_kr1_q16);
+        c3m1_lens_warp_init(&vf_warp, vf_dist, g_cfg.lens_cx_off, g_cfg.lens_cy_off);
     }
 
     const uint8_t aa_en = (g_cfg.anti_alias && scratch != NULL &&
@@ -6765,7 +6795,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
         /* Produce yp = 0 clean row into aa_clean[0] */
         if (vf_ring != NULL)
         {
-            uint16_t req = vf_req_max_src_yp(0U, vf_kr0_q16, vf_kr1_q16);
+            uint16_t req = vf_req_max_src_yp(0U, &vf_warp);
             while (next_src_yp <= req && next_src_yp < pair_cnt)
             {
                 uint8_t *dst_src = vf_ring + (uint32_t)(next_src_yp & 15U) * 640UL;
@@ -6777,7 +6807,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                 if (next_src_yp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
                 next_src_yp++;
             }
-            vf_warp_row_1x(aa_clean[0], NULL, vf_ring_rows, 0U, vf_kr0_q16, vf_kr1_q16);
+            vf_warp_row_1x(aa_clean[0], NULL, vf_ring_rows, 0U, &vf_warp);
         }
         else
         {
@@ -6801,7 +6831,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
             {
                 if (vf_ring != NULL)
                 {
-                    uint16_t req = vf_req_max_src_yp(nyp, vf_kr0_q16, vf_kr1_q16);
+                    uint16_t req = vf_req_max_src_yp(nyp, &vf_warp);
                     while (next_src_yp <= req && next_src_yp < pair_cnt)
                     {
                         uint8_t *dst_src = vf_ring + (uint32_t)(next_src_yp & 15U) * 640UL;
@@ -6813,7 +6843,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                         if (next_src_yp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
                         next_src_yp++;
                     }
-                    vf_warp_row_1x(next_clean, NULL, vf_ring_rows, nyp, vf_kr0_q16, vf_kr1_q16);
+                    vf_warp_row_1x(next_clean, NULL, vf_ring_rows, nyp, &vf_warp);
                 }
                 else
                 {
@@ -6854,7 +6884,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
 
             if (vf_ring != NULL)
             {
-                uint16_t req = vf_req_max_src_yp(yp, vf_kr0_q16, vf_kr1_q16);
+                uint16_t req = vf_req_max_src_yp(yp, &vf_warp);
                 while (next_src_yp <= req && next_src_yp < pair_cnt)
                 {
                     uint8_t *dst_src = vf_ring + (uint32_t)(next_src_yp & 15U) * 640UL;
@@ -6866,7 +6896,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                     if (next_src_yp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
                     next_src_yp++;
                 }
-                vf_warp_row_1x(cur_line, NULL, vf_ring_rows, yp, vf_kr0_q16, vf_kr1_q16);
+                vf_warp_row_1x(cur_line, NULL, vf_ring_rows, yp, &vf_warp);
             }
             else
             {

@@ -38,6 +38,8 @@ typedef struct
 {
     int8_t  distort;        /* -100..+100 -> WarpRectilinear kr1 = distort * 0.002 (0=OFF) */
     uint8_t vignette;       /*    0..50   -> FixVignetteRadial k0 = vignette * 0.05 (0=OFF) */
+    int8_t  cx_off;         /*  -64..+64  -> optical center X = (320 + cx_off) / 640 (0=0.5) */
+    int8_t  cy_off;         /*  -64..+64  -> optical center Y = (240 + cy_off) / 480 (0=0.5) */
 } c3m1_dng_lens_t;
 
 /**

@@ -48,6 +48,7 @@ enum
     MITEM_LENS_APERTURE,
     MITEM_LENS_DIST,
     MITEM_LENS_VIG,
+    MITEM_LENS_CENTER,
     MITEM_INCAM_DIST,
     MITEM_HIGH_ISO_NR,
     MITEM_ANTI_ALIAS,
@@ -90,6 +91,7 @@ static const char *const s_item_labels[MITEM_COUNT] = {
     "LENS APERTURE",
     "LENS DIST",
     "LENS VIG",
+    "LENS CENTER",
     "INCAM DISTORT",
     "HIGH ISO NR",
     "ANTI-ALIASING",
@@ -275,6 +277,12 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
             static char s_vig_buf[10];
             c3m1_cfg_format_lens_vig(c->lens_vignette, s_vig_buf, sizeof(s_vig_buf));
             return s_vig_buf;
+        }
+        case MITEM_LENS_CENTER:
+        {
+            static char s_ctr_buf[12];
+            c3m1_cfg_format_lens_center(c->lens_cx_off, c->lens_cy_off, s_ctr_buf, sizeof(s_ctr_buf));
+            return s_ctr_buf;
         }
         case MITEM_INCAM_DIST:
             return s_on_off_vals[c->lens_dist_incam & 1U];
@@ -1118,6 +1126,148 @@ static uint8_t menu_edit_lens_vig(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
     }
 }
 
+static void menu_draw_lens_center_popup(int16_t cx_off, int16_t cy_off, uint8_t axis)
+{
+    char buf[24];
+    g_back_color = BLACK;
+    lcd_fill(18U, 42U, 301U, 192U, BLACK);
+    lcd_draw_rectangle(18U, 42U, 301U, 192U, CYAN);
+    lcd_draw_rectangle(19U, 43U, 300U, 191U, CYAN);
+
+    lcd_show_string(72U, 49U, 180U, 16U, 16U, "LENS CENTER (px)", WHITE);
+
+    /* Two stacked axis rulers: 0 = CX (horizontal), 1 = CY (vertical) */
+    for (uint8_t a = 0U; a < 2U; a++)
+    {
+        int16_t  val    = (a == 0U) ? cx_off : cy_off;
+        uint16_t y_lbl  = (a == 0U) ? 72U  : 120U;
+        uint16_t y_bar  = (a == 0U) ? 102U : 150U;
+        uint8_t  active = (axis == a) ? 1U : 0U;
+        uint16_t lcol   = active ? CYAN : MENU_COL_DIM;
+        uint16_t vcol   = active ? ((val == 0) ? GREEN : YELLOW) : GRAY;
+
+        snprintf(buf, sizeof(buf), "%c %s: %+d px",
+                 active ? '>' : ' ', (a == 0U) ? "CX" : "CY", (int)val);
+        lcd_show_string(36U, y_lbl, 248U, 16U, 16U, buf, active ? vcol : lcol);
+
+        /* Ruler x = 40..280 (span 240 px covering -64..+64) */
+        lcd_draw_hline(40U, y_bar, 241U, active ? MENU_COL_DIVIDER : 0x2104U);
+        lcd_draw_line(40U,  (uint16_t)(y_bar - 5U), 40U,  (uint16_t)(y_bar + 5U), lcol);
+        lcd_draw_line(160U, (uint16_t)(y_bar - 6U), 160U, (uint16_t)(y_bar + 6U), active ? GREEN : MENU_COL_DIM);
+        lcd_draw_line(280U, (uint16_t)(y_bar - 5U), 280U, (uint16_t)(y_bar + 5U), lcol);
+
+        int32_t  span  = (int32_t)C3M1_LENS_CTR_MAX - (int32_t)C3M1_LENS_CTR_MIN;
+        int32_t  pos   = (((int32_t)(val - C3M1_LENS_CTR_MIN) * 240L) + (span / 2L)) / span;
+        uint16_t sel_x = (uint16_t)(40L + pos);
+        uint16_t mcol  = active ? YELLOW : GRAY;
+        lcd_fill((uint16_t)(sel_x - 3U), (uint16_t)(y_bar - 10U),
+                 (uint16_t)(sel_x + 3U), (uint16_t)(y_bar - 4U), mcol);
+        lcd_draw_line(sel_x, (uint16_t)(y_bar - 3U), sel_x, (uint16_t)(y_bar + 5U), mcol);
+    }
+
+    lcd_show_string(31U,  158U, 24U, 12U, 12U, "-64", GRAY);
+    lcd_show_string(157U, 158U, 12U, 12U, 12U, "0",   GREEN);
+    lcd_show_string(271U, 158U, 24U, 12U, 12U, "+64", GRAY);
+    const char *hint = (axis == 0U) ? "DIAL:ADJ 4X:0 SHOT:CY ASA:ESC"
+                                    : "DIAL:ADJ 4X:0 SHOT:OK ASA:CX";
+    size_t   lh = strlen(hint);
+    uint16_t xh = (lh * 6U < 276U) ? (uint16_t)(22U + (276U - lh * 6U) / 2U) : 22U;
+    lcd_show_string(xh, 174U, 276U, 12U, 12U, hint, GRAY);
+}
+
+static uint8_t menu_edit_lens_center(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+{
+    int16_t orig_cx = ctx->cfg->lens_cx_off;
+    int16_t orig_cy = ctx->cfg->lens_cy_off;
+    if (orig_cx < C3M1_LENS_CTR_MIN || orig_cx > C3M1_LENS_CTR_MAX) orig_cx = 0;
+    if (orig_cy < C3M1_LENS_CTR_MIN || orig_cy > C3M1_LENS_CTR_MAX) orig_cy = 0;
+    int16_t  cx        = orig_cx;
+    int16_t  cy        = orig_cy;
+    uint8_t  axis      = 0U; /* 0 = CX, 1 = CY */
+    uint8_t  last_dial = key_read_shutter_dial();
+    uint32_t accel_tk  = 0UL;
+    int8_t   accel_dir = 0;
+
+    menu_draw_lens_center_popup(cx, cy, axis);
+
+    for (;;)
+    {
+        if (menu_check_sd_and_power(ctx, had_sd, last_act_tick))
+        {
+            return 0U;
+        }
+
+        uint8_t dial_now = key_read_shutter_dial();
+        int8_t  dd       = dial_wrap_delta(last_dial, dial_now);
+        if (dd != 0)
+        {
+            uint32_t now = HAL_GetTick();
+            last_dial      = dial_now;
+            *last_act_tick = now;
+            int16_t *cur = (axis == 0U) ? &cx : &cy;
+            int16_t  nv  = (int16_t)(*cur + menu_accel_delta(dd, now, &accel_tk, &accel_dir) * C3M1_LENS_CTR_STEP);
+            if (nv < C3M1_LENS_CTR_MIN) nv = C3M1_LENS_CTR_MIN;
+            if (nv > C3M1_LENS_CTR_MAX) nv = C3M1_LENS_CTR_MAX;
+            if (nv != *cur)
+            {
+                *cur = nv;
+                menu_draw_lens_center_popup(cx, cy, axis);
+            }
+        }
+
+        uint8_t evts = key_poll_events();
+        if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
+        {
+            *last_act_tick = HAL_GetTick();
+        }
+        if (evts & BTN_EVT_4X)
+        {
+            int16_t *cur = (axis == 0U) ? &cx : &cy;
+            if (*cur != 0)
+            {
+                *cur = 0;
+                menu_draw_lens_center_popup(cx, cy, axis);
+            }
+        }
+        else if (evts & BTN_EVT_ISO_LONG)
+        {
+            return 0U;
+        }
+        else if (evts & BTN_EVT_ISO)
+        {
+            if (axis == 1U)
+            {
+                axis = 0U;
+                accel_tk  = 0UL;
+                accel_dir = 0;
+                menu_draw_lens_center_popup(cx, cy, axis);
+            }
+            else
+            {
+                return 0U;
+            }
+        }
+        else if (evts & BTN_EVT_SHOT)
+        {
+            if (axis == 0U)
+            {
+                axis = 1U;
+                accel_tk  = 0UL;
+                accel_dir = 0;
+                menu_draw_lens_center_popup(cx, cy, axis);
+            }
+            else
+            {
+                if (cx == orig_cx && cy == orig_cy) return 0U;
+                ctx->cfg->lens_cx_off = (int8_t)cx;
+                ctx->cfg->lens_cy_off = (int8_t)cy;
+                return 1U;
+            }
+        }
+        delay_ms(10);
+    }
+}
+
 void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 {
     uint8_t  sel           = 0U;
@@ -1371,6 +1521,24 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                 case MITEM_LENS_VIG:
                 {
                     uint8_t saved = menu_edit_lens_vig(ctx, had_sd, &last_act_tick);
+                    if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
+                    last_dial = key_read_shutter_dial();
+                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:ESC");
+                    menu_draw_list(ctx, sel, scroll_top);
+                    if (saved)
+                    {
+                        setting_changed = 1U;
+                    }
+                    else
+                    {
+                        menu_draw_idle_footer(ctx);
+                    }
+                    break;
+                }
+
+                case MITEM_LENS_CENTER:
+                {
+                    uint8_t saved = menu_edit_lens_center(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
                     menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:ESC");

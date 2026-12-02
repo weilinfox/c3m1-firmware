@@ -15,7 +15,7 @@
 #include "fw_version.h"
 #include "../../BSP/OV7725/ov7725.h"
 
-_Static_assert(sizeof(c3m1_cfg_t) == 48U, "c3m1_cfg_t must remain 48 bytes");
+_Static_assert(sizeof(c3m1_cfg_t) == 52U, "c3m1_cfg_t must remain 52 bytes");
 
 static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
     /* 0: UNKNOWN (default: keeps current FOCAL/APERTURE/DIST/VIG unchanged, omits EXIF LensModel) */
@@ -112,6 +112,10 @@ void c3m1_cfg_set_defaults(c3m1_cfg_t *cfg)
     cfg->high_iso_nr     = 1U;                      /* Default ON (ISO-adaptive JPEG + DNG playback NR) */
     cfg->anti_alias      = 1U;                      /* Default ON (unified VF + still AA) */
     cfg->color_mode      = C3M1_COLOR_COLOR;        /* Default full color */
+    cfg->lens_cx_off     = 0;                       /* Default centered optical X (320) */
+    cfg->lens_cy_off     = 0;                       /* Default centered optical Y (240) */
+    cfg->reserved_v20[0] = 0U;
+    cfg->reserved_v20[1] = 0U;
     cfg_stamp_header_and_crc(cfg);
 }
 
@@ -145,6 +149,16 @@ static uint8_t cfg_sanitize_fields(c3m1_cfg_t *cfg)
     if (cfg->high_iso_nr     >= C3M1_HIGH_ISO_NR_COUNT)  { cfg->high_iso_nr     = 1U;                        fixed = 1U; }
     if (cfg->anti_alias      >= C3M1_ANTI_ALIAS_COUNT)   { cfg->anti_alias      = 1U;                        fixed = 1U; }
     if (cfg->color_mode      >= C3M1_COLOR_MODE_COUNT)   { cfg->color_mode      = C3M1_COLOR_COLOR;          fixed = 1U; }
+    if (cfg->lens_cx_off     < C3M1_LENS_CTR_MIN ||
+        cfg->lens_cx_off     > C3M1_LENS_CTR_MAX)        { cfg->lens_cx_off     = 0;                         fixed = 1U; }
+    if (cfg->lens_cy_off     < C3M1_LENS_CTR_MIN ||
+        cfg->lens_cy_off     > C3M1_LENS_CTR_MAX)        { cfg->lens_cy_off     = 0;                         fixed = 1U; }
+    if (cfg->reserved_v20[0] != 0U || cfg->reserved_v20[1] != 0U)
+    {
+        cfg->reserved_v20[0] = 0U;
+        cfg->reserved_v20[1] = 0U;
+        fixed = 1U;
+    }
     if (cfg->lens_profile    >= C3M1_LENS_PROFILE_COUNT) { cfg->lens_profile    = C3M1_LENS_PROFILE_UNKNOWN; fixed = 1U; }
     if (cfg->lens_profile != C3M1_LENS_PROFILE_UNKNOWN)
     {
@@ -229,7 +243,7 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     }
 
     FSIZE_t fsz = f_size(fp);
-    if (fsz != (FSIZE_t)sizeof(c3m1_cfg_t) && fsz != 44U && fsz != 40U)
+    if (fsz != (FSIZE_t)sizeof(c3m1_cfg_t) && fsz != 48U && fsz != 44U && fsz != 40U)
     {
         f_close(fp);
         cfg_keep_ram_or_default(cfg);
@@ -283,12 +297,26 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
         }
         calc_crc = crc32_ieee(raw, 40U);
     }
+    else if (fsz == 48U)
+    {
+        memcpy(&tmp, raw, 44U);
+        memcpy(&file_crc, &raw[44], 4U);
+        if (tmp.magic != C3M1_CFG_MAGIC ||
+            (tmp.schema_ver < 17U || tmp.schema_ver > 19U) ||
+            tmp.struct_size != 48U)
+        {
+            cfg_keep_ram_or_default(cfg);
+            C3M1_LOG("CFG: kept RAM (bad legacy48 magic/schema)\r\n");
+            return CFG_LOAD_BAD_MAGIC;
+        }
+        calc_crc = crc32_ieee(raw, 44U);
+    }
     else
     {
         memcpy(&tmp, raw, sizeof(tmp));
         file_crc = tmp.crc32;
         if (tmp.magic != C3M1_CFG_MAGIC ||
-            (tmp.schema_ver < 17U || tmp.schema_ver > C3M1_CFG_SCHEMA) ||
+            (tmp.schema_ver < 20U || tmp.schema_ver > C3M1_CFG_SCHEMA) ||
             tmp.struct_size != (uint16_t)sizeof(c3m1_cfg_t))
         {
             cfg_keep_ram_or_default(cfg);
@@ -347,6 +375,13 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     if (tmp.schema_ver <= 18U)
     {
         tmp.color_mode = C3M1_COLOR_COLOR;
+    }
+    if (tmp.schema_ver <= 19U)
+    {
+        tmp.lens_cx_off     = 0;
+        tmp.lens_cy_off     = 0;
+        tmp.reserved_v20[0] = 0U;
+        tmp.reserved_v20[1] = 0U;
     }
     if (migrated_old)
     {
@@ -614,6 +649,18 @@ void c3m1_cfg_format_lens_vig(uint8_t val, char *out, uint8_t out_sz)
     {
         unsigned int h = (unsigned int)val * 5U; /* hundredths: 5..250 -> +0.05..+2.50 */
         snprintf(out, out_sz, "+%u.%02u", h / 100U, h % 100U);
+    }
+}
+
+void c3m1_cfg_format_lens_center(int8_t cx_off, int8_t cy_off, char *out, uint8_t out_sz)
+{
+    if (cx_off == 0 && cy_off == 0)
+    {
+        snprintf(out, out_sz, "0,0");
+    }
+    else
+    {
+        snprintf(out, out_sz, "%+d,%+d", (int)cx_off, (int)cy_off);
     }
 }
 

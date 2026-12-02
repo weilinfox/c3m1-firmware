@@ -12,7 +12,7 @@
 #define C3M1_CFG_DIR            "0:CAYE_CFG"
 #define C3M1_CFG_PATH           "0:CAYE_CFG/c3m1.cfg"
 #define C3M1_CFG_MAGIC          0x314D3343UL    /* "C3M1" little-endian */
-#define C3M1_CFG_SCHEMA         19U
+#define C3M1_CFG_SCHEMA         20U
 
 /* Color / Film mode enum */
 #define C3M1_COLOR_COLOR        0U  /* Default full color */
@@ -65,6 +65,9 @@
 #define C3M1_LENS_DIST_MIN      (-100) /* WarpRectilinear kr1 = val * 0.002 (-0.200..+0.200, 0=OFF) */
 #define C3M1_LENS_DIST_MAX      100
 #define C3M1_LENS_VIG_MAX       50U    /* FixVignetteRadial k0 = val * 0.05 (0.00..+2.50, 0=OFF) */
+#define C3M1_LENS_CTR_MIN       (-64)  /* Optical center offset in VGA px (-64..+64, 2 px step, 0=centered) */
+#define C3M1_LENS_CTR_MAX       64
+#define C3M1_LENS_CTR_STEP      2
 #define C3M1_LENS_DIST_INCAM_CNT 2U    /* 0:OFF (DNG metadata only, def), 1:ON (VF+JPEG+thumb warp) */
 #define C3M1_HIGH_ISO_NR_COUNT   2U    /* 0:OFF, 1:ON (def, reserved for JPEG high-ISO NR) */
 #define C3M1_ANTI_ALIAS_COUNT    2U    /* 0:OFF, 1:ON (def, VF U1 + DNG 4x4 thumb + JPEG Malvar) */
@@ -102,7 +105,7 @@ typedef struct
 {
     uint32_t magic;             /* C3M1_CFG_MAGIC */
     uint16_t schema_ver;        /* C3M1_CFG_SCHEMA */
-    uint16_t struct_size;       /* sizeof(c3m1_cfg_t) == 48 */
+    uint16_t struct_size;       /* sizeof(c3m1_cfg_t) == 52 */
     uint8_t  fw_major;          /* FW_VER_MAJOR */
     uint8_t  fw_minor;          /* FW_VER_MINOR */
     uint8_t  fw_patch;          /* FW_VER_PATCH */
@@ -136,8 +139,11 @@ typedef struct
     uint8_t  high_iso_nr;       /* 0:OFF, 1:ON (def, ISO-adaptive JPEG + DNG playback NR) */
     uint8_t  anti_alias;        /* 0:OFF, 1:ON (def, unified 1X VF U1 + DNG 4x4 thumb + JPEG 5x5) */
     uint8_t  color_mode;        /* 0:COLOR (def), 1:B&W, 2:B&W HI, 3:B&W RED */
+    int8_t   lens_cx_off;       /* -64..+64 (VGA px, def 0) -> optical center X = 320 + cx_off */
+    int8_t   lens_cy_off;       /* -64..+64 (VGA px, def 0) -> optical center Y = 240 + cy_off */
+    uint8_t  reserved_v20[2];   /* 0 (padding to 52 B) */
 
-    uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 44 bytes */
+    uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 48 bytes */
 } c3m1_cfg_t;
 
 extern c3m1_cfg_t g_cfg;
@@ -161,6 +167,7 @@ void              c3m1_cfg_format_lens_focal(uint16_t focal_mm, char *out, uint8
 void              c3m1_cfg_format_lens_fnum(uint16_t fnum_x10, char *out, uint8_t out_sz);
 void              c3m1_cfg_format_lens_dist(int8_t val, char *out, uint8_t out_sz);
 void              c3m1_cfg_format_lens_vig(uint8_t val, char *out, uint8_t out_sz);
+void              c3m1_cfg_format_lens_center(int8_t cx_off, int8_t cy_off, char *out, uint8_t out_sz);
 const c3m1_lens_profile_t *c3m1_cfg_lens_profile_get(uint8_t idx);
 const char       *c3m1_cfg_lens_profile_label(uint8_t idx);
 const char       *c3m1_cfg_lens_profile_exif_name(uint8_t idx);

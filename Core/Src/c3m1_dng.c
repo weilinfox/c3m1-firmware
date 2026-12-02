@@ -116,46 +116,98 @@ static void wr_f64_rat_be(uint8_t *buf, uint32_t off, int32_t num, uint32_t den)
 static uint32_t build_opcode_list3(uint8_t *dst, const c3m1_dng_lens_t *lens)
 {
     static const uint64_t F64_ZERO = 0x0000000000000000ULL;
-    static const uint64_t F64_HALF = 0x3FE0000000000000ULL;
 
     if (lens == NULL || (lens->distort == 0 && lens->vignette == 0U))
     {
         return 0UL;
     }
 
+    int32_t cx_off = (int32_t)lens->cx_off;
+    int32_t cy_off = (int32_t)lens->cy_off;
+    if (cx_off < -64L) cx_off = -64L;
+    if (cx_off >  64L) cx_off =  64L;
+    if (cy_off < -64L) cy_off = -64L;
+    if (cy_off >  64L) cy_off =  64L;
+
+    const int32_t  cx_px   = 320L + cx_off;
+    const int32_t  cy_px   = 240L + cy_off;
+    const uint32_t abs_cx  = (uint32_t)((cx_off < 0L) ? -cx_off : cx_off);
+    const uint32_t abs_cy  = (uint32_t)((cy_off < 0L) ? -cy_off : cy_off);
+    const uint32_t dx_max  = 320UL + abs_cx;
+    const uint32_t dy_max  = 240UL + abs_cy;
+    const uint32_t m2      = dx_max * dx_max + dy_max * dy_max; /* 160000..239872 */
+    const uint32_t dx_min  = 320UL - abs_cx;
+    const uint32_t dy_min  = 240UL - abs_cy;
+    const uint32_t d_min   = (dx_min < dy_min) ? dx_min : dy_min;
+    const uint32_t d_min2  = d_min * d_min;
+
     uint32_t count = 0UL;
     uint32_t pos   = 4UL;
 
     if (lens->vignette != 0U)
     {
-        /* k0 = vignette * 0.05 = vignette / 20 */
+        /*
+         * Decoupled physical vignette referenced to fixed m0=400 px (m0^2 = 160,000):
+         *   k0_400 = vignette / 20  ->  DNG k0 = k0_400 * (m^2 / 160,000) = (vignette * m^2) / 3,200,000
+         */
+        uint32_t vig = (lens->vignette <= 50U) ? (uint32_t)lens->vignette : 50UL;
         wr32_be(dst, pos + 0U,  3UL);          /* Opcode ID = 3 (FixVignetteRadial) */
         wr32_be(dst, pos + 4U,  0x01030000UL); /* DNG Spec Version 1.3.0.0 */
         wr32_be(dst, pos + 8U,  1UL);          /* Flags: Optional */
         wr32_be(dst, pos + 12U, 56UL);         /* 7 x float64 = 56 B */
         pos += 16U;
-        wr_f64_rat_be(dst, pos + 0U, (int32_t)lens->vignette, 20UL); /* k0 */
+        wr_f64_rat_be(dst, pos + 0U, (int32_t)(vig * m2), 3200000UL); /* k0 */
         wr_u64_be(dst, pos + 8U,  F64_ZERO);   /* k1 */
         wr_u64_be(dst, pos + 16U, F64_ZERO);   /* k2 */
         wr_u64_be(dst, pos + 24U, F64_ZERO);   /* k3 */
         wr_u64_be(dst, pos + 32U, F64_ZERO);   /* k4 */
-        wr_u64_be(dst, pos + 40U, F64_HALF);   /* cx = 0.5 */
-        wr_u64_be(dst, pos + 48U, F64_HALF);   /* cy = 0.5 */
+        wr_f64_rat_be(dst, pos + 40U, cx_px, 640UL); /* cx = (320 + cx_off) / 640 */
+        wr_f64_rat_be(dst, pos + 48U, cy_px, 480UL); /* cy = (240 + cy_off) / 480 */
         pos += 56U;
         count++;
     }
 
     if (lens->distort != 0)
     {
+        int32_t dist = (int32_t)lens->distort;
+        if (dist < -100L) dist = -100L;
+        if (dist >  100L) dist =  100L;
         /*
-         * kr1 = distort * 0.002 = distort / 500
-         * Max-FOV inscribed zero-black-border scale on 4:3 active area (r_tb^2=0.36, r_corner^2=1.0):
-         *   barrel     (distort < 0): kr0 = 1 - 0.36 * (distort/500) = (12500 - 9*distort) / 12500
-         *   pincushion (distort > 0): kr0 = 1 - (distort/500)        = (500 - distort) / 500
+         * Decoupled physical distortion referenced to fixed m0=400 px (m0^2 = 160,000):
+         *   kr1_400 = dist / 500 -> DNG kr1 = kr1_400 * (m^2 / 160,000) = (dist * m^2) / 80,000,000
+         *   Clamped to |kr1| <= 0.200 (16,000,000 / 80,000,000) to guarantee <= 49-row Bayer ring span.
+         * Max-FOV inscribed zero-black-border scale on 640x480 active area for arbitrary (cx, cy):
+         *   barrel     (kr1 < 0): kr0 = 1 - kr1 * (d_min^2 / m^2)
+         *   pincushion (kr1 > 0): kr0 = 1 - kr1
          */
-        int32_t  kr0_num = (lens->distort < 0) ? (12500L - 9L * (int32_t)lens->distort)
-                                               : (500L - (int32_t)lens->distort);
-        uint32_t kr0_den = (lens->distort < 0) ? 12500UL : 500UL;
+        int32_t  kr1_num = dist * (int32_t)m2;
+        uint8_t  clamped = 0U;
+        if (kr1_num < -16000000L) { kr1_num = -16000000L; clamped = 1U; }
+        if (kr1_num >  16000000L) { kr1_num =  16000000L; clamped = 1U; }
+
+        int32_t  kr0_num;
+        uint32_t kr0_den;
+        if (kr1_num < 0L)
+        {
+            if (clamped)
+            {
+                /* kr1 = -1/5 -> kr0 = 1 + (1/5) * (d_min^2 / m^2) = (5*m^2 + d_min^2) / (5*m^2) */
+                kr0_num = (int32_t)(5UL * m2 + d_min2);
+                kr0_den = 5UL * m2;
+            }
+            else
+            {
+                /* kr0 = 1 - (dist/500) * (d_min^2 / 160,000) = (80,000,000 - dist*d_min^2) / 80,000,000 */
+                kr0_num = (int32_t)(80000000UL + (uint32_t)(-dist) * d_min2);
+                kr0_den = 80000000UL;
+            }
+        }
+        else
+        {
+            kr0_num = 80000000L - kr1_num;
+            kr0_den = 80000000UL;
+        }
+
         wr32_be(dst, pos + 0U,  1UL);          /* Opcode ID = 1 (WarpRectilinear) */
         wr32_be(dst, pos + 4U,  0x01030000UL); /* DNG Spec Version 1.3.0.0 */
         wr32_be(dst, pos + 8U,  1UL);          /* Flags: Optional */
@@ -163,14 +215,14 @@ static uint32_t build_opcode_list3(uint8_t *dst, const c3m1_dng_lens_t *lens)
         pos += 16U;
         wr32_be(dst, pos, 1UL);                /* 1 plane (uniform geometric undistortion, no CA) */
         pos += 4U;
-        wr_f64_rat_be(dst, pos + 0U, kr0_num, kr0_den);             /* kr0 (inscribed max-FOV scale) */
-        wr_f64_rat_be(dst, pos + 8U, (int32_t)lens->distort, 500UL); /* kr1 */
+        wr_f64_rat_be(dst, pos + 0U, kr0_num, kr0_den);     /* kr0 (inscribed max-FOV scale) */
+        wr_f64_rat_be(dst, pos + 8U, kr1_num, 80000000UL);  /* kr1 (DNG normalized to m^2) */
         wr_u64_be(dst, pos + 16U, F64_ZERO);   /* kr2 */
         wr_u64_be(dst, pos + 24U, F64_ZERO);   /* kr3 */
         wr_u64_be(dst, pos + 32U, F64_ZERO);   /* kt0 */
         wr_u64_be(dst, pos + 40U, F64_ZERO);   /* kt1 */
-        wr_u64_be(dst, pos + 48U, F64_HALF);   /* cx = 0.5 */
-        wr_u64_be(dst, pos + 56U, F64_HALF);   /* cy = 0.5 */
+        wr_f64_rat_be(dst, pos + 48U, cx_px, 640UL); /* cx = (320 + cx_off) / 640 */
+        wr_f64_rat_be(dst, pos + 56U, cy_px, 480UL); /* cy = (240 + cy_off) / 480 */
         pos += 64U;
         count++;
     }
