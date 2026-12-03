@@ -9594,27 +9594,27 @@ static void trng_qr_set_status(const char *msg, uint16_t col)
 
 static void trng_qr_draw_static(void)
 {
-    /* Header matching menu.c palette */
+    /* Header matching menu.c palette (zero pure white) */
     lcd_fill(0U, 0U, 319U, 23U, TRNG_COL_HEADER_BG);
     lcd_fill(0U, 24U, 319U, 24U, CYAN);
     g_back_color = TRNG_COL_HEADER_BG;
-    lcd_show_string(10U, 4U, 120U, 16U, 16U, "CMOS TRNG 256B", WHITE);
+    lcd_show_string(10U, 4U, 120U, 16U, 16U, "CMOS TRNG 256B", YELLOW);
     lcd_show_string(210U, 6U, 108U, 12U, 12U, "SHOT:NEW ASA:EXIT", CYAN);
 
-    /* Body background + 2px CYAN menu-accent QR card frame */
+    /* Body background + 1px CYAN menu-accent QR card on deep-navy quiet zone */
     lcd_fill(0U, 25U, 319U, 217U, BLACK);
     lcd_draw_rectangle(10U, 37U, 177U, 204U, CYAN);
-    lcd_draw_rectangle(11U, 38U, 176U, 203U, CYAN);
-    lcd_fill(12U, 39U, 175U, 202U, WHITE);
+    lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
 
-    /* Right panel header pill & static metadata labels */
+    /* Right panel header pill (selected menu-row style) & static metadata labels */
     lcd_fill(186U, 37U, 312U, 55U, TRNG_COL_SEL_BG);
+    lcd_draw_rectangle(186U, 37U, 312U, 55U, CYAN);
     g_back_color = TRNG_COL_SEL_BG;
-    lcd_show_string(213U, 40U, 78U, 12U, 12U, "BASE64 (44C)", CYAN);
+    lcd_show_string(213U, 40U, 78U, 12U, 12U, "BASE64 (44C)", YELLOW);
 
     lcd_fill(186U, 140U, 312U, 140U, TRNG_COL_DIVIDER);
     g_back_color = BLACK;
-    lcd_show_string(190U, 148U, 122U, 12U, 12U, "SRC : OV7725 RAW", GREEN);
+    lcd_show_string(190U, 148U, 122U, 12U, 12U, "SRC : OV7725 RAW", TRNG_COL_DIM);
     lcd_show_string(190U, 180U, 122U, 12U, 12U, "MEM : RAM ONLY", YELLOW);
     lcd_show_string(190U, 196U, 122U, 12U, 12U, "WIPE: ON EXIT", CYAN);
 
@@ -9630,9 +9630,10 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
 {
     if (ok == 0U || qr == NULL)
     {
-        lcd_fill(12U, 39U, 175U, 202U, BLACK);
-        g_back_color = BLACK;
+        lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
+        g_back_color = TRNG_COL_HEADER_BG;
         lcd_show_string(54U, 112U, 88U, 16U, 16U, "SENSOR ERR", RED);
+        g_back_color = BLACK;
         lcd_fill(186U, 60U, 312U, 136U, BLACK);
         lcd_fill(186U, 164U, 312U, 176U, BLACK);
         lcd_show_string(190U, 164U, 122U, 12U, 12U, "DIFF: ---", RED);
@@ -9640,8 +9641,8 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
         return;
     }
 
-    /* White 4-module quiet zone (16px each side) + 33x33 QR @ 4px/module = 132x132 in menu deep navy */
-    lcd_fill(12U, 39U, 175U, 202U, WHITE);
+    /* Menu deep-navy 4-module quiet zone (17px each side) + 33x33 QR @ 4px/module in menu CYAN */
+    lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
     lcd_set_window(28U, 55U, 132U, 132U);
     lcd_write_ram_prepare();
     for (uint8_t mr = 0U; mr < C3M1_QR_V4_SIZE; mr++)
@@ -9650,7 +9651,7 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
         {
             for (uint8_t mc = 0U; mc < C3M1_QR_V4_SIZE; mc++)
             {
-                uint16_t col = qr->modules[mr][mc] ? TRNG_COL_HEADER_BG : WHITE;
+                uint16_t col = qr->modules[mr][mc] ? CYAN : TRNG_COL_HEADER_BG;
                 lcd_wr_pixel(col);
                 lcd_wr_pixel(col);
                 lcd_wr_pixel(col);
@@ -9659,7 +9660,7 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
         }
     }
 
-    /* 44-char RFC 4648 Base64 split into 4 x 11-char crisp monospace rows */
+    /* 44-char RFC 4648 Base64 split into 4 x 11-char crisp monospace rows in menu CYAN */
     lcd_fill(186U, 60U, 312U, 136U, BLACK);
     g_back_color = BLACK;
     char seg[12];
@@ -9667,7 +9668,7 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
     {
         memcpy(seg, &b64[row * 11U], 11U);
         seg[11] = '\0';
-        lcd_show_string(205U, (uint16_t)(62U + (uint16_t)row * 18U), 96U, 16U, 16U, seg, WHITE);
+        lcd_show_string(205U, (uint16_t)(62U + (uint16_t)row * 18U), 96U, 16U, 16U, seg, CYAN);
     }
     c3m1_secure_zero(seg, sizeof(seg));
 
