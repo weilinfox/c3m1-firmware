@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
 Convert a standard .cube 3D LUT or generate a C3M1 SD-card external LUT (.c3f):
-  - v1 (2,224 B): 9x9x9 RGB8 3D LUT for color grading (and toned/creative monochrome)
-  - v2 (  292 B): Dedicated Monochrome (skips color CCM + custom linear RGB weights + 256-entry 1D tone curve)
+  - 3D Color (2,224 B, grid=9): 9x9x9 RGB8 3D LUT for color grading (and toned/creative monochrome)
+  - 1D Mono  (  292 B, grid=1): Dedicated Monochrome (skips color CCM + custom linear RGB weights + 256-entry 1D tone curve)
 
 Usage:
-    # Convert a color 3D .cube to v1 .c3f (2224 B):
+    # Convert a color 3D .cube to .c3f (2224 B):
     python3 scripts/cube_to_c3f.py input.cube output.c3f [--name "CANDY"]
 
-    # Extract a v2 Dedicated Monochrome .c3f (292 B) from a monochrome .cube:
+    # Extract a Dedicated Monochrome .c3f (292 B) from a monochrome .cube:
     python3 scripts/cube_to_c3f.py --mono bw_input.cube output.c3f [--name "MONO"]
 
-    # Generate a parametric v2 Dedicated Monochrome .c3f (292 B):
+    # Generate a parametric Dedicated Monochrome .c3f (292 B):
     python3 scripts/cube_to_c3f.py --mono output.c3f --filter orange --curve filmic --name "SILVER"
     python3 scripts/cube_to_c3f.py --mono output.c3f --weights 146,107,3 --contrast 1.25 --name "STREET"
 
-    # Generate an identity v1 .c3f or verify any v1/v2 .c3f:
+    # Generate an identity 3D .c3f or verify any .c3f:
     python3 scripts/cube_to_c3f.py --identity identity.c3f [--name "IDENTITY"]
     python3 scripts/cube_to_c3f.py --verify output.c3f
 
@@ -31,7 +31,6 @@ import zlib
 
 C3F_MAGIC = b"C3F1"
 C3F_VERSION = 1
-C3F_VERSION_MONO = 2
 C3F_GRID = 9
 C3F_MONO_GRID = 1
 C3F_DATA_BYTES = C3F_GRID * C3F_GRID * C3F_GRID * 3  # 2187 B
@@ -40,7 +39,6 @@ C3F_FILE_SIZE = 32 + C3F_DATA_BYTES + 1 + 4          # 2224 B
 C3F_MONO_FILE_SIZE = 32 + C3F_MONO_BYTES + 4         # 292 B
 
 C3F_FLAG_MONO = 0x01
-C3F_FLAG_MONO_DEDIC = 0x02
 
 # Built-in optical filter weight presets (linear RGB, summing strictly to 256)
 MONO_FILTER_PRESETS = {
@@ -273,8 +271,7 @@ def pack_c3f_mono(tone_bytes: bytes, display_name: str, wr: int, wg: int, wb: in
     clean = "".join(c for c in display_name if 0x20 <= ord(c) <= 0x7E).strip()[:15]
     name_raw = clean.encode("ascii").ljust(16, b"\x00")
     res = struct.pack("<HHH2s", wr, wg, wb, b"\x00\x00")
-    flags = C3F_FLAG_MONO | C3F_FLAG_MONO_DEDIC
-    hdr = struct.pack("<4sBBBB16s8s", C3F_MAGIC, C3F_VERSION_MONO, C3F_MONO_GRID, flags, 0, name_raw, res)
+    hdr = struct.pack("<4sBBBB16s8s", C3F_MAGIC, C3F_VERSION, C3F_MONO_GRID, C3F_FLAG_MONO, 0, name_raw, res)
     body = hdr + tone_bytes
     crc = zlib.crc32(body) & 0xFFFFFFFF
     blob = body + struct.pack("<I", crc)
@@ -285,37 +282,37 @@ def pack_c3f_mono(tone_bytes: bytes, display_name: str, wr: int, wg: int, wb: in
 def verify_c3f(path: str):
     blob = open(path, "rb").read()
     if len(blob) not in (C3F_FILE_SIZE, C3F_MONO_FILE_SIZE):
-        raise ValueError(f"Bad file size {len(blob)} (expected {C3F_FILE_SIZE} for v1 or {C3F_MONO_FILE_SIZE} for v2 mono)")
+        raise ValueError(f"Bad file size {len(blob)} (expected {C3F_FILE_SIZE} for 3D or {C3F_MONO_FILE_SIZE} for 1D mono)")
     magic, ver, grid, flags, res0, name_raw, res8 = struct.unpack("<4sBBBB16s8s", blob[:32])
     crc_file = struct.unpack("<I", blob[-4:])[0]
     crc_calc = zlib.crc32(blob[:-4]) & 0xFFFFFFFF
-    if magic != C3F_MAGIC:
-        raise ValueError(f"Bad magic: {magic!r}")
+    if magic != C3F_MAGIC or ver != C3F_VERSION:
+        raise ValueError(f"Bad header: magic={magic!r} ver={ver}")
     if crc_file != crc_calc:
         raise ValueError(f"CRC mismatch: file=0x{crc_file:08X} calc=0x{crc_calc:08X}")
     name = name_raw.split(b"\x00", 1)[0].decode("ascii", errors="replace")
 
     if len(blob) == C3F_FILE_SIZE:
-        if ver != C3F_VERSION or grid != C3F_GRID or (flags & C3F_FLAG_MONO_DEDIC) != 0:
-            raise ValueError(f"Bad v1 header: ver={ver} grid={grid} flags=0x{flags:02X}")
-        print(f"[OK] {path}: C3F v{ver} {grid}x{grid}x{grid} | name='{name}' | flags=0x{flags:02X} | CRC32=0x{crc_file:08X} ({len(blob)} B)")
+        if grid != C3F_GRID:
+            raise ValueError(f"Bad 3D LUT header: grid={grid} (expected {C3F_GRID})")
+        print(f"[OK] {path}: C3F {grid}x{grid}x{grid} | name='{name}' | flags=0x{flags:02X} | CRC32=0x{crc_file:08X} ({len(blob)} B)")
     else:
         wr, wg, wb, _ = struct.unpack("<HHH2s", res8)
-        if ver != C3F_VERSION_MONO or grid != C3F_MONO_GRID or (flags & 0x03) != 0x03 or (wr + wg + wb) != 256:
-            raise ValueError(f"Bad v2 mono header: ver={ver} grid={grid} flags=0x{flags:02X} weights=({wr},{wg},{wb})")
+        if grid != C3F_MONO_GRID or (flags & C3F_FLAG_MONO) == 0 or (wr + wg + wb) != 256:
+            raise ValueError(f"Bad mono header: grid={grid} flags=0x{flags:02X} weights=({wr},{wg},{wb})")
         print(
-            f"[OK] {path}: C3F v{ver} MONO 1D-256 | weights=(R={wr},G={wg},B={wb}) | "
+            f"[OK] {path}: C3F MONO 1D-256 | weights=(R={wr},G={wg},B={wb}) | "
             f"name='{name}' | flags=0x{flags:02X} | CRC32=0x{crc_file:08X} ({len(blob)} B)"
         )
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Convert .cube 3D LUT or generate C3M1 .c3f (v1 3D / v2 Dedicated Mono)")
+    ap = argparse.ArgumentParser(description="Convert .cube 3D LUT or generate C3M1 .c3f (9x9x9 3D / 1D-256 Dedicated Mono)")
     ap.add_argument("inputs", nargs="*", help="[input.cube] output.c3f")
     ap.add_argument("--name", default="", help="Display name shown in camera menu (<= 15 ASCII chars)")
-    ap.add_argument("--identity", action="store_true", help="Generate a neutral 9x9x9 identity v1 .c3f")
-    ap.add_argument("--verify", action="store_true", help="Verify an existing v1 or v2 .c3f file")
-    ap.add_argument("--mono", action="store_true", help="Generate a v2 Dedicated Monochrome .c3f (292 B, skips CCM)")
+    ap.add_argument("--identity", action="store_true", help="Generate a neutral 9x9x9 identity .c3f")
+    ap.add_argument("--verify", action="store_true", help="Verify an existing .c3f file")
+    ap.add_argument("--mono", action="store_true", help="Generate a Dedicated Monochrome .c3f (292 B, skips CCM)")
     ap.add_argument("--filter", choices=sorted(MONO_FILTER_PRESETS.keys()), default=None,
                     help="Optical filter weight preset for --mono (default: neutral, or auto-estimated from .cube)")
     ap.add_argument("--weights", default="", help="Custom linear RGB weights 'R,G,B' for --mono (auto-normalized to sum 256)")

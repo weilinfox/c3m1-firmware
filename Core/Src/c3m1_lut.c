@@ -16,14 +16,14 @@ _Static_assert(C3M1_LUT_DATA_BYTES >= (C3M1_LUT_MONO_BYTES * 2U), "s_lut.lut mus
 
 typedef struct
 {
-    uint8_t  lut[C3M1_LUT_DATA_BYTES]; /* v1: 2187 B 9x9x9 RGB8; v2 mono: [0..255] raw tone, [256..511] blended tone */
+    uint8_t  lut[C3M1_LUT_DATA_BYTES]; /* grid=9: 2187 B 9x9x9 RGB8; grid=1 mono: [0..255] raw tone, [256..511] blended */
     uint8_t  loaded;
     uint8_t  flags;
-    uint8_t  is_mono_dedic;            /* 1 if active .c3f is v2 Dedicated Mono (skip CCM + RGB weights + 1D tone) */
+    uint8_t  is_mono_dedic;            /* 1 if active .c3f is grid=1 Dedicated Mono (skip CCM + RGB weights + 1D tone) */
     uint8_t  mono_cache_str;           /* Cached strength_idx in lut[256..511] (0xFF = invalid) */
-    uint16_t mono_wr;                  /* v2 linear R weight (0..256, wr+wg+wb == 256) */
-    uint16_t mono_wg;                  /* v2 linear G weight (0..256) */
-    uint16_t mono_wb;                  /* v2 linear B weight (0..256) */
+    uint16_t mono_wr;                  /* Dedicated mono linear R weight (0..256, wr+wg+wb == 256) */
+    uint16_t mono_wg;                  /* Dedicated mono linear G weight (0..256) */
+    uint16_t mono_wb;                  /* Dedicated mono linear B weight (0..256) */
     uint8_t  vf3d_valid;               /* 1 if 16x32x16 LE RGB565 table in s_bayer_strip tail is valid */
     uint8_t  vf3d_str;                 /* Strength index baked into cached 16x32x16 VF table */
     uint32_t gen;                      /* Increments on every load/unload for VF LUT cache invalidation */
@@ -174,7 +174,7 @@ uint8_t c3m1_lut_load_file(const char *filename)
 
     c3m1_c3f_hdr_t hdr;
     memcpy(&hdr, raw, sizeof(hdr));
-    if (hdr.magic != C3M1_C3F_MAGIC)
+    if (hdr.magic != C3M1_C3F_MAGIC || hdr.version != C3M1_C3F_VERSION)
     {
         return 0U;
     }
@@ -189,9 +189,7 @@ uint8_t c3m1_lut_load_file(const char *filename)
 
     if (expected_sz == C3M1_C3F_FILE_SIZE)
     {
-        if (hdr.version != C3M1_C3F_VERSION ||
-            hdr.grid_size != C3M1_LUT_GRID ||
-            (hdr.flags & C3M1_C3F_FLAG_MONO_DEDIC) != 0U)
+        if (hdr.grid_size != C3M1_LUT_GRID)
         {
             return 0U;
         }
@@ -207,10 +205,8 @@ uint8_t c3m1_lut_load_file(const char *filename)
         uint16_t wr = (uint16_t)hdr.reserved[0] | (uint16_t)((uint16_t)hdr.reserved[1] << 8);
         uint16_t wg = (uint16_t)hdr.reserved[2] | (uint16_t)((uint16_t)hdr.reserved[3] << 8);
         uint16_t wb = (uint16_t)hdr.reserved[4] | (uint16_t)((uint16_t)hdr.reserved[5] << 8);
-        if (hdr.version != C3M1_C3F_VERSION_MONO ||
-            hdr.grid_size != C3M1_LUT_MONO_GRID ||
-            (hdr.flags & (C3M1_C3F_FLAG_MONO | C3M1_C3F_FLAG_MONO_DEDIC)) !=
-                (C3M1_C3F_FLAG_MONO | C3M1_C3F_FLAG_MONO_DEDIC) ||
+        if (hdr.grid_size != C3M1_LUT_MONO_GRID ||
+            (hdr.flags & C3M1_C3F_FLAG_MONO) == 0U ||
             ((uint32_t)wr + (uint32_t)wg + (uint32_t)wb) != 256UL)
         {
             return 0U;

@@ -7,10 +7,10 @@ All notable changes to `c3m1-firmware` are documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Dedicated Monochrome `.c3f` v2 SD LUT format & skip-CCM grayscale pipeline (`Core/Inc/c3m1_lut.h`, `Core/Src/c3m1_lut.c`, `Core/Inc/c3m1_jpeg.h`, `Core/Src/c3m1_jpeg.c`, `Core/Src/main.c`, `scripts/cube_to_c3f.py`, `luts/silver.c3f`)**:
-  - Defined compact `292 B` `.c3f` v2 Dedicated Monochrome format (`32 B` `"C3F1"` header with `version=2`, `grid_size=1`, `flags=0x03`, LE `uint16_t` linear RGB filter weights `(wr, wg, wb)` summing strictly to `256` + `256 B` 1D sRGB tone curve + `4 B` IEEE CRC-32), coexisting seamlessly with v1 `2,224 B` 3D LUTs under `0:/LUTS/` with zero config schema changes (`v24` unchanged) and `+8 B` `.bss`;
-  - Routed active v2 Dedicated Mono LUTs directly through the zero-CCM grayscale pipeline (`jpeg_encode_bayer_vga_gray()` single-channel Grayscale JPEG, `c3m1_color_bw_cam12_to_y8_w()`, `c3m1_color_hdr_to_bw_y8_w()`), with `LUT STRENGTH` smoothly blending both filter weights (toward neutral `64/174/18`) and the 256-entry tone curve (toward identity), and strictly neutral RGB565 (`y5 * 0x0841U`) gamma-2.0 live-view baking;
-  - Extended `scripts/cube_to_c3f.py` with `--mono` parametric generation (`--filter`, `--weights`, `--curve`, `--contrast`, `--gamma`, `--black`, `--white`), monochrome `.cube` extraction (`--mono in.cube out.c3f`), and v1/v2 `--verify`, plus bundled Orange `#21` silver-gelatin sample `luts/silver.c3f`.
+- **Dedicated Monochrome `.c3f` (`grid=1`) SD LUT profile & skip-CCM grayscale pipeline (`Core/Inc/c3m1_lut.h`, `Core/Src/c3m1_lut.c`, `Core/Inc/c3m1_jpeg.h`, `Core/Src/c3m1_jpeg.c`, `Core/Src/main.c`, `scripts/cube_to_c3f.py`, `luts/silver.c3f`)**:
+  - Extended the unified `.c3f` format (`version=1`) with a compact `292 B` Dedicated Monochrome profile (`grid_size=1`, `flags=0x01`, LE `uint16_t` linear RGB filter weights `(wr, wg, wb)` summing strictly to `256` + `256 B` 1D sRGB tone curve + `4 B` IEEE CRC-32), coexisting seamlessly with `2,224 B` `9×9×9` 3D LUTs under `0:/LUTS/` with zero config schema changes (`v24` unchanged) and `+8 B` `.bss`;
+  - Routed active Dedicated Mono LUTs directly through the zero-CCM grayscale pipeline (`jpeg_encode_bayer_vga_gray()` single-channel Grayscale JPEG, `c3m1_color_bw_cam12_to_y8_w()`, `c3m1_color_hdr_to_bw_y8_w()`), with `LUT STRENGTH` smoothly blending both filter weights (toward neutral `64/174/18`) and the 256-entry tone curve (toward identity), and strictly neutral RGB565 (`y5 * 0x0841U`) gamma-2.0 live-view baking;
+  - Extended `scripts/cube_to_c3f.py` with `--mono` parametric generation (`--filter`, `--weights`, `--curve`, `--contrast`, `--gamma`, `--black`, `--white`), monochrome `.cube` extraction (`--mono in.cube out.c3f`), and unified `--verify`, plus bundled Orange `#21` silver-gelatin sample `luts/silver.c3f`.
 
 ## [v0.2.4] - 2026-12-03
 
