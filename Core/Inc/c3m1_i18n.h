@@ -1,0 +1,181 @@
+/**
+ * @file        c3m1_i18n.h
+ * @brief       4-language menu localization (English, Simplified Chinese, Hong Kong Traditional Chinese, Japanese).
+ *              Translations trace directly to official Leica M11/Q3/SL3, Sony (CN/HK/JP), and Pentax K-3 manuals.
+ */
+
+#ifndef C3M1_I18N_H_
+#define C3M1_I18N_H_
+
+#include <stdint.h>
+
+typedef enum
+{
+    /* Page titles */
+    STR_TITLE_MAIN = 0,
+    STR_TITLE_HDR,
+    STR_TITLE_ISO,
+    STR_TITLE_LENS,
+    STR_TITLE_ASSIST,
+    STR_TITLE_CONTROL,
+    STR_TITLE_CAMERA,
+
+    /* Menu item labels (45 items) */
+    STR_ITEM_EXP_MODE,
+    STR_ITEM_COLOR_MODE,
+    STR_ITEM_DRIVE_MODE,
+    STR_ITEM_SAVE_MODE,
+    STR_ITEM_SHUTTER_DIAL,
+    STR_ITEM_HDR_MODE,
+    STR_ITEM_JSR_MODE,
+    STR_ITEM_WB_MODE,
+    STR_ITEM_EV_COMP,
+    STR_ITEM_METER_MODE,
+    STR_ITEM_MAX_ISO,
+    STR_ITEM_MIN_SHT,
+    STR_ITEM_LENS_PROFILE,
+    STR_ITEM_LENS_FOCAL,
+    STR_ITEM_LENS_APERTURE,
+    STR_ITEM_LENS_DIST,
+    STR_ITEM_LENS_VIG,
+    STR_ITEM_LENS_CENTER,
+    STR_ITEM_INCAM_DIST,
+    STR_ITEM_HIGH_ISO_NR,
+    STR_ITEM_ANTI_ALIAS,
+    STR_ITEM_FLICKER,
+    STR_ITEM_PEAK_COLOR,
+    STR_ITEM_HISTOGRAM,
+    STR_ITEM_GRID,
+    STR_ITEM_LANGUAGE,
+    STR_ITEM_BAT_DISP,
+    STR_ITEM_FILM_LEVER,
+    STR_ITEM_AUTO_SLEEP,
+    STR_ITEM_BOOT_CLOCK,
+    STR_ITEM_PB_SKIP_BRK,
+    STR_ITEM_DEL_HDR_BRK,
+    STR_ITEM_FORMAT_SD,
+    STR_ITEM_CNT_FORMAT,
+    STR_ITEM_DEBUG_INFO,
+    STR_ITEM_SD_INFO,
+    STR_ITEM_FW_UPDATE,
+    STR_ITEM_SWD_LINK,
+    STR_ITEM_SUB_HDR,
+    STR_ITEM_SUB_ISO,
+    STR_ITEM_SUB_LENS,
+    STR_ITEM_SUB_ASSIST,
+    STR_ITEM_SUB_CONTROL,
+    STR_ITEM_SUB_CAMERA,
+    STR_ITEM_EXIT,
+
+    /* Option values */
+    STR_VAL_OFF,
+    STR_VAL_ON,
+    STR_VAL_AUTO,
+    STR_VAL_CUSTOM,
+    STR_VAL_BACK,
+    STR_VAL_NO,
+    STR_VAL_YES,
+    STR_VAL_COLOR,
+    STR_VAL_BW,
+    STR_VAL_BW_HC,
+    STR_VAL_BW_RED,
+    STR_VAL_SINGLE,
+    STR_VAL_BURST,
+    STR_VAL_AEB_3F,
+    STR_VAL_DIAL_MARKED,
+    STR_VAL_DIAL_RELATIVE,
+    STR_VAL_METER_STD,
+    STR_VAL_METER_CENTER,
+    STR_VAL_METER_HIGHLIGHT,
+    STR_VAL_PEAK_RED,
+    STR_VAL_PEAK_YELLOW,
+    STR_VAL_PEAK_WHITE,
+    STR_VAL_PEAK_BLUE,
+    STR_VAL_BAT_VOLTAGE,
+    STR_VAL_BAT_PERCENT,
+    STR_VAL_MIN_5,
+    STR_VAL_MIN_10,
+    STR_VAL_MIN_15,
+    STR_VAL_MIN_20,
+    STR_VAL_MIN_25,
+    STR_VAL_CNT_STOCK,
+    STR_VAL_CNT_WL,
+
+    /* Header & popup hints (12px) */
+    STR_HINT_NAV,
+    STR_HINT_INFO_BACK,
+    STR_HINT_ADJ_0,
+    STR_HINT_ADJ_6MM,
+    STR_HINT_ADJ_F0,
+    STR_HINT_CTR_X,
+    STR_HINT_CTR_Y,
+    STR_HINT_CLK_NEXT_FIRST,
+    STR_HINT_CLK_NEXT,
+    STR_HINT_CLK_DONE,
+    STR_HINT_CLK_HDR_NEXT,
+    STR_HINT_CLK_HDR_DONE,
+
+    /* Footer statuses (12px) */
+    STR_FT_READY,
+    STR_FT_SAVED,
+    STR_FT_SESSION,
+    STR_FT_UNSAVED,
+    STR_FT_NO_SD,
+    STR_FT_CARD_ERR,
+    STR_FT_LOW_BAT,
+    STR_FT_INFO,
+    STR_FT_BUSY,
+    STR_FT_DONE,
+    STR_FT_FAIL,
+    STR_FT_SAVE_ERR,
+    STR_FT_FLASH_ERR,
+
+    /* Format SD & modal dialogs */
+    STR_DLG_NO_SD_TITLE,
+    STR_DLG_NO_SD_SUB,
+    STR_DLG_LOW_BAT_TITLE,
+    STR_DLG_LOW_BAT_SUB,
+    STR_DLG_FMT_CONFIRM_TITLE,
+    STR_DLG_FMT_CONFIRM_SUB,
+    STR_DLG_FMT_BUSY_TITLE,
+    STR_DLG_FMT_BUSY_SUB,
+    STR_DLG_FMT_INIT_ERR_TITLE,
+    STR_DLG_FMT_INIT_ERR_SUB,
+    STR_DLG_FMT_OK_TITLE,
+    STR_DLG_FMT_OK_SUB,
+    STR_DLG_FMT_SAVE_ERR_SUB,
+    STR_DLG_FMT_FAIL_TITLE,
+
+    /* Camera Info screen */
+    STR_INFO_FS,
+    STR_INFO_SD_BUS,
+    STR_INFO_SD_TOTAL,
+    STR_INFO_SD_FREE,
+    STR_INFO_SHUTTER,
+    STR_INFO_BATTERY,
+    STR_INFO_UNFORMATTED,
+    STR_INFO_NO_SD,
+
+    /* Clock UI */
+    STR_CLK_SET_DATE,
+    STR_CLK_SET_TIME,
+    STR_CLK_YEAR,
+    STR_CLK_MON,
+    STR_CLK_DAY,
+    STR_CLK_HOUR,
+    STR_CLK_MIN,
+    STR_CLK_SEC,
+    STR_CLK_DATE_LBL,
+    STR_CLK_TIME_LBL,
+
+    /* Optical center popup axis labels */
+    STR_CTR_AXIS_X,
+    STR_CTR_AXIS_Y,
+
+    STR_COUNT
+} c3m1_str_id_t;
+
+const char *c3m1_tr(uint8_t lang, c3m1_str_id_t id);
+const char *c3m1_lang_native_name(uint8_t lang);
+
+#endif /* C3M1_I18N_H_ */

@@ -1,6 +1,6 @@
 /**
  * @file        menu.h
- * @brief       Pure-English ASCII menu UI for C3M1 (dial navigation, SHOT confirm, ASA back).
+ * @brief       4-language camera menu UI for C3M1 (dial navigation, SHOT confirm, ASA back).
  */
 
 #ifndef C3M1_MENU_H_
@@ -58,6 +58,6 @@ typedef struct c3m1_menu_ctx
 } c3m1_menu_ctx_t;
 
 void c3m1_menu_run(c3m1_menu_ctx_t *ctx);
-uint8_t c3m1_menu_set_clock_ui(c3m1_datetime_t *dt);
+uint8_t c3m1_menu_set_clock_ui(c3m1_datetime_t *dt, uint8_t lang);
 
 #endif /* C3M1_MENU_H_ */

@@ -9406,7 +9406,7 @@ int main(void)
 
         c3m1_datetime_t dt;
         c3m1_clock_from_epoch(seed_epoch, &dt);
-        if (c3m1_menu_set_clock_ui(&dt))
+        if (c3m1_menu_set_clock_ui(&dt, g_cfg.language))
         {
             c3m1_clock_set_datetime(&dt);
             g_clock_valid = 1U;

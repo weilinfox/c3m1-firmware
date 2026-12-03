@@ -47,8 +47,10 @@ C_SOURCES := \
 	Core/Src/c3m1_cfg.c \
 	Core/Src/c3m1_clock.c \
 	Core/Src/c3m1_dng.c \
+	Core/Src/c3m1_i18n.c \
 	Core/Src/c3m1_jdec.c \
 	Core/Src/c3m1_jpeg.c \
+	Core/Src/c3m1_ui_text.c \
 	Core/Src/fsmc.c \
 	Core/Src/gpio.c \
 	Core/Src/main.c \

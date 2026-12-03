@@ -12,7 +12,14 @@
 #define C3M1_CFG_DIR            "0:CAYE_CFG"
 #define C3M1_CFG_PATH           "0:CAYE_CFG/c3m1.cfg"
 #define C3M1_CFG_MAGIC          0x314D3343UL    /* "C3M1" little-endian */
-#define C3M1_CFG_SCHEMA         22U
+#define C3M1_CFG_SCHEMA         23U
+
+/* UI language enum */
+#define C3M1_LANG_EN            0U  /* English (default) */
+#define C3M1_LANG_ZH_CN         1U  /* Simplified Chinese */
+#define C3M1_LANG_ZH_HK         2U  /* Hong Kong Traditional Chinese */
+#define C3M1_LANG_JA            3U  /* Japanese */
+#define C3M1_LANG_COUNT         4U
 
 /* Exposure mode enum (P/A/S/M; A = native dial-driven default since C3M1 has no motorized aperture) */
 #define C3M1_EXP_P              0U  /* Program AE: Auto Shutter + Auto ISO; dial = EV comp */
@@ -115,7 +122,7 @@ typedef struct
 {
     uint32_t magic;             /* C3M1_CFG_MAGIC */
     uint16_t schema_ver;        /* C3M1_CFG_SCHEMA */
-    uint16_t struct_size;       /* sizeof(c3m1_cfg_t) == 60 */
+    uint16_t struct_size;       /* sizeof(c3m1_cfg_t) == 64 */
     uint8_t  fw_major;          /* FW_VER_MAJOR */
     uint8_t  fw_minor;          /* FW_VER_MINOR */
     uint8_t  fw_patch;          /* FW_VER_PATCH */
@@ -158,8 +165,10 @@ typedef struct
     uint8_t  s_dial_pos;        /* S-mode remembered manual shutter: 0..14 (15=seed from live AE) */
     uint8_t  m_dial_pos;        /* M-mode remembered manual shutter: 0..14 (15=seed from live AE) */
     uint8_t  mode_ev_comp[C3M1_EXP_MODE_COUNT]; /* Per-mode remembered EV COMP (P/A/S/M), synced with ev_comp */
+    uint8_t  language;          /* 0:EN (def), 1:ZH_CN, 2:ZH_HK, 3:JA */
+    uint8_t  reserved_v23[3];   /* Zero-initialized padding for future schema upgrades */
 
-    uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 56 bytes */
+    uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 60 bytes */
 } c3m1_cfg_t;
 
 extern c3m1_cfg_t g_cfg;
