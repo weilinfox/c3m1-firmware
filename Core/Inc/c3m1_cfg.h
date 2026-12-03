@@ -12,7 +12,14 @@
 #define C3M1_CFG_DIR            "0:CAYE_CFG"
 #define C3M1_CFG_PATH           "0:CAYE_CFG/c3m1.cfg"
 #define C3M1_CFG_MAGIC          0x314D3343UL    /* "C3M1" little-endian */
-#define C3M1_CFG_SCHEMA         21U
+#define C3M1_CFG_SCHEMA         22U
+
+/* Exposure mode enum (P/A/S/M; A = native dial-driven default since C3M1 has no motorized aperture) */
+#define C3M1_EXP_P              0U  /* Program AE: Auto Shutter + Auto ISO; dial = EV comp */
+#define C3M1_EXP_A              1U  /* Auto/Native (default): dial 0..15 (AUTO or manual) + ASA AUTO/100..1600 */
+#define C3M1_EXP_S              2U  /* Shutter Priority: Manual Shutter (0..14) + Auto ISO */
+#define C3M1_EXP_M              3U  /* Manual: Manual Shutter (0..14) + Manual ISO (100..1600) */
+#define C3M1_EXP_MODE_COUNT     4U
 
 /* Color / Film mode enum */
 #define C3M1_COLOR_COLOR        0U  /* Default full color */
@@ -108,14 +115,14 @@ typedef struct
 {
     uint32_t magic;             /* C3M1_CFG_MAGIC */
     uint16_t schema_ver;        /* C3M1_CFG_SCHEMA */
-    uint16_t struct_size;       /* sizeof(c3m1_cfg_t) == 52 */
+    uint16_t struct_size;       /* sizeof(c3m1_cfg_t) == 60 */
     uint8_t  fw_major;          /* FW_VER_MAJOR */
     uint8_t  fw_minor;          /* FW_VER_MINOR */
     uint8_t  fw_patch;          /* FW_VER_PATCH */
     uint8_t  lens_dist_incam;   /* 0:OFF (def, DNG OpcodeList3 only), 1:ON (1X VF + JPEG + thumb) */
 
     /* Persisted camera settings */
-    uint8_t  iso_idx;           /* Last ISO mode: 0:AUTO, 1:100, 2:200, 3:400, 4:800, 5:1600 */
+    uint8_t  iso_idx;           /* A-mode ISO: 0:AUTO (def), 1:100, 2:200, 3:400, 4:800, 5:1600 */
     uint8_t  max_auto_iso;      /* 0:400, 1:800, 2:1600 (def), 3:3200 */
     uint8_t  min_auto_sht;      /* 0:1/100, 1:1/50 (def), 2:1/25, 3:1/15, 4:1/8 */
     uint8_t  flicker_mode;      /* 0:50HZ (def), 1:60HZ, 2:OFF */
@@ -145,9 +152,14 @@ typedef struct
     int8_t   lens_cx_off;       /* -64..+64 (VGA px, def 0) -> optical center X = 320 + cx_off */
     int8_t   lens_cy_off;       /* -64..+64 (VGA px, def 0) -> optical center Y = 240 + cy_off */
     uint8_t  shutter_dial;      /* 0:MARKED (def, follow silkscreen), 1:RELATIVE (+/-1 command dial) */
-    uint8_t  rel_dial_pos;      /* 0..15 (def 15=AUTO): remembered shutter speed in RELATIVE mode */
+    uint8_t  rel_dial_pos;      /* A-mode remembered RELATIVE dial pos: 0..15 (def 15=AUTO) */
+    uint8_t  exp_mode;          /* 0:P, 1:A (def, native dial+ASA), 2:S, 3:M */
+    uint8_t  man_iso_idx;       /* M-mode remembered manual ISO: 1:100 (def)..5:1600 */
+    uint8_t  s_dial_pos;        /* S-mode remembered manual shutter: 0..14 (15=seed from live AE) */
+    uint8_t  m_dial_pos;        /* M-mode remembered manual shutter: 0..14 (15=seed from live AE) */
+    uint8_t  mode_ev_comp[C3M1_EXP_MODE_COUNT]; /* Per-mode remembered EV COMP (P/A/S/M), synced with ev_comp */
 
-    uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 48 bytes */
+    uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 56 bytes */
 } c3m1_cfg_t;
 
 extern c3m1_cfg_t g_cfg;
@@ -176,6 +188,7 @@ const c3m1_lens_profile_t *c3m1_cfg_lens_profile_get(uint8_t idx);
 const char       *c3m1_cfg_lens_profile_label(uint8_t idx);
 const char       *c3m1_cfg_lens_profile_exif_name(uint8_t idx);
 void              c3m1_cfg_apply_lens_profile(c3m1_cfg_t *cfg, uint8_t idx);
+void              c3m1_cfg_switch_exp_mode(c3m1_cfg_t *cfg, uint8_t new_mode);
 uint32_t          c3m1_cfg_auto_sleep_ms(const c3m1_cfg_t *cfg);
 
 #endif /* C3M1_CFG_H_ */

@@ -456,6 +456,7 @@ static void write_exif_app1(jstream_t *js)
     int32_t  ev_num  = (c->ev_den > 0) ? c->ev_num : 0;
     int32_t  ev_den  = (c->ev_den > 0) ? c->ev_den : 3;
 
+    uint8_t  has_prog  = (c->exp_program >= 1U && c->exp_program <= 4U) ? 1U : 0U;
     uint8_t  has_focal = (c->focal_x10 > 0U) ? 1U : 0U;
     uint8_t  has_eq35  = (c->focal_eq35 > 0U) ? 1U : 0U;
     uint32_t lm_len    = 0UL;
@@ -466,7 +467,7 @@ static void write_exif_app1(jstream_t *js)
         lm_len = (uint32_t)(slen + 1U);
     }
     uint8_t  has_lm    = (lm_len > 0UL) ? 1U : 0U;
-    uint16_t exif_cnt  = (uint16_t)(6U + (has_focal ? 1U : 0U) + (has_eq35 ? 1U : 0U) + (has_lm ? 1U : 0U));
+    uint16_t exif_cnt  = (uint16_t)(6U + (has_prog ? 1U : 0U) + (has_focal ? 1U : 0U) + (has_eq35 ? 1U : 0U) + (has_lm ? 1U : 0U));
     uint32_t pay_base  = 62UL + 2UL + (uint32_t)exif_cnt * 12UL + 4UL;
     uint32_t pay_pos   = pay_base;
 
@@ -481,10 +482,10 @@ static void write_exif_app1(jstream_t *js)
     uint32_t off_lm    = 0UL;
     if (lm_len > 4UL) { off_lm = pay_pos; pay_pos += (lm_len + 1UL) & ~1UL; }
 
-    uint32_t app1_len  = 10UL + pay_pos; /* Max 282 B with focal + 32 B LensModel */
+    uint32_t app1_len  = 10UL + pay_pos; /* Max 294 B with exp_prog + focal + 32 B LensModel */
 
-    /* EXIF 2.32 APP1: Make, Model, DateTime, ExifIFD (ExposureTime, FNumber, ISO, DateTime*, EV[, Focal][, LensModel]) */
-    uint8_t app1[296];
+    /* EXIF 2.32 APP1: Make, Model, DateTime, ExifIFD (ExposureTime, FNumber[, ExposureProgram], ISO, DateTime*, EV[, Focal][, LensModel]) */
+    uint8_t app1[304];
     memset(app1, 0, app1_len);
     app1[0] = 0xFFU; app1[1] = 0xE1U;
     app1[2] = (uint8_t)((app1_len - 2UL) >> 8);
@@ -505,11 +506,15 @@ static void write_exif_app1(jstream_t *js)
     exif_wr_ent(tb, &p, 0x8769U, 4U, 1U,  62U);       /* ExifIFD */
     exif_wr32(tb, p, 0U);
 
-    /* ExifIFD (6..9 entries @ 62.., strictly ascending tags) */
+    /* ExifIFD (6..10 entries @ 62.., strictly ascending tags) */
     p = 62U;
     exif_wr16(tb, p, exif_cnt); p += 2U;
     exif_wr_ent(tb, &p, 0x829AU, 5U,  1U,  off_exp);  /* ExposureTime */
     exif_wr_ent(tb, &p, 0x829DU, 5U,  1U,  off_fnum); /* FNumber */
+    if (has_prog)
+    {
+        exif_wr_ent(tb, &p, 0x8822U, 3U, 1U, c->exp_program); /* ExposureProgram (1=M,2=P,3=A,4=S) */
+    }
     exif_wr_ent(tb, &p, 0x8827U, 3U,  1U,  iso);      /* ISOSpeedRatings */
     exif_wr_ent(tb, &p, 0x9003U, 2U,  20U, off_dt);   /* DateTimeOriginal */
     exif_wr_ent(tb, &p, 0x9004U, 2U,  20U, off_dt);   /* DateTimeDigitized */

@@ -32,6 +32,7 @@ typedef struct
     uint16_t focal_eq35;    /* EXIF FocalLengthIn35mmFilm (mm), 0 = omit */
     const char *lens_model; /* Optional EXIF LensModel (0xA434) ASCII string (NULL/empty = omit) */
     uint8_t     color_mode; /* 0:COLOR (omit 0x010E), 1:B&W, 2:B&W HI, 3:B&W RED -> IFD0 ImageDescription */
+    uint8_t     exp_program;/* EXIF ExposureProgram (0x8822): 1=M, 2=P, 3=A, 4=S (0=omit) */
 } c3m1_dng_exif_t;
 
 typedef struct

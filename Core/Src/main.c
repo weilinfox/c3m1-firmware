@@ -80,9 +80,11 @@ static uint8_t  g_sd_last_pin          = 0;
 static uint32_t g_sd_free_kb           = 0UL;
 static uint8_t  g_clock_valid          = 0U; /* 1 once seeded from user boot-clock UI or SD saved_epoch */
 #define DIAL_POS_AUTO           15U /* OV7725_DIAL_IS_AUTO(pos): pos >= 15U */
+#define DIAL_POS_DEFAULT_MANUAL 6U  /* 1/150s default manual shutter fallback in S/M */
 
-static uint8_t  g_dial_pos             = 0;
+static uint8_t  g_dial_pos             = DIAL_POS_AUTO;
 static uint8_t  g_phys_dial_last       = 0;
+static uint8_t  g_last_manual_dial     = DIAL_POS_DEFAULT_MANUAL;
 static uint8_t  g_iso_idx              = 0;
 static uint8_t  g_zoom_4x              = 0;
 static uint8_t  g_drive_mode           = C3M1_DRIVE_SINGLE; /* Volatile runtime-only drive mode */
@@ -311,44 +313,235 @@ static int8_t main_dial_wrap_delta(uint8_t prev, uint8_t now)
     return d;
 }
 
+static uint8_t camera_exp_program_exif(void)
+{
+    switch (g_cfg.exp_mode)
+    {
+        case C3M1_EXP_P: return 2U; /* Normal Program */
+        case C3M1_EXP_S: return 4U; /* Shutter Priority */
+        case C3M1_EXP_M: return 1U; /* Manual */
+        case C3M1_EXP_A:
+        default:
+        {
+            uint8_t auto_s = ov7725_is_auto_shutter(g_dial_pos) ? 1U : 0U;
+            uint8_t auto_i = (g_iso_idx == 0U) ? 1U : 0U;
+            if (auto_s && auto_i) return 2U;
+            if (auto_s)           return 3U;
+            if (auto_i)           return 4U;
+            return 1U;
+        }
+    }
+}
+
+static uint8_t camera_nearest_manual_dial(uint16_t aec_fast)
+{
+    uint8_t  best = DIAL_POS_DEFAULT_MANUAL;
+    uint32_t best_diff = 0xFFFFFFFFUL;
+    for (uint8_t i = 0U; i < DIAL_POS_AUTO; i++)
+    {
+        uint32_t m_aec = ov7725_get_manual_aec_fast(i);
+        uint32_t d = (m_aec > (uint32_t)aec_fast) ? (m_aec - (uint32_t)aec_fast) : ((uint32_t)aec_fast - m_aec);
+        if (d < best_diff)
+        {
+            best_diff = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static uint8_t *camera_mode_manual_dial_slot(void)
+{
+    return (g_cfg.exp_mode == C3M1_EXP_S) ? &g_cfg.s_dial_pos : &g_cfg.m_dial_pos;
+}
+
+static uint8_t camera_last_manual_dial(void)
+{
+    uint8_t saved = *camera_mode_manual_dial_slot();
+    if (saved < DIAL_POS_AUTO)
+    {
+        return saved;
+    }
+    if (g_last_manual_dial < DIAL_POS_AUTO)
+    {
+        return g_last_manual_dial;
+    }
+    return DIAL_POS_DEFAULT_MANUAL;
+}
+
 static uint8_t camera_sync_dial_on_resume(void)
 {
     uint8_t phys = key_read_shutter_dial();
     g_phys_dial_last = phys;
+    if (g_cfg.exp_mode == C3M1_EXP_P)
+    {
+        return DIAL_POS_AUTO;
+    }
+    if (g_cfg.exp_mode == C3M1_EXP_A)
+    {
+        if (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
+        {
+            uint8_t pos = (g_cfg.rel_dial_pos <= DIAL_POS_AUTO) ? g_cfg.rel_dial_pos : DIAL_POS_AUTO;
+            if (pos < DIAL_POS_AUTO) g_last_manual_dial = pos;
+            return pos;
+        }
+        if (phys < DIAL_POS_AUTO) g_last_manual_dial = phys;
+        return phys;
+    }
+    /* S / M: independent per-mode remembered manual shutter (0..14) */
+    uint8_t *slot = camera_mode_manual_dial_slot();
     if (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
     {
-        return (g_cfg.rel_dial_pos <= 15U) ? g_cfg.rel_dial_pos : DIAL_POS_AUTO;
+        if (*slot >= DIAL_POS_AUTO)
+        {
+            *slot = camera_nearest_manual_dial(g_auto_aec);
+        }
+        g_last_manual_dial = *slot;
+        return *slot;
     }
-    return phys;
+    if (phys < DIAL_POS_AUTO)
+    {
+        *slot = phys;
+        g_last_manual_dial = phys;
+        return phys;
+    }
+    if (*slot >= DIAL_POS_AUTO)
+    {
+        *slot = camera_nearest_manual_dial(g_auto_aec);
+    }
+    g_last_manual_dial = *slot;
+    return *slot;
 }
 
-static uint8_t camera_poll_dial_pos(uint32_t now)
+static uint8_t camera_poll_dial_pos(uint32_t now, uint8_t *ev_changed)
 {
+    if (ev_changed != NULL)
+    {
+        *ev_changed = 0U;
+    }
     uint8_t phys = key_read_shutter_dial();
+    if (g_cfg.exp_mode == C3M1_EXP_P)
+    {
+        int8_t dd = main_dial_wrap_delta(g_phys_dial_last, phys);
+        g_phys_dial_last = phys;
+        if (dd != 0)
+        {
+            int16_t cur = (g_cfg.ev_comp < C3M1_EV_COMP_COUNT) ? (int16_t)g_cfg.ev_comp : (int16_t)C3M1_EV_COMP_ZERO;
+            int16_t nv  = cur + (int16_t)dd;
+            if (nv < 0) nv = 0;
+            if (nv >= (int16_t)C3M1_EV_COMP_COUNT) nv = (int16_t)(C3M1_EV_COMP_COUNT - 1U);
+            if ((uint8_t)nv != g_cfg.ev_comp)
+            {
+                g_cfg.ev_comp                    = (uint8_t)nv;
+                g_cfg.mode_ev_comp[C3M1_EXP_P]   = (uint8_t)nv;
+                g_ae_settle_frames               = 0U;
+                if (g_sd_ready)
+                {
+                    g_cfg_save_due = now + CFG_SAVE_DEBOUNCE_MS;
+                    if (g_cfg_save_due == 0U) g_cfg_save_due = 1U;
+                }
+                if (ev_changed != NULL)
+                {
+                    *ev_changed = 1U;
+                }
+            }
+        }
+        return DIAL_POS_AUTO;
+    }
+    if (g_cfg.exp_mode == C3M1_EXP_A)
+    {
+        if (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
+        {
+            int8_t dd = main_dial_wrap_delta(g_phys_dial_last, phys);
+            g_phys_dial_last = phys;
+            if (dd != 0)
+            {
+                uint8_t next = (uint8_t)(((int16_t)g_dial_pos + (int16_t)dd) & 0x0FU);
+                g_cfg.rel_dial_pos = next;
+                if (next < DIAL_POS_AUTO) g_last_manual_dial = next;
+                if (g_sd_ready)
+                {
+                    g_cfg_save_due = now + CFG_SAVE_DEBOUNCE_MS;
+                    if (g_cfg_save_due == 0U) g_cfg_save_due = 1U;
+                }
+                return next;
+            }
+            return g_dial_pos;
+        }
+        g_phys_dial_last = phys;
+        if (phys < DIAL_POS_AUTO) g_last_manual_dial = phys;
+        return phys;
+    }
+    /* S / M: independent per-mode manual shutter only (0..14) */
+    uint8_t *slot = camera_mode_manual_dial_slot();
     if (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
     {
         int8_t dd = main_dial_wrap_delta(g_phys_dial_last, phys);
         g_phys_dial_last = phys;
         if (dd != 0)
         {
-            uint8_t next = (uint8_t)(((int16_t)g_dial_pos + (int16_t)dd) & 0x0FU);
-            g_cfg.rel_dial_pos = next;
+            int16_t cur  = (g_dial_pos < DIAL_POS_AUTO) ? (int16_t)g_dial_pos : (int16_t)camera_last_manual_dial();
+            int16_t next = (cur + (int16_t)dd) % (int16_t)DIAL_POS_AUTO;
+            if (next < 0) next += (int16_t)DIAL_POS_AUTO;
+            *slot              = (uint8_t)next;
+            g_last_manual_dial = (uint8_t)next;
             if (g_sd_ready)
             {
                 g_cfg_save_due = now + CFG_SAVE_DEBOUNCE_MS;
                 if (g_cfg_save_due == 0U) g_cfg_save_due = 1U;
             }
-            return next;
+            return (uint8_t)next;
         }
-        return g_dial_pos;
+        return (g_dial_pos < DIAL_POS_AUTO) ? g_dial_pos : camera_last_manual_dial();
     }
     g_phys_dial_last = phys;
-    return phys;
+    if (phys < DIAL_POS_AUTO)
+    {
+        if (*slot != phys)
+        {
+            *slot = phys;
+            if (g_sd_ready)
+            {
+                g_cfg_save_due = now + CFG_SAVE_DEBOUNCE_MS;
+                if (g_cfg_save_due == 0U) g_cfg_save_due = 1U;
+            }
+        }
+        g_last_manual_dial = phys;
+        return phys;
+    }
+    return (g_dial_pos < DIAL_POS_AUTO) ? g_dial_pos : camera_last_manual_dial();
 }
 
 static void cfg_apply_to_runtime(void)
 {
-    g_iso_idx = (g_cfg.iso_idx < OV7725_ISO_COUNT) ? g_cfg.iso_idx : 0U;
+    if (g_cfg.exp_mode >= C3M1_EXP_MODE_COUNT)
+    {
+        g_cfg.exp_mode = C3M1_EXP_A;
+    }
+    if (g_cfg.mode_ev_comp[g_cfg.exp_mode] < C3M1_EV_COMP_COUNT)
+    {
+        g_cfg.ev_comp = g_cfg.mode_ev_comp[g_cfg.exp_mode];
+    }
+    if (g_cfg.iso_idx >= OV7725_ISO_COUNT)
+    {
+        g_cfg.iso_idx = 0U;
+    }
+    if (g_cfg.man_iso_idx < 1U || g_cfg.man_iso_idx >= OV7725_ISO_COUNT)
+    {
+        g_cfg.man_iso_idx = 1U;
+    }
+    if (g_cfg.exp_mode == C3M1_EXP_P || g_cfg.exp_mode == C3M1_EXP_S)
+    {
+        g_iso_idx = 0U;
+    }
+    else if (g_cfg.exp_mode == C3M1_EXP_M)
+    {
+        g_iso_idx = g_cfg.man_iso_idx;
+    }
+    else
+    {
+        g_iso_idx = g_cfg.iso_idx;
+    }
     uint16_t max_gain = c3m1_cfg_max_auto_gain_q4(&g_cfg);
     uint16_t max_aec  = c3m1_cfg_min_auto_aec(&g_cfg);
     if (g_auto_gain_q4 > max_gain) g_auto_gain_q4 = max_gain;
@@ -520,7 +713,7 @@ static uint8_t  s_osd_bar_buf[12][160];
 #define TOP_HUD_X0          4U
 #define TOP_HUD_Y0          4U      /* Pair-aligned even..odd (4..15 = 12px font height) */
 #define TOP_HUD_Y1          15U
-#define TOP_HUD_W           104U    /* Up to 17 chars x 6px = 102px (covers >99999 + H16x30 + BWR) */
+#define TOP_HUD_W           116U    /* Up to 19 chars x 6px = 114px (P/A/S/M + >99999 + H16x30 + BWR) */
 static uint8_t  s_top_hud_buf[12][TOP_HUD_W / 2U];
 
 enum
@@ -639,6 +832,11 @@ static void osd_rebuild_top_hud_buf(void)
 
     memset(s_top_hud_buf, 0, sizeof(s_top_hud_buf));
 
+    static const char    *const s_exp_badge[C3M1_EXP_MODE_COUNT] = { "P", "A", "S", "M" };
+    static const uint8_t        s_exp_col[C3M1_EXP_MODE_COUNT]   = { OSD_COL_GREEN, OSD_COL_CYAN, OSD_COL_YELLOW, OSD_COL_ORANGE };
+    uint8_t em = (g_cfg.exp_mode < C3M1_EXP_MODE_COUNT) ? g_cfg.exp_mode : C3M1_EXP_A;
+    osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, 0U, 6U, s_exp_badge[em], s_exp_col[em]);
+
     if (!g_sd_ready)
     {
         snprintf(cnt_str, sizeof(cnt_str), "----");
@@ -660,8 +858,9 @@ static void osd_rebuild_top_hud_buf(void)
         }
     }
 
+    uint16_t cnt_x = 10U;
     uint16_t cnt_w = (uint16_t)(strlen(cnt_str) * 6U);
-    osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, 0U, cnt_w, cnt_str, cnt_col);
+    osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, cnt_x, cnt_w, cnt_str, cnt_col);
 
     const char *mode_str;
     uint8_t     mode_col;
@@ -743,7 +942,7 @@ static void osd_rebuild_top_hud_buf(void)
         mode_col = OSD_COL_CYAN;
     }
 
-    uint16_t mode_x = (uint16_t)(cnt_w + 6U);
+    uint16_t mode_x = (uint16_t)(cnt_x + cnt_w + 6U);
     osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W,
                      mode_x, (uint16_t)(TOP_HUD_W - mode_x), mode_str, mode_col);
 
@@ -787,7 +986,9 @@ static void osd_rebuild_bar_buf(const char *status_override, uint16_t status_col
     snprintf(line, sizeof(line), "%s%-7s",
              ov7725_is_auto_shutter(g_dial_pos) ? "SA:" : "S:",
              shutter_str);
-    osd_bar_put_str(2U, 60U, line, (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE) ? OSD_COL_CYAN : OSD_COL_WHITE);
+    uint8_t s_col = (g_cfg.exp_mode != C3M1_EXP_P && g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
+                  ? OSD_COL_CYAN : OSD_COL_WHITE;
+    osd_bar_put_str(2U, 60U, line, s_col);
 
     snprintf(line, sizeof(line), "%s%-4s",
              (g_iso_idx == 0U) ? "IA:" : "I:",
@@ -4482,8 +4683,9 @@ static void camera_build_capture_exif(uint32_t exact_fast_lines, c3m1_dng_exif_t
     out->fnum_x10   = g_cfg.lens_fnum_x10;
     out->focal_x10  = (uint16_t)(g_cfg.lens_focal_mm * 10U);
     out->focal_eq35 = c3m1_cfg_lens_focal_eq35(g_cfg.lens_focal_mm);
-    out->lens_model = c3m1_cfg_lens_profile_exif_name(g_cfg.lens_profile);
-    out->color_mode = g_cfg.color_mode;
+    out->lens_model  = c3m1_cfg_lens_profile_exif_name(g_cfg.lens_profile);
+    out->color_mode  = g_cfg.color_mode;
+    out->exp_program = camera_exp_program_exif();
 }
 
 static void camera_get_dng_lens(c3m1_dng_lens_t *out)
@@ -4874,6 +5076,7 @@ static uint8_t save_jpg_from_fifo(FIL *fp, const uint16_t bl4[4],
         .anti_alias    = g_cfg.anti_alias,
         .high_iso_nr   = g_cfg.high_iso_nr,
         .color_mode    = g_cfg.color_mode,
+        .exp_program   = (exif != NULL) ? exif->exp_program : 0U,
         .out_buf      = s_sd_io_buf,
         .out_buf_size = (uint16_t)sizeof(s_sd_io_buf),
         .read_row_fn  = jpg_fifo_read_row,
@@ -7127,7 +7330,7 @@ static void camera_take_photo(void)
     }
 
     /* Sync any just-changed shutter dial or pending AE update BEFORE capture so sensor == EXIF/BlackLevel */
-    uint8_t dial_now = camera_poll_dial_pos(HAL_GetTick());
+    uint8_t dial_now = camera_poll_dial_pos(HAL_GetTick(), NULL);
     if (dial_now != g_dial_pos)
     {
         uint8_t prev_dial = g_dial_pos;
@@ -7289,9 +7492,10 @@ static void camera_open_menu(void)
     }
 
     uint8_t prev_dial = g_dial_pos;
+    uint8_t prev_iso  = g_iso_idx;
     cfg_apply_to_runtime();
     g_dial_pos = camera_sync_dial_on_resume();
-    ae_seed_on_mode_transition(prev_dial, g_iso_idx);
+    ae_seed_on_mode_transition(prev_dial, prev_iso);
     g_pending_ae_apply = 0U;
     raw_apply_preview_exposure(1U);
     g_wind_box_drawn = 0U;
@@ -9113,6 +9317,7 @@ int main(void)
     C3M1_LOG("C3M1 Firmware %s (%s) Boot\r\n", FW_VERSION_STR, FW_GIT_HASH_STR);
 
     c3m1_cfg_set_defaults(&g_cfg);
+    cfg_apply_to_runtime();
 
     lcd_init();
     lcd_dma_init();
@@ -9249,20 +9454,39 @@ int main(void)
 
         if (evts & BTN_EVT_ISO)
         {
-            uint8_t prev_iso = g_iso_idx;
-            g_iso_idx = (uint8_t)((g_iso_idx + 1U) % OV7725_ISO_COUNT);
-            g_cfg.iso_idx = g_iso_idx;
-            if (g_sd_ready)
+            if (g_cfg.exp_mode == C3M1_EXP_P || g_cfg.exp_mode == C3M1_EXP_S)
             {
-                g_cfg_save_due = now + CFG_SAVE_DEBOUNCE_MS;
-                if (g_cfg_save_due == 0U) g_cfg_save_due = 1U;
+                osd_show_toast((g_cfg.exp_mode == C3M1_EXP_P) ? "P: AUTO ISO" : "S: AUTO ISO", CYAN, 900);
+                g_osd_dirty = 1;
             }
-            ae_seed_on_mode_transition(g_dial_pos, prev_iso);
-            g_last_auto_s_label[0] = '\0';
-            g_last_auto_i_label[0] = '\0';
-            g_pending_ae_apply = 0U;
-            raw_apply_preview_exposure(1U);
-            g_osd_dirty = 1;
+            else
+            {
+                uint8_t prev_iso = g_iso_idx;
+                uint8_t next_iso;
+                if (g_cfg.exp_mode == C3M1_EXP_M)
+                {
+                    next_iso = (g_iso_idx >= 1U && g_iso_idx < (OV7725_ISO_COUNT - 1U))
+                             ? (uint8_t)(g_iso_idx + 1U) : 1U;
+                    g_cfg.man_iso_idx = next_iso;
+                }
+                else
+                {
+                    next_iso = (uint8_t)((g_iso_idx + 1U) % OV7725_ISO_COUNT);
+                    g_cfg.iso_idx = next_iso;
+                }
+                g_iso_idx = next_iso;
+                if (g_sd_ready)
+                {
+                    g_cfg_save_due = now + CFG_SAVE_DEBOUNCE_MS;
+                    if (g_cfg_save_due == 0U) g_cfg_save_due = 1U;
+                }
+                ae_seed_on_mode_transition(g_dial_pos, prev_iso);
+                g_last_auto_s_label[0] = '\0';
+                g_last_auto_i_label[0] = '\0';
+                g_pending_ae_apply = 0U;
+                raw_apply_preview_exposure(1U);
+                g_osd_dirty = 1;
+            }
         }
 
         if (evts & BTN_EVT_4X)
@@ -9284,8 +9508,17 @@ int main(void)
             g_last_activity_tick = HAL_GetTick();
         }
 
-        /* 2. Poll 16-position BCD shutter speed dial (MARKED silkscreen or RELATIVE +/-1 command dial) */
-        uint8_t dial_now = camera_poll_dial_pos(now);
+        /* 2. Poll 16-position BCD dial (P: +/-1/3 EV comp; A: full 0..15; S/M: manual 0..14) */
+        uint8_t ev_changed = 0U;
+        uint8_t dial_now = camera_poll_dial_pos(now, &ev_changed);
+        if (ev_changed)
+        {
+            char ev_msg[16];
+            g_last_activity_tick = now;
+            snprintf(ev_msg, sizeof(ev_msg), "EV %s", c3m1_cfg_ev_comp_label(g_cfg.ev_comp));
+            osd_show_toast(ev_msg, CYAN, 250);
+            g_osd_dirty = 1;
+        }
         if (dial_now != g_dial_pos)
         {
             g_last_activity_tick = now;
@@ -9337,14 +9570,15 @@ int main(void)
                         g_vsync_state = 2;
                         __enable_irq();
 
+                        uint8_t prev_dial = g_dial_pos;
+                        uint8_t prev_iso  = g_iso_idx;
                         uint8_t mounted = sd_try_mount();
                         vsync_reset_idle();
 
                         if (mounted)
                         {
-                            uint8_t prev_dial = g_dial_pos;
                             g_dial_pos = camera_sync_dial_on_resume();
-                            ae_seed_on_mode_transition(prev_dial, g_iso_idx);
+                            ae_seed_on_mode_transition(prev_dial, prev_iso);
                             raw_apply_preview_exposure(1U);
                             osd_show_toast("SD CARD READY", GREEN, 800);
                         }

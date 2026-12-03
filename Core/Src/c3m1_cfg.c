@@ -15,7 +15,7 @@
 #include "fw_version.h"
 #include "../../BSP/OV7725/ov7725.h"
 
-_Static_assert(sizeof(c3m1_cfg_t) == 52U, "c3m1_cfg_t must remain 52 bytes");
+_Static_assert(sizeof(c3m1_cfg_t) == 60U, "c3m1_cfg_t must remain 60 bytes");
 
 static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
     /* 0: CUSTOM (default: keeps current FOCAL/APERTURE/DIST/VIG unchanged, omits EXIF LensModel) */
@@ -84,7 +84,7 @@ static void cfg_stamp_header_and_crc(c3m1_cfg_t *cfg)
 void c3m1_cfg_set_defaults(c3m1_cfg_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
-    cfg->iso_idx      = 0U; /* AUTO ISO */
+    cfg->iso_idx      = 0U; /* A-mode ISO: AUTO */
     cfg->max_auto_iso = 2U; /* 1600 */
     cfg->min_auto_sht = 1U; /* 1/50 */
     cfg->flicker_mode = 0U; /* 50HZ */
@@ -115,14 +115,22 @@ void c3m1_cfg_set_defaults(c3m1_cfg_t *cfg)
     cfg->lens_cx_off     = 0;                       /* Default centered optical X (320) */
     cfg->lens_cy_off     = 0;                       /* Default centered optical Y (240) */
     cfg->shutter_dial    = C3M1_DIAL_MODE_MARKED;   /* Default follow physical silkscreen markings */
-    cfg->rel_dial_pos    = 15U;                     /* Default AUTO when switched to RELATIVE */
+    cfg->rel_dial_pos    = 15U;                     /* Default AUTO in A */
+    cfg->exp_mode        = C3M1_EXP_A;              /* Default A (native dial 0..15 + ASA AUTO/100..1600) */
+    cfg->man_iso_idx     = 1U;                      /* Default M-mode manual ISO 100 */
+    cfg->s_dial_pos      = 15U;                     /* Unset -> seed nearest manual shutter on first S entry */
+    cfg->m_dial_pos      = 15U;                     /* Unset -> seed nearest manual shutter on first M entry */
+    for (uint8_t m = 0U; m < C3M1_EXP_MODE_COUNT; m++)
+    {
+        cfg->mode_ev_comp[m] = C3M1_EV_COMP_ZERO;   /* 0.0 EV default per mode */
+    }
     cfg_stamp_header_and_crc(cfg);
 }
 
 static uint8_t cfg_sanitize_fields(c3m1_cfg_t *cfg)
 {
     uint8_t fixed = 0U;
-    if (cfg->iso_idx         >= OV7725_ISO_COUNT)        { cfg->iso_idx         = 0U;                        fixed = 1U; }
+    if (cfg->iso_idx >= OV7725_ISO_COUNT)                { cfg->iso_idx         = 0U;                        fixed = 1U; }
     if (cfg->max_auto_iso    >= C3M1_MAX_ISO_COUNT)      { cfg->max_auto_iso    = 2U;                        fixed = 1U; }
     if (cfg->min_auto_sht    >= C3M1_MIN_SHT_COUNT)      { cfg->min_auto_sht    = 1U;                        fixed = 1U; }
     if (cfg->flicker_mode    >= C3M1_FLICKER_COUNT)      { cfg->flicker_mode    = 0U;                        fixed = 1U; }
@@ -155,6 +163,24 @@ static uint8_t cfg_sanitize_fields(c3m1_cfg_t *cfg)
         cfg->lens_cy_off     > C3M1_LENS_CTR_MAX)        { cfg->lens_cy_off     = 0;                         fixed = 1U; }
     if (cfg->shutter_dial    >= C3M1_DIAL_MODE_COUNT)    { cfg->shutter_dial    = C3M1_DIAL_MODE_MARKED;     fixed = 1U; }
     if (cfg->rel_dial_pos    > 15U)                      { cfg->rel_dial_pos    = 15U;                       fixed = 1U; }
+    if (cfg->exp_mode        >= C3M1_EXP_MODE_COUNT)     { cfg->exp_mode        = C3M1_EXP_A;                fixed = 1U; }
+    if (cfg->man_iso_idx < 1U ||
+        cfg->man_iso_idx     >= OV7725_ISO_COUNT)        { cfg->man_iso_idx     = 1U;                        fixed = 1U; }
+    if (cfg->s_dial_pos      > 15U)                      { cfg->s_dial_pos      = 15U;                       fixed = 1U; }
+    if (cfg->m_dial_pos      > 15U)                      { cfg->m_dial_pos      = 15U;                       fixed = 1U; }
+    for (uint8_t m = 0U; m < C3M1_EXP_MODE_COUNT; m++)
+    {
+        if (cfg->mode_ev_comp[m] >= C3M1_EV_COMP_COUNT)
+        {
+            cfg->mode_ev_comp[m] = C3M1_EV_COMP_ZERO;
+            fixed = 1U;
+        }
+    }
+    if (cfg->ev_comp != cfg->mode_ev_comp[cfg->exp_mode])
+    {
+        cfg->ev_comp = cfg->mode_ev_comp[cfg->exp_mode];
+        fixed = 1U;
+    }
     if (cfg->lens_profile    >= C3M1_LENS_PROFILE_COUNT) { cfg->lens_profile    = C3M1_LENS_PROFILE_UNKNOWN; fixed = 1U; }
     if (cfg->lens_profile != C3M1_LENS_PROFILE_UNKNOWN)
     {
@@ -239,7 +265,7 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     }
 
     FSIZE_t fsz = f_size(fp);
-    if (fsz != (FSIZE_t)sizeof(c3m1_cfg_t) && fsz != 48U && fsz != 44U && fsz != 40U)
+    if (fsz != (FSIZE_t)sizeof(c3m1_cfg_t) && fsz != 52U && fsz != 48U && fsz != 44U && fsz != 40U)
     {
         f_close(fp);
         cfg_keep_ram_or_default(cfg);
@@ -307,12 +333,26 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
         }
         calc_crc = crc32_ieee(raw, 44U);
     }
+    else if (fsz == 52U)
+    {
+        memcpy(&tmp, raw, 48U);
+        memcpy(&file_crc, &raw[48], 4U);
+        if (tmp.magic != C3M1_CFG_MAGIC ||
+            (tmp.schema_ver < 20U || tmp.schema_ver > 21U) ||
+            tmp.struct_size != 52U)
+        {
+            cfg_keep_ram_or_default(cfg);
+            C3M1_LOG("CFG: kept RAM (bad legacy52 magic/schema)\r\n");
+            return CFG_LOAD_BAD_MAGIC;
+        }
+        calc_crc = crc32_ieee(raw, 48U);
+    }
     else
     {
         memcpy(&tmp, raw, sizeof(tmp));
         file_crc = tmp.crc32;
         if (tmp.magic != C3M1_CFG_MAGIC ||
-            (tmp.schema_ver < 20U || tmp.schema_ver > C3M1_CFG_SCHEMA) ||
+            tmp.schema_ver != C3M1_CFG_SCHEMA ||
             tmp.struct_size != (uint16_t)sizeof(c3m1_cfg_t))
         {
             cfg_keep_ram_or_default(cfg);
@@ -381,6 +421,20 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     {
         tmp.shutter_dial = C3M1_DIAL_MODE_MARKED;
         tmp.rel_dial_pos = 15U;
+    }
+    if (tmp.schema_ver <= 21U)
+    {
+        uint8_t old_ev      = (tmp.ev_comp < C3M1_EV_COMP_COUNT) ? tmp.ev_comp : C3M1_EV_COMP_ZERO;
+        uint8_t old_man_pos = (tmp.rel_dial_pos < 15U) ? tmp.rel_dial_pos : 15U;
+        tmp.exp_mode        = C3M1_EXP_A; /* Preserve exact native dial + ASA behavior across upgrades */
+        tmp.man_iso_idx     = (tmp.iso_idx >= 1U && tmp.iso_idx < OV7725_ISO_COUNT) ? tmp.iso_idx : 1U;
+        tmp.s_dial_pos      = old_man_pos;
+        tmp.m_dial_pos      = old_man_pos;
+        tmp.mode_ev_comp[C3M1_EXP_P] = C3M1_EV_COMP_ZERO;
+        tmp.mode_ev_comp[C3M1_EXP_A] = old_ev;
+        tmp.mode_ev_comp[C3M1_EXP_S] = C3M1_EV_COMP_ZERO;
+        tmp.mode_ev_comp[C3M1_EXP_M] = C3M1_EV_COMP_ZERO;
+        tmp.ev_comp         = old_ev;
     }
     if (migrated_old)
     {
@@ -698,6 +752,22 @@ void c3m1_cfg_apply_lens_profile(c3m1_cfg_t *cfg, uint8_t idx)
         cfg->lens_distort  = p->distort;
         cfg->lens_vignette = p->vignette;
     }
+}
+
+void c3m1_cfg_switch_exp_mode(c3m1_cfg_t *cfg, uint8_t new_mode)
+{
+    if (cfg == NULL || new_mode >= C3M1_EXP_MODE_COUNT)
+    {
+        return;
+    }
+    uint8_t old_mode = (cfg->exp_mode < C3M1_EXP_MODE_COUNT) ? cfg->exp_mode : C3M1_EXP_A;
+    if (cfg->ev_comp < C3M1_EV_COMP_COUNT)
+    {
+        cfg->mode_ev_comp[old_mode] = cfg->ev_comp;
+    }
+    cfg->exp_mode = new_mode;
+    cfg->ev_comp  = (cfg->mode_ev_comp[new_mode] < C3M1_EV_COMP_COUNT)
+                  ? cfg->mode_ev_comp[new_mode] : C3M1_EV_COMP_ZERO;
 }
 
 uint32_t c3m1_cfg_auto_sleep_ms(const c3m1_cfg_t *cfg)

@@ -32,7 +32,8 @@
 
 enum
 {
-    MITEM_COLOR_MODE = 0,
+    MITEM_EXP_MODE = 0,
+    MITEM_COLOR_MODE,
     MITEM_DRIVE_MODE,
     MITEM_SAVE_MODE,
     MITEM_SHUTTER_DIAL,
@@ -81,6 +82,7 @@ enum
 };
 
 static const char *const s_item_labels[MITEM_COUNT] = {
+    "EXPOSURE MODE",
     "COLOR MODE",
     "DRIVE MODE",
     "FILE FORMAT",
@@ -148,6 +150,7 @@ typedef struct
 } menu_page_t;
 
 static const uint8_t s_page_main_items[] = {
+    MITEM_EXP_MODE,
     MITEM_DRIVE_MODE,
     MITEM_SUB_HDR,
     MITEM_SAVE_MODE,
@@ -225,7 +228,8 @@ static const menu_page_t s_pages[MPAGE_COUNT] = {
     { "CAMERA SETTINGS",    s_page_camera_items,  MENU_ARR_LEN(s_page_camera_items)  },
 };
 
-static const char *const s_color_mode_vals[C3M1_COLOR_MODE_COUNT] = { "COLOR", "B&W", "B&W HC", "B&W RED" };
+static const char *const s_exp_mode_vals[C3M1_EXP_MODE_COUNT]       = { "P", "A", "S", "M" };
+static const char *const s_color_mode_vals[C3M1_COLOR_MODE_COUNT]   = { "COLOR", "B&W", "B&W HC", "B&W RED" };
 static const char *const s_save_mode_vals[C3M1_SAVE_MODE_COUNT]   = { "DNG", "DNG+JPG", "JPG" };
 static const char *const s_drive_mode_vals[C3M1_DRIVE_MODE_COUNT] = { "SINGLE", "BURST", "AEB 3F" };
 static const char *const s_dial_mode_vals[C3M1_DIAL_MODE_COUNT]   = { "MARKED", "RELATIVE" };
@@ -337,6 +341,8 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
     const c3m1_cfg_t *c = ctx->cfg;
     switch (idx)
     {
+        case MITEM_EXP_MODE:
+            return s_exp_mode_vals[c->exp_mode % C3M1_EXP_MODE_COUNT];
         case MITEM_COLOR_MODE:
             return s_color_mode_vals[c->color_mode % C3M1_COLOR_MODE_COUNT];
         case MITEM_SAVE_MODE:
@@ -940,7 +946,9 @@ static uint8_t menu_edit_ev_comp(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t 
         }
         else if (evts & BTN_EVT_SHOT)
         {
-            ctx->cfg->ev_comp = val;
+            uint8_t em = (ctx->cfg->exp_mode < C3M1_EXP_MODE_COUNT) ? ctx->cfg->exp_mode : C3M1_EXP_A;
+            ctx->cfg->ev_comp          = val;
+            ctx->cfg->mode_ev_comp[em] = val;
             return (val != orig_val) ? 1U : 0U; /* Skip SD write if unchanged */
         }
         delay_ms(10);
@@ -1545,6 +1553,15 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
             uint8_t setting_changed = 0U;
             switch (item_id)
             {
+                case MITEM_EXP_MODE:
+                {
+                    uint8_t next_mode = (uint8_t)((ctx->cfg->exp_mode + 1U) % C3M1_EXP_MODE_COUNT);
+                    c3m1_cfg_switch_exp_mode(ctx->cfg, next_mode);
+                    menu_draw_list(ctx, pg, sel, scroll_top);
+                    setting_changed = 1U;
+                    break;
+                }
+
                 case MITEM_COLOR_MODE:
                     ctx->cfg->color_mode = (uint8_t)((ctx->cfg->color_mode + 1U) % C3M1_COLOR_MODE_COUNT);
                     setting_changed = 1U;
@@ -1577,7 +1594,18 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     ctx->cfg->shutter_dial ^= 1U;
                     if (ctx->cfg->shutter_dial == C3M1_DIAL_MODE_RELATIVE)
                     {
-                        ctx->cfg->rel_dial_pos = (ctx->cur_dial_pos <= 15U) ? ctx->cur_dial_pos : 15U;
+                        if (ctx->cfg->exp_mode == C3M1_EXP_A)
+                        {
+                            ctx->cfg->rel_dial_pos = (ctx->cur_dial_pos <= 15U) ? ctx->cur_dial_pos : 15U;
+                        }
+                        else if (ctx->cfg->exp_mode == C3M1_EXP_S && ctx->cur_dial_pos < 15U)
+                        {
+                            ctx->cfg->s_dial_pos = ctx->cur_dial_pos;
+                        }
+                        else if (ctx->cfg->exp_mode == C3M1_EXP_M && ctx->cur_dial_pos < 15U)
+                        {
+                            ctx->cfg->m_dial_pos = ctx->cur_dial_pos;
+                        }
                     }
                     setting_changed = 1U;
                     break;

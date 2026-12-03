@@ -239,13 +239,13 @@
   - **翻页防掉电顺序与 2 KB `.bss` 回收**：满槽擦除后严格先写 `slot[0]`、最后写 `magic_lo / magic_hi`（写魔数前掉电仍可按 `STOCK` 无损读回 `slot[0]`）；全路径校验 `HAL_FLASH_*` 返回值并立即回读比对，保留 `0xFFFF` 作空槽哨兵（`shutter_count_add()` 将有效计数回绕至 `1..65534`）；彻底移除原厂 `g_flashbuf[1024]`，永久回收 **`2,048 B` `.bss`**。
 - **坏卡/无卡分级菜单访问**：插卡但未格式化或文件系统损坏时仍允许进菜单（底栏提示 `CARD ERR`）并执行 `FORMAT SD` 救卡；无 SD 卡时亦允许进菜单查看 `CAMERA INFO`、切换片内 Flash `COUNTER FORMAT` 及临时调节参数（底栏提示 `NO SD`、确认时显示 `UNSAVED` 不触碰 FatFs）；若在菜单打开期间热拔已插入的 SD 卡，菜单会立即检测到 `SDOK` 变化并安全退出、卸载文件系统。
 
-### 4.2 52 字节二进制配置文件格式（schema v21）与无损迁移
-配置结构 `c3m1_cfg_t`（`Core/Inc/c3m1_cfg.h`，`_Static_assert(sizeof == 52)`）保存在 `0:CAYE_CFG/c3m1.cfg`：
-- 头部校验字段：`magic (0x314D3343 = "C3M1")`、`schema_ver (21)`、`struct_size (52)`、`fw_major / fw_minor / fw_patch`（由 `Makefile` 自动从最新 Git tag 解析注入 `build/fw_version.h`，仅作记录不再因小版本升级而重置用户配置）。
-- 业务设置字段：覆盖 `iso_idx`、`max_auto_iso`、`min_auto_sht`、`flicker_mode`、`bat_disp`、`film_lever`、`hist_en`、`peak_color`、`grid_en`、`save_mode`、`wb_mode`、`debug_info`、`ev_comp`、`meter_mode`、`auto_sleep`、`boot_clock`、`saved_epoch`、`pb_skip_brk`、`del_hdr_brk`、`lens_focal_mm`、`lens_fnum_x10`、`lens_distort`、`lens_vignette`、`lens_dist_incam`、`lens_profile`、`high_iso_nr`（v18）、`anti_alias`（v18）、`color_mode`（v19）、`lens_cx_off / lens_cy_off`（v20，`-64..+64` VGA 像素光心偏移）以及 `shutter_dial / rel_dial_pos`（v21，`0=MARKED` / `1=RELATIVE` 快门波轮模式与记忆快门档位，复用原 2 B 保留字段保持严格 52 B）。
-- 尾部校验字段：IEEE 802.3 `crc32`（覆盖前 48 字节）。
-- **加载与无损迁移策略**：开机及热插卡挂载时依次验证 `文件大小`（52 B，或兼容旧版 40 B v10–v14 / 44 B v15–v16 / 48 B v17–v19）→ `magic/schema/struct_size` → `crc32` → 各字段枚举范围；遇到 v10–v20 旧配置时自动补全新增字段默认值并原地重签落盘，实现跨版本升级零配置丢失。
-- **取景态 ISO 与相对波轮防抖落盘**：取景时短按 `KEYISO` 切换 ISO 或在 `RELATIVE` 模式下拧动快门波轮均触发 `1200 ms` 延迟保存定时器（并在拍照、进菜单/回看或休眠前强制立即刷盘），避免连续操作时反复触发 SD 卡写操作。
+### 4.2 60 字节二进制配置文件格式（schema v22）与无损迁移
+配置结构 `c3m1_cfg_t`（`Core/Inc/c3m1_cfg.h`，`_Static_assert(sizeof == 60)`）保存在 `0:CAYE_CFG/c3m1.cfg`：
+- 头部校验字段：`magic (0x314D3343 = "C3M1")`、`schema_ver (22)`、`struct_size (60)`、`fw_major / fw_minor / fw_patch`（由 `Makefile` 自动从最新 Git tag 解析注入 `build/fw_version.h`，仅作记录不再因小版本升级而重置用户配置）。
+- 业务设置字段：覆盖 `iso_idx`（`A` 档 ISO `0:AUTO..5:1600`）、`max_auto_iso`、`min_auto_sht`、`flicker_mode`、`bat_disp`、`film_lever`、`hist_en`、`peak_color`、`grid_en`、`save_mode`、`wb_mode`、`debug_info`、`ev_comp`、`meter_mode`、`auto_sleep`、`boot_clock`、`saved_epoch`、`pb_skip_brk`、`del_hdr_brk`、`lens_focal_mm`、`lens_fnum_x10`、`lens_distort`、`lens_vignette`、`lens_dist_incam`、`lens_profile`、`high_iso_nr`（v18）、`anti_alias`（v18）、`color_mode`（v19）、`lens_cx_off / lens_cy_off`（v20，`-64..+64` VGA 像素光心偏移）、`shutter_dial / rel_dial_pos`（v21，`0=MARKED` / `1=RELATIVE` 快门波轮模式与 `A` 档记忆快门档位）以及 `exp_mode / man_iso_idx / s_dial_pos / m_dial_pos / mode_ev_comp[4]`（v22，`0=P / 1=A（默认，原生波轮+ASA）/ 2=S / 3=M` 与各模式独立记忆的 ISO、手动快门及曝光补偿）。
+- 尾部校验字段：IEEE 802.3 `crc32`（覆盖前 56 字节）。
+- **加载与无损迁移策略**：开机及热插卡挂载时依次验证 `文件大小`（60 B，或兼容旧版 40 B v10–v14 / 44 B v15–v16 / 48 B v17–v19 / 52 B v20–v21）→ `magic/schema/struct_size` → `crc32` → 各字段枚举范围；遇到 v10–v21 旧配置时直接无损迁移至 `exp_mode = A`（100% 保持原快门波轮、ISO 与 EV 补偿习惯）并原地重签落盘，实现跨版本升级零配置丢失。
+- **取景态 ISO / EV / 相对波轮防抖落盘**：在 `A/M` 短按 `KEYISO` 切换 ISO、在 `P` 拧动波轮调节 `EV COMP` 或在 `A/S/M` `RELATIVE` 模式下拧动快门波轮均触发 `1200 ms` 延迟保存定时器（并在拍照、进菜单/回看或休眠前强制立即刷盘），避免连续操作时反复触发 SD 卡写操作。
 
 ### 4.3 菜单交互、机内格式化与版本哈希注入
 - **按键解耦**：`KEY4X (PF3)` 采用“松手触发短按（切换 1X/4X 放大）、按住 ≥ 600 ms 触发长按（进入菜单）”；`KEYISO (PF1)` 采用“松手触发短按（切换 ISO / 菜单返回 / 休眠唤醒）、按住 ≥ 600 ms 触发长按（手动休眠并保存时间）”；退出菜单时等待顶板按键全部释放再调用 `key_init_state()`，防止按 `SHOT` 选 `EXIT MENU` 后误触发快门。

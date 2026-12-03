@@ -107,7 +107,7 @@
 ## 菜单系统与配置（Menu & `CAYE_CFG`）
 
 ### 进入与交互
-- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入 **Leica M11 风格两级英文菜单**（一级 `14` 行 = 整 2 屏：第 1 屏为 7 项日常高频拍摄直控，第 2 屏汇集 `ISO SETTINGS` / `LENS PROFILES` / `CAPTURE ASSISTANTS` / `CUSTOMIZE CONTROL` / `CAMERA SETTINGS` 等 6 个子菜单；SD 正常挂载时显示 `READY`，卡未格式化/损坏时显示 `CARD ERR` 并支持进 `CAMERA SETTINGS > FORMAT SD` 救卡，无卡时显示 `NO SD` 仍可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 与 `UNSAVED` 临时调参；中途热拔卡立即安全退出并卸载文件系统）。
+- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入 **Leica M11 风格两级英文菜单**（一级 `15` 行：`EXPOSURE MODE (P/A/S/M)` + 7 项日常高频拍摄直控，其后汇集 `ISO SETTINGS` / `LENS PROFILES` / `CAPTURE ASSISTANTS` / `CUSTOMIZE CONTROL` / `CAMERA SETTINGS` 等 6 个子菜单；SD 正常挂载时显示 `READY`，卡未格式化/损坏时显示 `CARD ERR` 并支持进 `CAMERA SETTINGS > FORMAT SD` 救卡，无卡时显示 `NO SD` 仍可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 与 `UNSAVED` 临时调参；中途热拔卡立即安全退出并卸载文件系统）。
 - **操作映射**：
   - **旋转快门波轮**：上下选择菜单项（支持跨 `15↔0` 循环与滚动条翻页），在确认弹窗中切换 `NO / YES`；在光圈、畸变、暗角、光心等大跨度滑条中快速同向连续拧动自动触发 **5× 加速**（慢拧保留单格精度）。
   - **按 `KEYSHOT`（快门）**：循环切换当前设置项（即时保存至 SD 卡，弹窗未改动值确认时免写卡）、进入子菜单（`>`）或确认执行子操作。
@@ -115,12 +115,13 @@
 - **版本与哈希底栏**：菜单最底部常驻显示当前固件版本号与 Git 短哈希（工作区未提交修改时自动带 `-dirty`，例如 `v0.2.2 (17975b4)`）以及配置状态（`READY` / `SAVED` / `SESSION` / `UNSAVED` / `CARD ERR` / `NO SD` / `LOW BAT`）。
 
 ### 两级菜单结构与条目一览（Leica M11 体系）
-- **一级主菜单（14 行 = 整 2 屏 × 7 行）**：
-  - **第 1 屏（日常拍摄直控）**：`DRIVE MODE` · `HDR >` · `FILE FORMAT` · `COLOR MODE` · `WHITE BALANCE` · `EXPOSURE COMP` · `METERING MODE`
-  - **第 2 屏（子菜单与系统）**：`ISO SETTINGS >` · `ANTI-ALIASING` · `LENS PROFILES >` · `CAPTURE ASSISTANTS >` · `CUSTOMIZE CONTROL >` · `CAMERA SETTINGS >` · `EXIT MENU`
+- **一级主菜单（15 行）**：
+  - **日常拍摄直控**：`EXPOSURE MODE`（`P/A/S/M`）· `DRIVE MODE` · `HDR >` · `FILE FORMAT` · `COLOR MODE` · `WHITE BALANCE` · `EXPOSURE COMP` · `METERING MODE`
+  - **子菜单与系统**：`ISO SETTINGS >` · `ANTI-ALIASING` · `LENS PROFILES >` · `CAPTURE ASSISTANTS >` · `CUSTOMIZE CONTROL >` · `CAMERA SETTINGS >` · `EXIT MENU`
 
 | 菜单路径 / 条目 | 可选值 / 操作 | 说明 |
 | :--- | :--- | :--- |
+| **`EXPOSURE MODE`** | `P` / `A` / `S` / `M`（默认 **`A`**，**持久化**） | 曝光模式（持久化写入 `c3m1.cfg` schema v22，取景左上角常驻彩色 `P/A/S/M` 角标，并向 DNG 与 JPEG 写入标准 EXIF `ExposureProgram 0x8822`）：**`A`**（默认，原生机身自由模式——C3M1 无机内电动光圈）完全保留原机顶板手感，快门波轮可在 `1/8000..2s` 与 `AUTO`（`0..15`）间自由切换、`ASA` 可自由切换 `AUTO / 100..1600`；**`P`**（程序自动）锁定自动快门（4 段抗频闪 P 曲线）与自动 ISO（`100..MAX AUTO ISO`），顶板波轮直接按 `±1/3 EV` 调节曝光补偿；**`S`**（快门优先）锁定手动快门（`1/8000..2s`，遵循 `SHUTTER DIAL`）+ 自动 ISO；**`M`**（全手动）锁定手动快门（`1/8000..2s`）+ 手动 ISO（`100..1600`），底栏实时测光提示 `±EV` |
 | **`DRIVE MODE`** | `SINGLE` / `BURST` / `AEB 3F`（默认 `SINGLE`，**不写配置**） | 拍照驱动模式（仅运行态生效、关机自动复位 `SINGLE`，与 `HDR` 下模式自动互斥）：`SINGLE` 单张拍摄；`BURST` 按住快门持续连拍直至松手（实时刷新每张锁存预览并显示 `B001..`，遵循当前 `FILE FORMAT`，连拍结束后一次性提交快门计数）；`AEB 3F` 无倒计时自动包围曝光 3 张（`0EV / -2EV / +2EV`，锁当前 ISO 与白平衡，保存 `CDIxxxxx_0/_1/_2.{dng,jpg}`，不做 HDR 合成且不受 `DELETE HDR SOURCE` 影响） |
 | **`HDR > HDR MODE`** | `OFF` / `12B 2F` / `14B 3F` / `16B 4F`（默认 `OFF`，**不写配置**） | 脚架机内多帧流式 HDR 合成（一级 `HDR` 行实时显示当前组合状态 `OFF >` / `16B 4F >` / `JSR14 >` / `H16x14 >`；仅运行态生效、关机自动复位 `OFF`）：全程**锁定当前 ISO、仅调节快门时间**（即使 `ISO 3200` 也可靠延长快门完成包围），拍摄 `2` 帧（`-1/+1 EV` → 真 **12-bit** DNG）、`3` 帧（`-2/0/+2 EV` → 真 **14-bit** DNG）或 `4` 帧（`-3/-1/+1/+3 EV` → 真 **16-bit** DNG，约 `676 KB`），输出 `CDIxxxxx_0.._3.dng` 与 `CDIxxxxx_hdr.dng`，左上角显示青色 `H12`/`H14`/`H16`。**画质建议**：上脚架时建议手动将 ISO 设为 `100` 或 `200` |
 | **`HDR > JSR BURST`** | `OFF` / `7F` / `14F` / `30F`（默认 `OFF`，**不写配置**） | **JSR（Jiangtherapee Super-Resolution）三脚架超分连拍**（仅运行态生效、关机自动复位 `OFF`，可与 `HDR MODE` 正交组合输出 10/12/14/16-bit 序列）：3 秒脚架倒计时后锁定曝光/ISO/白平衡并创建 `/CAYE_CAM/YYYYMMDD/CDIxxxxx_7`（`_14` / `_30`）；拍完亮帧后弹窗 **`JSR DARK FRAME / COVER LENS COMPLETELY`** 提示遮挡镜头拍摄匹配黑场 `CDIyyyyy_dark.dng`（按 `ASA` 可跳过）；左上角显示 `JSR7/14/30` 或 `H16x14`，详见下方 JSR 满阱容量表 |
@@ -145,7 +146,7 @@
 | **`CAPTURE ASSISTANTS > PEAKING COLOR`** | `RED` / `YELLOW` / `WHITE` / `BLUE`（默认 `RED`） | 索尼微单风格**常驻 2D 峰值对焦**高亮颜色（随 ISO 自动调整抗噪阈值，`1X` 与 `4X` 均生效） |
 | **`CAPTURE ASSISTANTS > HISTOGRAM`** | `ON` / `OFF`（默认 `ON`） | 右下角 64 档实时迷你亮度直方图（`64×24 px`，高光截断 >2% 时右侧亮红线警示） |
 | **`CAPTURE ASSISTANTS > GRID LINE`** | `OFF` / `ON`（默认 `OFF`） | `1X` 取景半透明三分构图线（`4X` 放大对焦时自动隐藏） |
-| **`CUSTOMIZE CONTROL > SHUTTER DIAL`** | `MARKED` / `RELATIVE`（默认 `MARKED`，**持久化**） | 快门波轮工作模式（持久化写入 `c3m1.cfg` schema v21）：**`MARKED`** 遵循顶板丝印 1:1 绝对映射（`0..15`）；**`RELATIVE`** 忽略顶板丝印，将波轮作为 `±1` 相对命令拨盘（底栏 `S:`/`SA:` 亮青色提示）——取景态拧波轮仍可逐档切 `1/8000 ↔ ... ↔ 2s ↔ AUTO`，而**进出菜单、回看、开机设时与休眠唤醒后快门保持原档位不跳变**，并沿用与 ISO 相同的防抖保存逻辑在 `c3m1.cfg` 记忆上次所选快门档位 |
+| **`CUSTOMIZE CONTROL > SHUTTER DIAL`** | `MARKED` / `RELATIVE`（默认 `MARKED`，**持久化**） | `A` / `S` / `M` 模式下快门波轮工作模式（持久化写入 `c3m1.cfg`；`P` 模式下拧波轮直接按 `±1/3 EV` 调节曝光补偿）：**`MARKED`** 遵循顶板丝印（`A` 档全量 `0..15`；`S`/`M` 档 `0..14`，拨到丝印 `AUTO` 时保持上一手动快门不跳出）；**`RELATIVE`** 忽略顶板丝印，按 `±1` 相对命令拨盘循环步进（`A` 档 `0..15`，`S`/`M` 档 `0..14`；底栏 `S:`/`SA:` 亮青色），进出菜单、回看、开机设时与休眠唤醒后保持并记忆上次快门档位 |
 | **`CUSTOMIZE CONTROL > FILM LEVER`** | `ON` / `OFF`（默认 `ON`） | 是否要求每次拍照前拨动过片扳手上弦 |
 | **`CAMERA SETTINGS > BATTERY DISPLAY`** | `VOLTAGE` / `PERCENT`（默认 `VOLTAGE`） | 底栏电量显示格式：`3.xxV` 实时带载电压 或 10 段带载锂电百分比 `xx%` |
 | **`CAMERA SETTINGS > AUTO SLEEP`** | `5 MIN` / `10 MIN` / `15 MIN` / `20 MIN` / `25 MIN` / `OFF`（默认 `10 MIN`） | 无操作自动息屏低功耗休眠（`LED1` 呼吸灯提示，短按 `ASA` 唤醒；长时不用仍需拨断物理开关 `SW4`） |
@@ -160,8 +161,8 @@
 | **`EXIT MENU`** | `BACK` | 退出菜单返回实时取景 |
 
 ### 二进制配置文件（`0:CAYE_CFG/c3m1.cfg`）
-- 所有菜单项（除 `DRIVE MODE` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**关机前最后一次 ISO 模式、`RELATIVE` 记忆快门档位与保存时间**统一以定长 **52 字节二进制格式**（schema v21，支持从旧版 40 字节 v10–v14、44 字节 v15–v16、48 字节 v17–v19 与 52 字节 v20 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
-- 每次开机或热插卡挂载时依次执行 5 重校验：**文件大小（52 B 或旧版 48 B / 44 B / 40 B 兼容迁移）→ `C3M1` 魔数与 `schema_ver` 结构版本 → IEEE 802.3 CRC-32 → 字段范围**；只要结构版本支持迁移，跨版本升级固件**保留全部用户配置不重置**；开机状态下热插不带配置/配置损坏的卡，以及执行机内 **`FORMAT SD`** 格式化后，均保留并写入**当前机身运行配置**（冷开机直插空白卡时因内存为出厂默认配置，自动写入默认配置）。
+- 所有菜单项（除 `DRIVE MODE` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**当前曝光模式（`P/A/S/M`）、各模式上次最后设定（分模式 `EV COMP`、`A`/`M` 各自 ISO、`A`/`S`/`M` 各自快门档位）与保存时间**统一以定长 **60 字节二进制格式**（schema v22，支持从旧版 40 字节 v10–v14、44 字节 v15–v16、48 字节 v17–v19 与 52 字节 v20–v21 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
+- 每次开机或热插卡挂载时依次执行 5 重校验：**文件大小（60 B 或旧版 52 B / 48 B / 44 B / 40 B 兼容迁移）→ `C3M1` 魔数与 `schema_ver` 结构版本 → IEEE 802.3 CRC-32 → 字段范围**；只要结构版本支持迁移，跨版本升级固件**保留全部用户配置不重置**；开机状态下热插不带配置/配置损坏的卡，以及执行机内 **`FORMAT SD`** 格式化后，均保留并写入**当前机身运行配置**（冷开机直插空白卡时因内存为出厂默认配置，自动写入默认配置）。
 
 ### JSR 超分导入与 OV7725 满阱容量（Full Well Capacity, $`e^-`$）参考
 使用 [Jiangtherapee-Super-Resolution-World-Best (JSR)](https://github.com/y-g-jiang/Jiangtherapee-Super-Resolution-World-Best) 导入 `CDIxxxxx_7 / _14 / _30/` 目录中的亮帧与 `CDIyyyyy_dark.dng` 黑场时，需按**单张输入 DNG** 对应的等效满阱电子数填写（基于 C3M1 OV7725 实机 `ISO 100 ≈ 18,000 e⁻` 估算；JSR 内部会自动累计 `7 / 14 / 30` 帧统计，**切勿再乘以连拍张数**）：
