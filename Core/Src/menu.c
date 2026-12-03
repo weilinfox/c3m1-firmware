@@ -1730,6 +1730,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         }
                         break;
                     }
+                    uint8_t had_lut = (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active()) ? 1U : 0U;
                     int16_t cur_idx = -1;
                     if (ctx->cfg->color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active())
                     {
@@ -1763,6 +1764,11 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         c3m1_lut_unload();
                         if (cur_idx == -1)
                         {
+                            if (had_lut)
+                            {
+                                menu_draw_list(ctx, pg, sel, scroll_top);
+                                setting_changed = 1U;
+                            }
                             uint8_t lang = menu_lang(ctx);
                             menu_draw_footer(c3m1_tr(lang, STR_FT_CARD_ERR), RED, lang);
                             break;

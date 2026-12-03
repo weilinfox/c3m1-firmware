@@ -987,7 +987,8 @@ static void osd_rebuild_top_hud_buf(void)
         uint16_t lx = (uint16_t)(mode_x + (uint16_t)strlen(mode_str) * 6U + 4U);
         if ((uint16_t)(lx + 18U) <= TOP_HUD_W)
         {
-            osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, lx, 18U, "LUT", OSD_COL_CYAN);
+            uint8_t lut_col = (g_cfg.lut_vf_mode == C3M1_LUT_VF_ON) ? OSD_COL_CYAN : OSD_COL_WHITE;
+            osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, lx, 18U, "LUT", lut_col);
         }
     }
 }

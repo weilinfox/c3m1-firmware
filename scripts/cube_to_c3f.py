@@ -4,11 +4,11 @@ Convert a standard .cube 3D LUT (DaVinci Resolve / Lightroom / Photoshop, any gr
 into a C3M1 SD-card external LUT (.c3f v1, 9x9x9 RGB8, 2224 bytes, CRC-32 protected).
 
 Usage:
-    python3 scripts/cube_to_c3f.py input.cube output.c3f [--name "KODAK 2383"]
+    python3 scripts/cube_to_c3f.py input.cube output.c3f [--name "CANDY"]
     python3 scripts/cube_to_c3f.py --identity identity.c3f [--name "IDENTITY"]
     python3 scripts/cube_to_c3f.py --verify output.c3f
 
-Copy generated .c3f files to /LUTS/ on your C3M1 SD card (filenames <= 15 ASCII chars, e.g. kodak2383.c3f).
+Copy generated .c3f files to /LUTS/ on your C3M1 SD card (filenames <= 15 ASCII chars, e.g. candy.c3f).
 """
 
 import argparse
@@ -177,7 +177,7 @@ def main():
                 r8 = int(round(or_ * 255.0))
                 g8 = int(round(og_ * 255.0))
                 b8 = int(round(ob_ * 255.0))
-                if max(abs(r8 - g8), abs(g8 - b8)) > 2:
+                if (max(r8, g8, b8) - min(r8, g8, b8)) > 2:
                     is_mono = False
                 buf.extend((r8, g8, b8))
 

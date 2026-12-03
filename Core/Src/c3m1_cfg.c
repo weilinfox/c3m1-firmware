@@ -188,7 +188,11 @@ static uint8_t cfg_sanitize_fields(c3m1_cfg_t *cfg)
     if (cfg->language        >= C3M1_LANG_COUNT)         { cfg->language        = C3M1_LANG_EN;              fixed = 1U; }
     if (cfg->lut_strength    >= C3M1_LUT_STRENGTH_COUNT) { cfg->lut_strength    = C3M1_LUT_STRENGTH_100;     fixed = 1U; }
     if (cfg->lut_vf_mode     >= C3M1_LUT_VF_COUNT)       { cfg->lut_vf_mode     = C3M1_LUT_VF_ON;            fixed = 1U; }
-    cfg->lut_file[C3M1_LUT_FILE_MAX - 1U] = '\0';
+    if (cfg->lut_file[C3M1_LUT_FILE_MAX - 1U] != '\0')
+    {
+        cfg->lut_file[C3M1_LUT_FILE_MAX - 1U] = '\0';
+        fixed = 1U;
+    }
     for (uint8_t i = 0U; cfg->lut_file[i] != '\0'; i++)
     {
         unsigned char c = (unsigned char)cfg->lut_file[i];
@@ -229,9 +233,9 @@ static FIL *cfg_acquire_fil(void)
 {
     uint32_t scratch_sz = 0UL;
     uint8_t *scratch = c3m1_jpeg_get_scratch_buf(&scratch_sz);
-    uint32_t need = (uint32_t)((sizeof(FIL) + 3U) & ~3U);
-    if (scratch == NULL || scratch_sz < need) return NULL;
-    return (FIL *)(scratch + ((scratch_sz - need) & ~3UL));
+    uint32_t need = (uint32_t)((sizeof(FIL) + 7U) & ~7U);
+    if (scratch == NULL || scratch_sz < (need + 8UL)) return NULL;
+    return (FIL *)(void *)(scratch + ((scratch_sz - need) & ~7UL));
 }
 
 /* Preserve valid in-RAM config (e.g. hot-inserting a blank/unconfigured card while powered on);

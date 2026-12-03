@@ -21,7 +21,7 @@ typedef enum
     STR_TITLE_CONTROL,
     STR_TITLE_CAMERA,
 
-    /* Menu item labels (48 items) */
+    /* Menu item labels (49 items) */
     STR_ITEM_EXP_MODE,
     STR_ITEM_COLOR_MODE,
     STR_ITEM_SD_LUT,

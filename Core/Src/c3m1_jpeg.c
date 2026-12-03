@@ -21,7 +21,7 @@
 #define BAYER_RING_SUPER_MOD 34U        /* 16x16 super-tile ring for |distort|<=45 (max span 34); rows 34..49 (10,304 B) hold 40 bottom MCUs */
 
 /* 50-row shared Bayer ring buffer (32,200 B .bss; reused by JPEG, DNG thumb, 1X viewfinder, Playback) */
-static uint8_t s_bayer_strip[BAYER_RING_ROWS][RAW_STRIDE] __attribute__((aligned(4)));
+static uint8_t s_bayer_strip[BAYER_RING_ROWS][RAW_STRIDE] __attribute__((aligned(8)));
 /* 1-row USM top-border buffer (640 B .bss; shared by Color & Grayscale JPEG to keep peak stack < 5.6 KB) */
 static int8_t  s_usm_bot_y[JPEG_W] __attribute__((aligned(4)));
 /* Per-frame white-balanced 12-bit LUTs (2,048 B .bss; GRBG order {G0, R, B, G1}) for fringe-free warp demosaic */

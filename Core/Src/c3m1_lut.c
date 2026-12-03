@@ -126,16 +126,16 @@ uint8_t c3m1_lut_load_file(const char *filename)
 
     uint32_t scratch_sz = 0UL;
     uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
-    uint32_t fil_sz     = (uint32_t)((sizeof(FIL) + 3U) & ~3U);
-    uint32_t raw_sz     = (uint32_t)((C3M1_C3F_FILE_SIZE + 3U) & ~3U);
-    if (scratch == NULL || scratch_sz < (fil_sz + raw_sz))
+    uint32_t fil_sz     = (uint32_t)((sizeof(FIL) + 7U) & ~7U);
+    uint32_t raw_sz     = (uint32_t)((C3M1_C3F_FILE_SIZE + 7U) & ~7U);
+    if (scratch == NULL || scratch_sz < (fil_sz + raw_sz + 8UL))
     {
         return 0U;
     }
 
-    /* Borrow end of scratch for FIL + staging buffer so stack stays tiny and s_lut stays atomic */
-    uint8_t *raw = scratch + ((scratch_sz - fil_sz - raw_sz) & ~3UL);
-    FIL     *fp  = (FIL *)(raw + raw_sz);
+    /* Borrow 8-byte-aligned end of scratch for FIL + staging buffer so stack stays tiny and s_lut stays atomic */
+    uint8_t *raw = scratch + ((scratch_sz - fil_sz - raw_sz) & ~7UL);
+    FIL     *fp  = (FIL *)(void *)(raw + raw_sz);
 
     char path[32];
     snprintf(path, sizeof(path), "%s/%s", C3M1_LUT_DIR, filename);
@@ -243,6 +243,7 @@ uint8_t c3m1_lut_scan_dir(char out_files[][C3M1_LUT_NAME_MAX], uint8_t max_count
         return 0U;
     }
 
+    /* Maintain lexicographically smallest max_count entries so >max_count dirs stay deterministic */
     uint8_t count = 0U;
     for (;;)
     {
@@ -263,28 +264,20 @@ uint8_t c3m1_lut_scan_dir(char out_files[][C3M1_LUT_NAME_MAX], uint8_t max_count
         {
             continue;
         }
-        if (count < max_count)
+        if (count == max_count && lut_strcasecmp_ascii(fno->fname, out_files[count - 1U]) >= 0)
         {
-            strncpy(out_files[count], fno->fname, C3M1_LUT_NAME_MAX - 1U);
-            out_files[count][C3M1_LUT_NAME_MAX - 1U] = '\0';
-            count++;
+            continue;
         }
+        uint8_t pos = (count < max_count) ? count++ : (uint8_t)(max_count - 1U);
+        while (pos > 0U && lut_strcasecmp_ascii(out_files[pos - 1U], fno->fname) > 0)
+        {
+            memcpy(out_files[pos], out_files[pos - 1U], C3M1_LUT_NAME_MAX);
+            pos--;
+        }
+        strncpy(out_files[pos], fno->fname, C3M1_LUT_NAME_MAX - 1U);
+        out_files[pos][C3M1_LUT_NAME_MAX - 1U] = '\0';
     }
     f_closedir(dp);
-
-    /* Simple insertion sort for deterministic menu order */
-    for (uint8_t i = 1U; i < count; i++)
-    {
-        char key[C3M1_LUT_NAME_MAX];
-        memcpy(key, out_files[i], C3M1_LUT_NAME_MAX);
-        int16_t j = (int16_t)i - 1;
-        while (j >= 0 && lut_strcasecmp_ascii(out_files[j], key) > 0)
-        {
-            memcpy(out_files[j + 1], out_files[j], C3M1_LUT_NAME_MAX);
-            j--;
-        }
-        memcpy(out_files[j + 1], key, C3M1_LUT_NAME_MAX);
-    }
     return count;
 }
 
@@ -457,7 +450,7 @@ void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8_planar(
             b[i] = (uint8_t)((bv + (uint32_t)lb + 1UL) >> 1);
         }
     }
-    else
+    else if (strength_idx == 3U)
     {
         for (uint32_t i = 0UL; i < count; i++)
         {
@@ -467,6 +460,17 @@ void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8_planar(
             r[i] = (uint8_t)((rv * 3UL + (uint32_t)lr + 2UL) >> 2);
             g[i] = (uint8_t)((gv * 3UL + (uint32_t)lg + 2UL) >> 2);
             b[i] = (uint8_t)((bv * 3UL + (uint32_t)lb + 2UL) >> 2);
+        }
+    }
+    else
+    {
+        for (uint32_t i = 0UL; i < count; i++)
+        {
+            uint8_t lr, lg, lb;
+            lut_eval_core(lut, (uint32_t)r[i], (uint32_t)g[i], (uint32_t)b[i], &lr, &lg, &lb);
+            r[i] = lr;
+            g[i] = lg;
+            b[i] = lb;
         }
     }
 }
