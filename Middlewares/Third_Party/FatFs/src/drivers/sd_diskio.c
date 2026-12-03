@@ -101,18 +101,30 @@ DSTATUS SD_initialize(BYTE lun)
   */
 DSTATUS SD_status(BYTE lun)
 {
-  Stat = STA_NOINIT;
-
+  (void)lun;
   if (BSP_SD_IsDetected() != SD_PRESENT)
   {
-    return STA_NOINIT | STA_NODISK;
+    Stat = STA_NOINIT | STA_NODISK;
+    return Stat;
   }
 
-  if(BSP_SD_GetCardState() == MSD_OK)
+  /* Wait briefly for transient card-internal write busy instead of falsely flagging STA_NOINIT */
+  uint32_t t0 = HAL_GetTick();
+  while (BSP_SD_GetCardState() != MSD_OK)
   {
-    Stat &= ~STA_NOINIT;
+    if (BSP_SD_IsDetected() != SD_PRESENT)
+    {
+      Stat = STA_NOINIT | STA_NODISK;
+      return Stat;
+    }
+    if ((HAL_GetTick() - t0) >= 250U)
+    {
+      Stat = STA_NOINIT;
+      return Stat;
+    }
   }
-  
+
+  Stat &= ~STA_NOINIT;
   return Stat;
 }
 

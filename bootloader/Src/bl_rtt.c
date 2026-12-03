@@ -14,6 +14,8 @@
 #include "fatfs.h"
 #include <string.h>
 
+extern uint32_t bl_crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len);
+
 /* Bootloader-only rescue scratch (reclaimed by App on jump; 0 B persistent BL_RAM) */
 #define BL_SCRATCH_ATTR __attribute__((section(".bl_scratch"), aligned(4)))
 
@@ -401,7 +403,7 @@ uint8_t bl_rtt_cmd_get(const char *arg, const c3m1_rtt_xfer_hooks_t *hooks)
             ok = 0U;
             break;
         }
-        crc = c3m1_crc32_calc(crc, hooks->io_buf, br);
+        crc = bl_crc32_update(crc, hooks->io_buf, br);
         ok  = c3m1_rtt_write_blocking(hooks->io_buf, br, 1500U);
         rem -= br;
 
@@ -610,7 +612,7 @@ uint8_t bl_rtt_cmd_put(const char *args, const c3m1_rtt_xfer_hooks_t *hooks)
             break;
         }
 
-        crc       = c3m1_crc32_calc(crc, hooks->io_buf + buf_used, want);
+        crc       = bl_crc32_update(crc, hooks->io_buf + buf_used, want);
         buf_used += want;
         recvd    += want;
 
@@ -646,10 +648,20 @@ uint8_t bl_rtt_cmd_put(const char *args, const c3m1_rtt_xfer_hooks_t *hooks)
 
     if (ok && crc == exp_crc)
     {
-        (void)f_unlink(path);
+        /* Two-step .bak swap: preserve existing target file if f_rename(tmp -> path) fails */
+        char bak_path[96];
+        memcpy(bak_path, path, dlen);
+        memcpy(bak_path + dlen, "/_swd.bak", 10U);
+        (void)f_unlink(bak_path);
+        uint8_t had_orig = (f_rename(path, bak_path) == FR_OK) ? 1U : 0U;
+
         fr = f_rename(tmp_path, path);
         if (fr == FR_OK)
         {
+            if (had_orig)
+            {
+                (void)f_unlink(bak_path);
+            }
             str_w_t w;
             sw_init(&w, line, sizeof(line));
             sw_str(&w, "OK PUT CRC32=");
@@ -662,6 +674,10 @@ uint8_t bl_rtt_cmd_put(const char *args, const c3m1_rtt_xfer_hooks_t *hooks)
                                    sent_ok ? total_sz : 0UL, sent_ok ? total_sz : 1UL);
             }
             return (uint8_t)(sent_ok ? C3M1_RTT_XFER_OK : C3M1_RTT_XFER_ERR);
+        }
+        if (had_orig)
+        {
+            (void)f_rename(bak_path, path);
         }
         (void)f_unlink(tmp_path);
         c3m1_rtt_flush_rx();

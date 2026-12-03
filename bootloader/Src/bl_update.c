@@ -50,13 +50,14 @@ uint8_t bl_verify_app_in_flash(const c3m1_app_hdr_t **out_hdr)
     }
 
     /* Compute IEEE CRC-32 over App Flash with image_crc32 field at offset 0x210 treated as 0 */
+    extern uint32_t bl_crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len);
     const uint8_t *base   = (const uint8_t *)C3M1_FLASH_APP_BASE;
     const uint32_t crc_off = C3M1_APP_HDR_OFFSET + (uint32_t)offsetof(c3m1_app_hdr_t, image_crc32);
     const uint8_t  zeros[4] = { 0U, 0U, 0U, 0U };
     uint32_t crc = 0UL;
-    crc = c3m1_crc32_calc(crc, base, crc_off);
-    crc = c3m1_crc32_calc(crc, zeros, 4U);
-    crc = c3m1_crc32_calc(crc, base + crc_off + 4U, hdr->image_size - (crc_off + 4U));
+    crc = bl_crc32_update(crc, base, crc_off);
+    crc = bl_crc32_update(crc, zeros, 4U);
+    crc = bl_crc32_update(crc, base + crc_off + 4U, hdr->image_size - (crc_off + 4U));
 
     if (crc != hdr->image_crc32)
     {
@@ -115,7 +116,8 @@ bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
         st = BL_UPD_ERR_BAD_HDR;
         goto cleanup;
     }
-    if (c3m1_crc32_calc(0UL, (const uint8_t *)&pkg, sizeof(pkg) - 4U) != pkg.hdr_crc32)
+    extern uint32_t bl_crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len);
+    if (bl_crc32_update(0UL, (const uint8_t *)&pkg, sizeof(pkg) - 4U) != pkg.hdr_crc32)
     {
         st = BL_UPD_ERR_BAD_HDR;
         goto cleanup;
@@ -164,7 +166,7 @@ bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
             st = BL_UPD_ERR_READ;
             goto cleanup;
         }
-        raw_crc = c3m1_crc32_calc(raw_crc, s_bl_buf, chunk);
+        raw_crc = bl_crc32_update(raw_crc, s_bl_buf, chunk);
 
         if (off == 0UL)
         {
@@ -191,7 +193,7 @@ bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
             /* Zero image_crc32 slot in RAM copy to compute embedded C3AP CRC */
             memset(s_bl_buf + crc_off, 0, 4U);
         }
-        app_crc = c3m1_crc32_calc(app_crc, s_bl_buf, chunk);
+        app_crc = bl_crc32_update(app_crc, s_bl_buf, chunk);
 
         off += chunk;
         rem -= chunk;

@@ -69,8 +69,14 @@ void lcd_sleep_exit(void)
 
 void lcd_set_window(uint16_t sx, uint16_t sy, uint16_t width, uint16_t height)
 {
-    uint16_t ex = sx + width - 1;
-    uint16_t ey = sy + height - 1;
+    if (width == 0U || height == 0U || sx >= lcddev.width || sy >= lcddev.height)
+    {
+        return;
+    }
+    uint32_t ex32 = (uint32_t)sx + (uint32_t)width - 1UL;
+    uint32_t ey32 = (uint32_t)sy + (uint32_t)height - 1UL;
+    uint16_t ex   = (ex32 >= lcddev.width)  ? (uint16_t)(lcddev.width  - 1U) : (uint16_t)ex32;
+    uint16_t ey   = (ey32 >= lcddev.height) ? (uint16_t)(lcddev.height - 1U) : (uint16_t)ey32;
 
     lcd_wr_regno(lcddev.setxcmd);
     lcd_wr_data((uint8_t)(sx >> 8));
@@ -330,8 +336,10 @@ void lcd_fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint16_t color
 
 void lcd_draw_hline(uint16_t x, uint16_t y, uint16_t len, uint16_t color)
 {
-    if (len == 0 || x >= lcddev.width || y >= lcddev.height) return;
-    lcd_fill(x, y, x + len - 1, y, color);
+    if (len == 0U || x >= lcddev.width || y >= lcddev.height) return;
+    uint16_t max_len = (uint16_t)(lcddev.width - x);
+    if (len > max_len) len = max_len;
+    lcd_fill(x, y, (uint16_t)(x + len - 1U), y, color);
 }
 
 void lcd_draw_line(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2, uint16_t color)

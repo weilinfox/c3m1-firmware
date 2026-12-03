@@ -214,6 +214,9 @@ static void __attribute__((noreturn)) bl_jump_to_app(void)
     }
     (void)f_mount(NULL, "0:", 0);
     MX_SDIO_SD_DeInit();
+    ADC1->CR2 = 0UL;
+    ADC1->CR1 = 0UL;
+    RCC->APB2ENR &= ~RCC_APB2ENR_ADC1EN;
     HAL_RCC_DeInit();
 
     __disable_irq();

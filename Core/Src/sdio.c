@@ -507,12 +507,28 @@ void HAL_SD_MspDeInit(SD_HandleTypeDef *sdHandle)
     __HAL_RCC_DMA2_CLK_DISABLE();
     __HAL_RCC_SDIO_CLK_DISABLE();
 
-    /* Park SDIO pins in Analog mode (disconnect Schmitt triggers -> 0 uA leakage in sleep) */
+    /* Park SDIO pins in Analog mode (disconnect Schmitt triggers -> 0 uA leakage in sleep).
+     * When an SD card is present, drive PC12 (SD_CLK) LOW so the powered card's clock input never floats. */
     GPIO_InitTypeDef GPIO_InitStruct = {0};
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    GPIO_InitStruct.Pin  = SD_D0_Pin | GPIO_PIN_9 | GPIO_PIN_10 | GPIO_PIN_11 | SD_CLK_Pin;
+    GPIO_InitStruct.Pin  = SD_D0_Pin | GPIO_PIN_9 | GPIO_PIN_10 | GPIO_PIN_11;
+    if (!sd_card_is_present())
+    {
+      GPIO_InitStruct.Pin |= SD_CLK_Pin;
+    }
     HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    if (sd_card_is_present())
+    {
+      HAL_GPIO_WritePin(GPIOC, SD_CLK_Pin, GPIO_PIN_RESET);
+      GPIO_InitStruct.Pin   = SD_CLK_Pin;
+      GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
+      GPIO_InitStruct.Pull  = GPIO_NOPULL;
+      GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+      HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    }
+    GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
     GPIO_InitStruct.Pin  = SD_CMD_Pin;
     HAL_GPIO_Init(SD_CMD_GPIO_Port, &GPIO_InitStruct);
   }
