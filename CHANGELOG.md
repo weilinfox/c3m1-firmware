@@ -6,6 +6,30 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.3] - 2026-12-03
+
+See [docs/releases/v0.2.3.md](./docs/releases/v0.2.3.md) for detailed release notes.
+
+### Added
+- **4-language camera menu (`ENGLISH` / `简体中文` / `繁體中文` `zh-HK` / `日本語`) & 2-bit anti-aliased CJK renderer (`Core/Inc/c3m1_i18n.h`, `Core/Src/c3m1_i18n.c`, `Core/Inc/c3m1_ui_text.h`, `Core/Src/c3m1_ui_text.c`, `Core/Inc/c3m1_cjk_font.h`, `scripts/gen_cjk_font.py`)**:
+  - Localized all 7 menu pages, 45 menu items, option values, parameter ruler popups, confirmation/format dialogs, `CAMERA INFO`, and `SET DATE/TIME` UI with terminology traced to official Leica M11/Q3/SL3, Sony (CN/HK/JP), and Pentax K-3 manuals (using authentic Hong Kong Traditional Chinese `zh-HK` vocabulary and glyph forms);
+  - Added `CAMERA SETTINGS > LANGUAGE` (first item, self-named natively so users can always recover from any language, instant full-page redraw on toggle, persisted in `c3m1.cfg` schema v23);
+  - Built an App-resident deduplicated 2-bit anti-aliased `16×16` / `12×12` subset font (`426` 16px + `184` 12px glyphs, `35.5 KB` Flash, `0 B` `.bss`) rasterized from `Noto Sans CJK SC / HK / JP` Regular faces with explicit regional variant overrides and a zero-float, zero-heap UTF-8 renderer (strict overlong/surrogate validation & LCD edge clipping) — zero Bootloader ABI changes.
+- **`P / A / S / M` exposure modes with per-mode persisted settings, HUD badge & EXIF (`Core/Inc/c3m1_cfg.h`, `Core/Src/c3m1_cfg.c`, `Core/Src/main.c`, `Core/Src/menu.c`, `Core/Src/c3m1_dng.c`, `Core/Src/c3m1_jpeg.c`)**:
+  - Added `EXPOSURE MODE` (`P` / `A` / `S` / `M`, default **`A`** preserving full native shutter-dial `0..15` + `ASA` control): `P` locks 4-segment anti-flicker Program AE + Auto ISO and turns the top dial into a direct `±1/3 EV` exposure-compensation wheel with a `250 ms` EV toast; `S` locks manual shutter (`0..14`) + Auto ISO; `M` locks manual shutter + manual ISO (`100..1600`) with live `±EV` metering;
+  - Independently remembers per-mode `EV COMP`, `A`/`M` ISO, and `A`/`S`/`M` shutter speed in `c3m1.cfg`, displays a color-coded top-left `P/A/S/M` badge, and writes standard EXIF `ExposureProgram (0x8822)` to DNG and JPEG.
+- **Leica M11-style two-level menu & persistent `SHUTTER DIAL` (`MARKED` / `RELATIVE`) mode (`Core/Src/menu.c`, `Core/Src/main.c`, `Core/Src/c3m1_cfg.c`)**:
+  - Reorganized the flat menu into a 15-row Main Menu + 6 structured submenus (`HDR SETTINGS`, `ISO SETTINGS`, `LENS PROFILES`, `CAPTURE ASSISTANTS`, `CUSTOMIZE CONTROL`, `CAMERA SETTINGS`) with `ASA` short-press back / long-press exit-from-anywhere and refined camera terminology;
+  - Added `CUSTOMIZE CONTROL > SHUTTER DIAL` (`MARKED` follows physical dial silkscreen; `RELATIVE` steps `±1` as a command dial with cyan `S:`/`SA:` HUD indicator and remembered shutter position across menu, playback, clock, and sleep).
+- **Decoupled per-body `OPTICAL CENTER` (`CENTER X / Y`) calibration (`Core/Src/menu.c`, `Core/Src/c3m1_cfg.c`, `Core/Src/c3m1_dng.c`, `Core/Src/c3m1_jpeg.c`, `Core/Src/main.c`, `Core/Src/playback.c`)**:
+  - Added dual-axis `-64..+64` VGA px optical center calibration (`LENS PROFILES > OPTICAL CENTER`, preserved across `LENS PROFILE` switches) with fixed `m0 = 400 px` radial vignetting reference decoupled from optical center, applied consistently across DNG 1.4 `OpcodeList3`, SOOC JPEG, embedded thumbnails, 1X live view, and playback.
+
+### Changed
+- **Configuration schema `v23` (`64 B`, `Core/Inc/c3m1_cfg.h`, `Core/Src/c3m1_cfg.c`)**:
+  - Extended `c3m1.cfg` from `48 B` (`v19`) to `64 B` (`v23`) carrying `lens_cx_off`/`lens_cy_off` (`v20`), `shutter_dial`/`rel_dial_pos` (`v21`), `exp_mode`/`man_iso_idx`/`s_dial_pos`/`m_dial_pos`/`mode_ev_comp[4]` (`v22`), and `language` (`v23`), with automatic lossless migration from `v10–v22` (`40/44/48/52/60 B`).
+- **Documentation (`docs/ov7725_experiments*.md`, `README*.md`, `docs/architecture*.md`)**:
+  - Documented OV7725 optical IR-cut / NIR leakage and lens-swap color notes; updated EN/CN README and architecture docs for the 4-language menu, `P/A/S/M` exposure modes, two-level menu, `SHUTTER DIAL` relative mode, `OPTICAL CENTER`, and schema `v23`.
+
 ## [v0.2.2] - 2026-12-02
 
 See [docs/releases/v0.2.2.md](./docs/releases/v0.2.2.md) for detailed release notes.

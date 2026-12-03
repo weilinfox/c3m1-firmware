@@ -112,7 +112,7 @@ Because the board lacks an external 32.768 kHz RTC crystal and backup battery, t
   - **Rotate shutter dial**: Scroll menu items up/down (wraps across `15↔0` with scrollbar paging), toggle `NO / YES` in confirmation dialogs; continuous fast turning in the same direction on wide-range sliders (aperture, distortion, vignetting, optical center) automatically engages **5× acceleration** (slow turns preserve single-step precision).
   - **Press `KEYSHOT` (shutter)**: Cycles the highlighted setting (saved immediately to SD; unchanged dialog confirmations skip SD writes), enters a submenu (`>`), or confirms a sub-action.
   - **Short press `KEYISO (ASA)`**: Returns from a submenu back to the Main Menu (preserving cursor position) or exits from the Main Menu to live view; **long press `KEYISO (ASA)` ≥ 600 ms**: exits directly back to live view from any submenu level (waits for key release on exit to avoid accidental shots and resyncs/re-anchors the shutter dial).
-- **Version & Hash Footer**: Permanently displays the firmware version and Git short hash (appends `-dirty` if the working tree had uncommitted edits, e.g., `v0.2.2 (17975b4)`) alongside the config status (`READY` / `SAVED` / `SESSION` / `UNSAVED` / `CARD ERR` / `NO SD` / `LOW BAT`).
+- **Version & Hash Footer**: Permanently displays the firmware version and Git short hash (appends `-dirty` if the working tree had uncommitted edits, e.g., `v0.2.3 (bd0414c)`) alongside the config status (`READY` / `SAVED` / `SESSION` / `UNSAVED` / `CARD ERR` / `NO SD` / `LOW BAT`).
 
 ### Menu Structure & Items (Leica M11-Style Two-Level Layout)
 - **Main Menu (15 rows)**:

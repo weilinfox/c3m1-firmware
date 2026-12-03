@@ -6,6 +6,30 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.3] - 2026-12-03
+
+详细发布说明见 [docs/releases/v0.2.3_cn.md](./docs/releases/v0.2.3_cn.md)。
+
+### Added
+- **四语相机菜单（`ENGLISH` / `简体中文` / `繁體中文` `zh-HK` / `日本語`）与 2-bit 抗锯齿 CJK 渲染器（`Core/Inc/c3m1_i18n.h`、`Core/Src/c3m1_i18n.c`、`Core/Inc/c3m1_ui_text.h`、`Core/Src/c3m1_ui_text.c`、`Core/Inc/c3m1_cjk_font.h`、`scripts/gen_cjk_font.py`）**：
+  - 全量本地化 7 页两级菜单、45 个条目、选项值、参数标尺弹窗、确认/格式化弹窗、`CAMERA INFO` 与开机日期/时间界面，术语逐条溯源 Leica M11/Q3/SL3、Sony（中/港/日）与 Pentax K-3 官方手册（繁體中文采用正宗香港繁體 `zh-HK` 词库与字形）；
+  - 在 `CAMERA SETTINGS` 首项新增 `LANGUAGE`（母语自称便于任意语言下切回，切换后全页即时重绘，持久化写入 `c3m1.cfg` schema v23）；
+  - 通过 `scripts/gen_cjk_font.py` 从 `Noto Sans CJK SC / HK / JP` Regular 按需光栅化去重 2-bit 抗锯齿 `16×16` / `12×12` 子集字库（`426` 个 16px + `184` 个 12px 字形，占 `35.5 KB` App Flash、`0 B` `.bss`），搭配零浮点、零堆 UTF-8 渲染器（含 overlong/代理区拦截与屏幕边缘裁剪），零 Bootloader ABI 改动。
+- **`P / A / S / M` 曝光模式与分模式持久化设置、取景角标及 EXIF（`Core/Inc/c3m1_cfg.h`、`Core/Src/c3m1_cfg.c`、`Core/Src/main.c`、`Core/Src/menu.c`、`Core/Src/c3m1_dng.c`、`Core/Src/c3m1_jpeg.c`）**：
+  - 新增 `EXPOSURE MODE`（`P` / `A` / `S` / `M`，默认 **`A`** 100% 保持原机身快门波轮 `0..15` + `ASA` 自由操控）：`P` 锁定 4 段抗频闪程序自动曝光与自动 ISO，顶板波轮直接按 `±1/3 EV` 调节曝光补偿并弹出 `250 ms` 提示；`S` 锁定手动快门（`0..14`）+ 自动 ISO；`M` 锁定手动快门与手动 ISO（`100..1600`）并提供底栏实时 `±EV` 测光；
+  - 各模式独立持久化记忆 `EV COMP`、`A`/`M` ISO 与 `A`/`S`/`M` 快门档位，取景左上角常驻彩色 `P/A/S/M` 角标，并向 DNG 与 JPEG 写入标准 EXIF `ExposureProgram (0x8822)`。
+- **Leica M11 风格两级菜单与持久化 `SHUTTER DIAL`（`MARKED` / `RELATIVE`）模式（`Core/Src/menu.c`、`Core/Src/main.c`、`Core/Src/c3m1_cfg.c`）**：
+  - 将平铺菜单重构为 15 行一级主菜单 + 6 个二级子菜单（`HDR SETTINGS`、`ISO SETTINGS`、`LENS PROFILES`、`CAPTURE ASSISTANTS`、`CUSTOMIZE CONTROL`、`CAMERA SETTINGS`），支持 `ASA` 短按返上一级、长按跨层级一步退回取景，并全面润色菜单与提示文案；
+  - 新增 `CUSTOMIZE CONTROL > SHUTTER DIAL`（`MARKED` 遵循顶板快门丝印；`RELATIVE` 忽略丝印作 `±1` 相对命令拨盘，底栏 `S:`/`SA:` 亮青色并在菜单/回看/设时/休眠后保持记忆档位）。
+- **解耦式机身 `OPTICAL CENTER`（`CENTER X / Y`）光心校准（`Core/Src/menu.c`、`Core/Src/c3m1_cfg.c`、`Core/Src/c3m1_dng.c`、`Core/Src/c3m1_jpeg.c`、`Core/Src/main.c`、`Core/Src/playback.c`）**：
+  - 新增双轴 `-64..+64` VGA 像素光心偏移校准（`LENS PROFILES > OPTICAL CENTER`，切换 `LENS PROFILE` 时保留），暗角以固定基准半径 `m0 = 400 px` 与光心彻底解耦，同步生效于 DNG 1.4 `OpcodeList3`、直出 JPEG、缩略图、1X 取景与回看。
+
+### Changed
+- **配置文件升级至 `schema v23`（`64 B`，`Core/Inc/c3m1_cfg.h`、`Core/Src/c3m1_cfg.c`）**：
+  - `c3m1.cfg` 由 `48 B`（`v19`）扩展至 `64 B`（`v23`），依次纳入 `lens_cx_off`/`lens_cy_off`（`v20`）、`shutter_dial`/`rel_dial_pos`（`v21`）、`exp_mode`/`man_iso_idx`/`s_dial_pos`/`m_dial_pos`/`mode_ev_comp[4]`（`v22`）及 `language`（`v23`），全面兼容 `v10–v22`（`40/44/48/52/60 B`）旧配置自动无损迁移。
+- **文档更新（`docs/ov7725_experiments*.md`、`README*.md`、`docs/architecture*.md`）**：
+  - 补充 OV7725 红外截止/近红外泄漏与换镜头色彩实测笔记；同步更新中英文 README 与架构文档中的四语菜单、`P/A/S/M` 曝光模式、两级菜单、`SHUTTER DIAL` 相对模式、`OPTICAL CENTER` 与 `schema v23` 说明。
+
 ## [v0.2.2] - 2026-12-02
 
 详细发布说明见 [docs/releases/v0.2.2_cn.md](./docs/releases/v0.2.2_cn.md)。
