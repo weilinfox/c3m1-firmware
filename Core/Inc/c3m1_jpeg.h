@@ -187,6 +187,16 @@ void c3m1_ccm_from_wb(uint16_t wb_r_q8, uint16_t wb_b_q8, c3m1_ccm_q8_t *out);
 void c3m1_ccm_from_wb_iso(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t iso, c3m1_ccm_q8_t *out);
 
 /**
+ * @brief  Convert 12-bit linear camera RGB (post-BlackLevel) with pre-normalized WB gains and
+ *         precomputed CCM to calibrated 8-bit sRGB (includes chromaticity-preserving highlight rolloff).
+ */
+void c3m1_color_cam12_to_srgb8_norm(uint16_t r12, uint16_t g12, uint16_t b12,
+                                    uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
+                                    const c3m1_ccm_q8_t *ccm,
+                                    const uint8_t srgb_lut[256],
+                                    uint8_t *out_r, uint8_t *out_g, uint8_t *out_b);
+
+/**
  * @brief  Convert 12-bit linear camera RGB (post-BlackLevel) to calibrated 8-bit sRGB.
  *         Shared by DNG 160x120 embedded preview thumbnail and VGA JPEG encoder.
  */
@@ -194,6 +204,16 @@ void c3m1_color_cam12_to_srgb8(uint16_t r12, uint16_t g12, uint16_t b12,
                                uint16_t wb_r_q8, uint16_t wb_b_q8,
                                const uint8_t srgb_lut[256],
                                uint8_t *out_r, uint8_t *out_g, uint8_t *out_b);
+
+/**
+ * @brief  Convert merged linear HDR camera RGB into display sRGB 8-bit using a precomputed per-frame CCM.
+ */
+void c3m1_color_hdr_to_srgb8_ccm(uint16_t r16, uint16_t g16, uint16_t b16,
+                                 uint16_t wb_r_q8, uint16_t wb_b_q8,
+                                 uint32_t ref_white, uint32_t white_level,
+                                 const c3m1_ccm_q8_t *ccm,
+                                 const uint8_t srgb_lut[256],
+                                 uint8_t *out_r, uint8_t *out_g, uint8_t *out_b);
 
 /**
  * @brief  Convert merged linear HDR camera RGB into display sRGB 8-bit with hue-preserving

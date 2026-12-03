@@ -131,7 +131,6 @@ uint8_t c3m1_lut_load_file(const char *filename)
 {
     if (!lut_valid_filename(filename))
     {
-        c3m1_lut_unload();
         return 0U;
     }
 

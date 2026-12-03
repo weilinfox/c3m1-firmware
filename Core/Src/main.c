@@ -4045,6 +4045,7 @@ static uint8_t wait_vsync_state(uint8_t target, uint32_t timeout_ms)
         {
             __disable_irq();
             OV7725_WEN(0);
+            g_vsync_state = 0U;
             __enable_irq();
             return 0U;
         }
@@ -6134,15 +6135,15 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
     const uint32_t tf_bytes = (uint32_t)(3U * sizeof(FIL));
     uint32_t work_scratch_sz = 0UL;
     FIL *tf = NULL;
-    if (scratch == NULL || scratch_sz < (12U * C3M1_DNG_RAW_W + tf_bytes + 4UL))
+    if (scratch == NULL || scratch_sz < (12U * C3M1_DNG_RAW_W + tf_bytes + 8UL))
     {
         err = 4U;
     }
     else
     {
-        /* Place 3x FIL (1,776 B) at the 4-byte-aligned tail of scratch to save stack with 0 B .bss */
-        work_scratch_sz = (scratch_sz - tf_bytes) & ~3UL;
-        tf = (FIL *)(scratch + work_scratch_sz);
+        /* Place 3x FIL (1,776 B) at the 8-byte-aligned tail of scratch to save stack with 0 B .bss */
+        work_scratch_sz = (scratch_sz - tf_bytes) & ~7UL;
+        tf = (FIL *)(void *)(scratch + work_scratch_sz);
     }
 
     if (err == 0U && lock != NULL && lock->valid)
@@ -6282,11 +6283,13 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
     }
 
     /* 1. Write 2,048-byte 16-bit Linear HDR DNG 1.4 header (with base exposure EXIF + OpcodeList3) */
+    uint16_t hdr_iso = 100U;
     if (err == 0U)
     {
         UINT written = 0U;
         c3m1_dng_exif_t hdr_exif;
         camera_build_capture_exif(0UL, &hdr_exif);
+        hdr_iso = hdr_exif.iso;
         c3m1_dng_build_hdr_header(s_sd_io_buf, wl, bev_x100, g_wb_r_q8, g_wb_b_q8, &hdr_exif, lens);
         if (f_write(&file, s_sd_io_buf, C3M1_DNG_HEADER_SIZE, &written) != FR_OK ||
             written != C3M1_DNG_HEADER_SIZE)
@@ -6300,6 +6303,8 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
     const uint16_t hdr_io_cap = (uint16_t)sizeof(s_sd_io_buf); /* 4,096 B */
     if (err == 0U)
     {
+        c3m1_ccm_q8_t  hdr_ccm;
+        c3m1_ccm_from_wb_iso(g_wb_r_q8, g_wb_b_q8, hdr_iso, &hdr_ccm);
         const int8_t   cx_off    = (lens != NULL) ? c3m1_lens_clamp_ctr_off(lens->cx_off) : 0;
         const int8_t   cy_off    = (lens != NULL) ? c3m1_lens_clamp_ctr_off(lens->cy_off) : 0;
         const int16_t  vig_cx    = (int16_t)(320 + (int16_t)cx_off);
@@ -6406,9 +6411,9 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                     }
                     else
                     {
-                        c3m1_color_hdr_to_srgb8((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
-                                                g_wb_r_q8, g_wb_b_q8, ref_white, (uint32_t)wl,
-                                                s_srgb_lut, &sr, &sg, &sb);
+                        c3m1_color_hdr_to_srgb8_ccm((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
+                                                    g_wb_r_q8, g_wb_b_q8, ref_white, (uint32_t)wl,
+                                                    &hdr_ccm, s_srgb_lut, &sr, &sg, &sb);
                         if (c3m1_lut_is_active())
                         {
                             c3m1_lut_apply_rgb8(&sr, &sg, &sb, g_cfg.lut_strength);
@@ -6867,18 +6872,23 @@ static uint8_t __attribute__((optimize("O2"))) camera_take_aeb_photo(void)
 }
 
 /* ======================== JSR Super-Resolution Burst (+ Dark Frame) ======================== */
-static void jsr_latch_next_frame(uint32_t actual_lines)
+static uint8_t jsr_latch_next_frame(uint32_t actual_lines)
 {
     vsync_reset_idle();
 
     uint32_t frame_lines = (actual_lines > 490UL) ? (actual_lines + 50UL) : 510UL;
     uint32_t max_wait_ms = (frame_lines * 2000UL) / 22959UL + 600UL;
-    (void)wait_vsync_state(2U, max_wait_ms);
+    if (!wait_vsync_state(2U, max_wait_ms))
+    {
+        vsync_reset_idle();
+        return 0U;
+    }
 
     __disable_irq();
     OV7725_WEN(0);
     g_vsync_state = 2;
     __enable_irq();
+    return 1U;
 }
 
 /*
@@ -7082,7 +7092,11 @@ static uint8_t __attribute__((optimize("O2"))) camera_take_jsr_burst(void)
             }
             else
             {
-                jsr_latch_next_frame(locked_actual);
+                if (!jsr_latch_next_frame(locked_actual))
+                {
+                    err = C3M1_CAPTURE_SENSOR_TIMEOUT;
+                    break;
+                }
             }
             shots_fired++;
 

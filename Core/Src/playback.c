@@ -1681,40 +1681,14 @@ static inline __attribute__((always_inline)) void pb_color_cam12_to_srgb8_norm(
     const uint8_t srgb_lut[256],
     uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
-    int32_t rl = (int32_t)(((uint32_t)r12 * (uint32_t)wbr_n) >> 8);
-    int32_t gl = (int32_t)(((uint32_t)g12 * (uint32_t)wbg_n) >> 8);
-    int32_t bl = (int32_t)(((uint32_t)b12 * (uint32_t)wbb_n) >> 8);
-    if (rl > 4064) rl = 4064;
-    if (gl > 4064) gl = 4064;
-    if (bl > 4064) bl = 4064;
-
-    const int16_t *const m = ccm->m;
-    int32_t cr = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
-    int32_t cg = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
-    int32_t cb = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
-    *out_r = pb_lin12_to_srgb8(cr, srgb_lut);
-    *out_g = pb_lin12_to_srgb8(cg, srgb_lut);
-    *out_b = pb_lin12_to_srgb8(cb, srgb_lut);
-}
-
-static inline __attribute__((always_inline)) void pb_color_cam12_to_srgb8(
-    uint16_t r12, uint16_t g12, uint16_t b12,
-    uint16_t wb_r_q8, uint16_t wb_b_q8,
-    const uint8_t srgb_lut[256],
-    uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
-{
-    uint16_t wbr_n, wbg_n, wbb_n;
-    c3m1_ccm_q8_t ccm;
-    pb_norm_wb_q8(wb_r_q8, wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
-    c3m1_ccm_from_wb(wb_r_q8, wb_b_q8, &ccm);
-    pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, out_r, out_g, out_b);
+    c3m1_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, ccm, srgb_lut, out_r, out_g, out_b);
 }
 
 /* Inline B&W linear-light cam12 -> pre-tone sRGB8 (skips color CCM to avoid ~1.55x noise boost) */
 static inline __attribute__((always_inline)) uint8_t pb_color_bw_cam12_to_y8_norm(
     uint16_t r12, uint16_t g12, uint16_t b12,
     uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
-    uint8_t color_mode,
+    uint16_t wr, uint16_t wg, uint16_t wb,
     const uint8_t srgb_lut[256])
 {
     int32_t rl = (int32_t)(((uint32_t)r12 * (uint32_t)wbr_n) >> 8);
@@ -1724,21 +1698,8 @@ static inline __attribute__((always_inline)) uint8_t pb_color_bw_cam12_to_y8_nor
     if (gl > 4064) gl = 4064;
     if (bl > 4064) bl = 4064;
 
-    int32_t yl = (color_mode == 3U)
-                 ? ((168 * rl +  80 * gl +  8 * bl + 128) >> 8)
-                 : (( 64 * rl + 174 * gl + 18 * bl + 128) >> 8);
+    int32_t yl = ((int32_t)wr * rl + (int32_t)wg * gl + (int32_t)wb * bl + 128L) >> 8;
     return pb_lin12_to_srgb8(yl, srgb_lut);
-}
-
-static inline __attribute__((always_inline)) uint8_t pb_color_bw_cam12_to_y8(
-    uint16_t r12, uint16_t g12, uint16_t b12,
-    uint16_t wb_r_q8, uint16_t wb_b_q8,
-    uint8_t color_mode,
-    const uint8_t srgb_lut[256])
-{
-    uint16_t wbr_n, wbg_n, wbb_n;
-    pb_norm_wb_q8(wb_r_q8, wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
-    return pb_color_bw_cam12_to_y8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, color_mode, srgb_lut);
 }
 
 /* Fused YCbCr -> RGB666 + 2x2 Bayer dither using single-cycle Cortex-M3 USAT */
@@ -1850,15 +1811,15 @@ static void pb_nr_init_params(pb_nr_params_t *nr, uint16_t iso)
     if (lvl >= 64UL)
     {
         nr->has_luma_nr = 1U;
-        uint32_t sy    = 4UL + ((lvl * 28UL) >> 8); /* 11@400, 18@800, 25@1600, 32@3200 */
-        uint32_t sy_sh = (sy * 11UL) >> 3;          /* 1.375x wider in dark shadows (Y < -48) */
+        uint32_t sy    = 4UL + ((lvl * 14UL) >> 8); /* 7@400, 11@800, 14@1600, 18@3200 (matches c3m1_jpeg.c) */
+        uint32_t sy_sh = (sy * 5UL) >> 2;           /* 1.25x wider in dark shadows (Y < -48) */
         for (uint32_t d = 0UL; d < sy && d < 64UL; d++)
         {
-            nr->w_y_mid[d] = (uint8_t)((4UL * (sy - d) + (sy >> 1)) / sy);
+            nr->w_y_mid[d] = (uint8_t)((3UL * (sy - d) + (sy >> 1)) / sy);
         }
         for (uint32_t d = 0UL; d < sy_sh && d < 64UL; d++)
         {
-            nr->w_y_sh[d] = (uint8_t)((4UL * (sy_sh - d) + (sy_sh >> 1)) / sy_sh);
+            nr->w_y_sh[d] = (uint8_t)((3UL * (sy_sh - d) + (sy_sh >> 1)) / sy_sh);
         }
     }
 }
@@ -2665,6 +2626,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
 
     const uint8_t        bw_mode = info->color_mode;
     const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
+    uint16_t bw_wr, bw_wg, bw_wb;
+    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t ccm;
@@ -2720,8 +2683,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
                 }
                 else
                 {
-                    c3m1_color_hdr_to_srgb8(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
-                                            ref_white, (uint32_t)wl, srgb_lut, &r8, &g8, &b8);
+                    c3m1_color_hdr_to_srgb8_ccm(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
+                                                ref_white, (uint32_t)wl, &ccm, srgb_lut, &r8, &g8, &b8);
                 }
             }
             else
@@ -2736,7 +2699,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
                 uint16_t b12 = sub_bl12(b0, bl_b);
                 if (bw_tone != NULL)
                 {
-                    uint8_t y8 = pb_color_bw_cam12_to_y8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, bw_mode, srgb_lut);
+                    uint8_t y8 = pb_color_bw_cam12_to_y8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n,
+                                                              bw_wr, bw_wg, bw_wb, srgb_lut);
                     r8 = bw_tone[y8]; g8 = r8; b8 = r8;
                 }
                 else
@@ -2837,6 +2801,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
 
     const uint8_t        bw_mode = info->color_mode;
     const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
+    uint16_t bw_wr, bw_wg, bw_wb;
+    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t ccm;
@@ -2887,8 +2853,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
                 }
                 else
                 {
-                    c3m1_color_hdr_to_srgb8(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
-                                            ref_white, (uint32_t)wl, srgb_lut, &r8, &g8, &b8);
+                    c3m1_color_hdr_to_srgb8_ccm(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
+                                                ref_white, (uint32_t)wl, &ccm, srgb_lut, &r8, &g8, &b8);
                 }
             }
             else
@@ -2903,7 +2869,8 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
                 uint16_t b12 = sub_bl12(b0, bl_b);
                 if (bw_tone != NULL)
                 {
-                    uint8_t y8 = pb_color_bw_cam12_to_y8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, bw_mode, srgb_lut);
+                    uint8_t y8 = pb_color_bw_cam12_to_y8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n,
+                                                              bw_wr, bw_wg, bw_wb, srgb_lut);
                     r8 = bw_tone[y8]; g8 = r8; b8 = r8;
                 }
                 else
@@ -3008,6 +2975,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
 
     const uint8_t        bw_mode = info->color_mode;
     const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
+    uint16_t bw_wr, bw_wg, bw_wb;
+    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
 
     pb_zoom_nr_t znr;
     if (bw_tone != NULL)
@@ -3093,11 +3062,12 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     }
     const uint8_t raw_imp_thr = (is_8bit && nr_on) ? znr.nr.raw_imp_thr : 0U;
 
+    const uint8_t  is_hdr16  = (!is_8bit && info->has_bev && info->baseline_ev_x100 >= 0) ? 1U : 0U;
     uint16_t bl_g0 = info->bl4[0];
     uint16_t bl_r  = info->bl4[1];
     uint16_t bl_b  = info->bl4[2];
     uint16_t bl_g1 = info->bl4[3];
-    if (!is_8bit && info->white_level != 4095U && info->white_level > 0U)
+    if (!is_8bit && !is_hdr16 && info->white_level != 4095U && info->white_level > 0U)
     {
         bl_g0 = (uint16_t)(((uint32_t)bl_g0 * 4095UL) / info->white_level);
         bl_r  = (uint16_t)(((uint32_t)bl_r  * 4095UL) / info->white_level);
@@ -3115,7 +3085,6 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     const uint32_t vig_scale = info->vig_scale_q16;
     const int16_t  vig_cx    = info->vig_cx;
     const int16_t  vig_cy    = info->vig_cy;
-    const uint8_t  is_hdr16  = (!is_8bit && info->has_bev && info->baseline_ev_x100 >= 0) ? 1U : 0U;
     uint16_t       wl        = info->white_level;
     uint32_t       ref_white = 1UL;
     if (is_hdr16)
@@ -3306,7 +3275,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     if (bw_tone != NULL)
                     {
                         r8 = pb_color_bw_cam12_to_y8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                          wbr_n, wbg_n, wbb_n, bw_mode, srgb_lut);
+                                                          wbr_n, wbg_n, wbb_n, bw_wr, bw_wg, bw_wb, srgb_lut);
                         g8 = r8;
                         b8 = r8;
                     }
@@ -3353,6 +3322,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                             r16 = ((uint32_t)rd16(rp, lx  * 2UL) + rd16(rn, lx  * 2UL) + 1UL) >> 1;
                         }
                     }
+                    uint16_t bl_g_site = (((sy & 1) == (sx & 1)) ? (((sy & 1) == 0) ? bl_g0 : bl_g1) : bl_g_avg);
+                    r16 = (r16 > bl_r)      ? (r16 - bl_r)      : 0UL;
+                    g16 = (g16 > bl_g_site) ? (g16 - bl_g_site) : 0UL;
+                    b16 = (b16 > bl_b)      ? (b16 - bl_b)      : 0UL;
                     if (gq8 > 257UL)
                     {
                         r16 = (r16 * gq8 + 128UL) >> 8; if (r16 > wl) r16 = wl;
@@ -3369,9 +3342,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     }
                     else
                     {
-                        c3m1_color_hdr_to_srgb8((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
-                                                wb_r, wb_b, ref_white, (uint32_t)wl,
-                                                srgb_lut, &r8, &g8, &b8);
+                        c3m1_color_hdr_to_srgb8_ccm((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
+                                                    wb_r, wb_b, ref_white, (uint32_t)wl,
+                                                    &ccm, srgb_lut, &r8, &g8, &b8);
                     }
                 }
                 else
@@ -3436,7 +3409,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     if (bw_tone != NULL)
                     {
                         r8 = pb_color_bw_cam12_to_y8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                          wbr_n, wbg_n, wbb_n, bw_mode, srgb_lut);
+                                                          wbr_n, wbg_n, wbb_n, bw_wr, bw_wg, bw_wb, srgb_lut);
                         g8 = r8;
                         b8 = r8;
                     }
@@ -3527,6 +3500,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
 
     const uint8_t        bw_mode = info->color_mode;
     const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
+    uint16_t bw_wr, bw_wg, bw_wb;
+    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
 
     pb_zoom_nr_t znr;
     if (bw_tone != NULL)
@@ -3577,11 +3552,12 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
     }
     const uint8_t raw_imp_thr = use_despeckle ? znr.nr.raw_imp_thr : 0U;
 
+    const uint8_t is_hdr16 = (!is_8bit && info->has_bev && info->baseline_ev_x100 >= 0) ? 1U : 0U;
     uint16_t bl_g0 = info->bl4[0];
     uint16_t bl_r  = info->bl4[1];
     uint16_t bl_b  = info->bl4[2];
     uint16_t bl_g1 = info->bl4[3];
-    if (info->raw_bps == 16U && info->white_level != 4095U && info->white_level > 0U)
+    if (info->raw_bps == 16U && !is_hdr16 && info->white_level != 4095U && info->white_level > 0U)
     {
         bl_g0 = (uint16_t)(((uint32_t)bl_g0 * 4095UL) / info->white_level);
         bl_r  = (uint16_t)(((uint32_t)bl_r  * 4095UL) / info->white_level);
@@ -3719,7 +3695,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     if (bw_tone != NULL)
                     {
                         r8 = pb_color_bw_cam12_to_y8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                          wbr_n, wbg_n, wbb_n, bw_mode, srgb_lut);
+                                                          wbr_n, wbg_n, wbb_n, bw_wr, bw_wg, bw_wb, srgb_lut);
                         if (nr_on)
                         {
                             znr.tmp_y0[dx] = (int8_t)((int32_t)r8 - 128);
@@ -3797,7 +3773,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     if (bw_tone != NULL)
                     {
                         r8 = pb_color_bw_cam12_to_y8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                          wbr_n, wbg_n, wbb_n, bw_mode, srgb_lut);
+                                                          wbr_n, wbg_n, wbb_n, bw_wr, bw_wg, bw_wb, srgb_lut);
                         if (nr_on)
                         {
                             znr.tmp_y0[dx] = (int8_t)((int32_t)r8 - 128);
@@ -3827,7 +3803,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 }
             }
         }
-        else if (info->has_bev && info->baseline_ev_x100 >= 0)
+        else if (is_hdr16)
         {
             /* Full 16-bit precision path for merged 12/14/16-bit HDR DNG (no 12-bit shadow squash) */
             uint16_t wl        = info->white_level;
@@ -3887,6 +3863,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                                (uint32_t)rd16(rn, (uint32_t)x  * 2UL) + 1UL) >> 1;
                     }
                 }
+                uint16_t bl_g_site = (((sy & 1) == (int32_t)(x & 1U)) ? (((sy & 1) == 0) ? bl_g0 : bl_g1) : bl_g_avg);
+                r16 = (r16 > bl_r)      ? (r16 - bl_r)      : 0UL;
+                g16 = (g16 > bl_g_site) ? (g16 - bl_g_site) : 0UL;
+                b16 = (b16 > bl_b)      ? (b16 - bl_b)      : 0UL;
                 if (vig_scale != 0UL)
                 {
                     uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
@@ -3912,9 +3892,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 }
                 else
                 {
-                    c3m1_color_hdr_to_srgb8((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
-                                            wb_r, wb_b, ref_white, (uint32_t)wl,
-                                            srgb_lut, &r8, &g8, &b8);
+                    c3m1_color_hdr_to_srgb8_ccm((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
+                                                wb_r, wb_b, ref_white, (uint32_t)wl,
+                                                &ccm, srgb_lut, &r8, &g8, &b8);
                     if (nr_on)
                     {
                         out[0] = r8;
@@ -4001,7 +3981,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 if (bw_tone != NULL)
                 {
                     r8 = pb_color_bw_cam12_to_y8_norm((uint16_t)rc12, (uint16_t)gc12, (uint16_t)bc12,
-                                                      wbr_n, wbg_n, wbb_n, bw_mode, srgb_lut);
+                                                      wbr_n, wbg_n, wbb_n, bw_wr, bw_wg, bw_wb, srgb_lut);
                     if (nr_on)
                     {
                         znr.tmp_y0[dx] = (int8_t)((int32_t)r8 - 128);
@@ -4202,9 +4182,14 @@ static uint32_t jpg_fatfs_read(void *user_ctx, uint8_t *dst, uint32_t max_len)
 
 static inline __attribute__((always_inline)) uint16_t rgb565_avg4(uint16_t a, uint16_t b, uint16_t c, uint16_t d)
 {
-    uint32_t r = ((a >> 11) + (b >> 11) + (c >> 11) + (d >> 11) + 2U) >> 2;
-    uint32_t g = (((a >> 5) & 63U) + ((b >> 5) & 63U) + ((c >> 5) & 63U) + ((d >> 5) & 63U) + 2U) >> 2;
+    uint32_t r  = ((a >> 11) + (b >> 11) + (c >> 11) + (d >> 11) + 2U) >> 2;
+    uint32_t g  = (((a >> 5) & 63U) + ((b >> 5) & 63U) + ((c >> 5) & 63U) + ((d >> 5) & 63U) + 2U) >> 2;
     uint32_t bl = ((a & 31U) + (b & 31U) + (c & 31U) + (d & 31U) + 2U) >> 2;
+    /* Keep strictly neutral grayscale averages strictly neutral (prevent 6-bit G rounding to green/magenta) */
+    if (r == bl && (g + 1U >= (r << 1)) && (g <= (r << 1) + 1U))
+    {
+        g = r << 1;
+    }
     return (uint16_t)((r << 11) | (g << 5) | bl);
 }
 

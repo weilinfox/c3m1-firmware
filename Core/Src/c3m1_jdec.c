@@ -647,9 +647,9 @@ static void idct_islow(int16_t *blk)
 
 static inline int16_t clamp_dequant(int32_t v)
 {
-    /* Bound dequantized DCT coeff to [-16384, +16383] so LLM IDCT Pass 2 can never overflow int32_t */
-    if (v < -16384L) return (int16_t)-16384;
-    if (v >  16383L) return (int16_t) 16383;
+    /* Standard 8-bit JPEG dequantized DCT coeff stays within [-2040, +2040] (Pass 1 also clamps ws to [-32768, +32767]) */
+    if (v < -2040L) return (int16_t)-2040;
+    if (v >  2040L) return (int16_t) 2040;
     return (int16_t)v;
 }
 
@@ -725,8 +725,9 @@ static void mcu_to_rgb565(c3m1_jdec_t *jd)
         const int16_t *yb = jd->blocks[0];
         for (uint8_t i = 0; i < 64U; i++)
         {
-            int32_t y = yb[i];
-            out[i] = rgb888_to_565(y, y, y);
+            /* Strictly neutral RGB565 (R5 == G6/2 == B5) to avoid ST7789 odd-G6 green/magenta cast */
+            uint32_t y5 = ((uint32_t)clamp_u8(yb[i]) * 249UL + 1014UL) >> 11;
+            out[i] = (uint16_t)(y5 * 0x0841UL);
         }
         return;
     }

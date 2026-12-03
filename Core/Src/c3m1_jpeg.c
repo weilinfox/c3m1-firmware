@@ -1317,6 +1317,16 @@ static inline __attribute__((always_inline)) void color_cam12_to_srgb8_norm(
     *out_b = lin12_to_srgb8(rgb[2], srgb_lut);
 }
 
+void __attribute__((optimize("O2"))) c3m1_color_cam12_to_srgb8_norm(
+    uint16_t r12, uint16_t g12, uint16_t b12,
+    uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
+    const c3m1_ccm_q8_t *ccm,
+    const uint8_t srgb_lut[256],
+    uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
+{
+    color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, ccm, srgb_lut, out_r, out_g, out_b);
+}
+
 void c3m1_color_cam12_to_srgb8(uint16_t r12, uint16_t g12, uint16_t b12,
                                uint16_t wb_r_q8, uint16_t wb_b_q8,
                                const uint8_t srgb_lut[256],
@@ -1329,13 +1339,14 @@ void c3m1_color_cam12_to_srgb8(uint16_t r12, uint16_t g12, uint16_t b12,
     color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, out_r, out_g, out_b);
 }
 
-void __attribute__((optimize("O2"))) c3m1_color_hdr_to_srgb8(uint16_t r16, uint16_t g16, uint16_t b16,
-                                                             uint16_t wb_r_q8, uint16_t wb_b_q8,
-                                                             uint32_t ref_white, uint32_t white_level,
-                                                             const uint8_t srgb_lut[256],
-                                                             uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
+void __attribute__((optimize("O2"))) c3m1_color_hdr_to_srgb8_ccm(uint16_t r16, uint16_t g16, uint16_t b16,
+                                                                 uint16_t wb_r_q8, uint16_t wb_b_q8,
+                                                                 uint32_t ref_white, uint32_t white_level,
+                                                                 const c3m1_ccm_q8_t *ccm,
+                                                                 const uint8_t srgb_lut[256],
+                                                                 uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
-    if (ref_white == 0UL || white_level == 0UL)
+    if (ref_white == 0UL || white_level == 0UL || ccm == NULL)
     {
         *out_r = 0U;
         *out_g = 0U;
@@ -1362,10 +1373,8 @@ void __attribute__((optimize("O2"))) c3m1_color_hdr_to_srgb8(uint16_t r16, uint1
     if (gl > wb_ceil) gl = wb_ceil;
     if (bl > wb_ceil) bl = wb_ceil;
 
-    c3m1_ccm_q8_t ccm;
-    c3m1_ccm_from_wb(wb_r_q8, wb_b_q8, &ccm);
     int32_t rgb[3];
-    c3m1_apply_ccm(rl, gl, bl, &ccm, rgb);
+    c3m1_apply_ccm(rl, gl, bl, ccm, rgb);
     for (uint8_t ch = 0U; ch < 3U; ch++)
     {
         if (rgb[ch] < 0)
@@ -1420,6 +1429,19 @@ void __attribute__((optimize("O2"))) c3m1_color_hdr_to_srgb8(uint16_t r16, uint1
     *out_r = lin12_to_srgb8(r12, srgb_lut);
     *out_g = lin12_to_srgb8(g12, srgb_lut);
     *out_b = lin12_to_srgb8(b12, srgb_lut);
+}
+
+void c3m1_color_hdr_to_srgb8(uint16_t r16, uint16_t g16, uint16_t b16,
+                             uint16_t wb_r_q8, uint16_t wb_b_q8,
+                             uint32_t ref_white, uint32_t white_level,
+                             const uint8_t srgb_lut[256],
+                             uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
+{
+    c3m1_ccm_q8_t ccm;
+    c3m1_ccm_from_wb(wb_r_q8, wb_b_q8, &ccm);
+    c3m1_color_hdr_to_srgb8_ccm(r16, g16, b16, wb_r_q8, wb_b_q8,
+                                ref_white, white_level, &ccm, srgb_lut,
+                                out_r, out_g, out_b);
 }
 
 /* ---------------- Filmic B&W Linear-Light Channel Mixing + S-Curve LUTs (.rodata, 0 B RAM) ---------------- */
