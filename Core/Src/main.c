@@ -19,6 +19,7 @@
 #include "c3m1_jpeg.h"
 #include "c3m1_log.h"
 #include "c3m1_lut.h"
+#include "c3m1_opt_rx.h"
 #include "c3m1_rtt.h"
 #include "c3m1_trng_qr.h"
 #include "fatfs.h"
@@ -9815,6 +9816,696 @@ static void fw_upd_draw_msg_box(const char *title, const char *line1, const char
     }
 }
 
+/* ======================== Optical Firmware / LUT Receiver (C3OPT v1) ======================== */
+
+#define OPT_RX_ST_DATA_OFF      0UL
+#define OPT_RX_ST_PAR_OFF       8192UL  /* 4 * 512 B Cauchy parity cache */
+#define OPT_RX_THUMB_OFF        10240UL /* 19,200 B time-shared: Pass-1 thumb / Pass-2 buckets+RGB */
+#define OPT_RX_ROW0_OFF         29440UL /* 644 B even Bayer row */
+#define OPT_RX_ROW1_OFF         30084UL /* 644 B odd Bayer row */
+#define OPT_RX_RAW_OFF          30728UL /* 612 B unpacked frame bytes (total 31,340 <= 32,200 B) */
+#define OPT_RX_SCRATCH_MIN      31340UL
+#define OPT_RX_FW_TMP_PATH      "0:CAYE_FW/c3m1_app.tmp"
+#define OPT_RX_LUT_TMP_PATH     "0:LUTS/opt_rx.tmp"
+
+typedef struct
+{
+    uint8_t  active;
+    uint8_t  flags;
+    uint8_t  session_id;
+    uint32_t file_size;
+    uint16_t total_blocks;
+    uint16_t num_stripes;
+    uint16_t done_blocks;
+    uint16_t done_stripes;
+    uint16_t cur_stripe;
+    uint8_t  cur_k;
+    uint16_t cur_data_mask;
+    uint8_t  cur_par_cnt;
+    uint8_t  cur_par_mask;
+    uint8_t  cur_par_pidx[4];
+    uint32_t total_rs_fixed;
+    uint8_t  stripe_done[C3OPT_MAX_STRIPES];
+    uint16_t block_have[C3OPT_MAX_STRIPES];
+    uint8_t  file_open;
+} opt_rx_state_t;
+
+static uint8_t opt_popcount16(uint16_t v)
+{
+    uint8_t c = 0U;
+    while (v != 0U)
+    {
+        v &= (uint16_t)(v - 1U);
+        c++;
+    }
+    return c;
+}
+
+static inline void opt_darken_span_50(uint8_t *line_be, uint16_t x0, uint16_t x1)
+{
+    for (uint16_t x = x0; x <= x1; x++)
+    {
+        uint16_t px = (uint16_t)(((uint16_t)line_be[x * 2U] << 8) | line_be[x * 2U + 1U]);
+        px = (uint16_t)((px >> 1) & 0x7BEFU);
+        line_be[x * 2U]      = (uint8_t)(px >> 8);
+        line_be[x * 2U + 1U] = (uint8_t)(px & 0xFFU);
+    }
+}
+
+static inline void opt_blend_span_50(uint8_t *line_be, uint16_t x0, uint16_t x1, uint16_t col)
+{
+    uint16_t hc = (uint16_t)((col >> 1) & 0x7BEFU);
+    for (uint16_t x = x0; x <= x1; x++)
+    {
+        uint16_t px = (uint16_t)(((uint16_t)line_be[x * 2U] << 8) | line_be[x * 2U + 1U]);
+        px = (uint16_t)(((px >> 1) & 0x7BEFU) + hc);
+        line_be[x * 2U]      = (uint8_t)(px >> 8);
+        line_be[x * 2U + 1U] = (uint8_t)(px & 0xFFU);
+    }
+}
+
+static inline void opt_put_px(uint8_t *line_be, uint16_t x, uint16_t col)
+{
+    if (x < 320U)
+    {
+        line_be[x * 2U]      = (uint8_t)(col >> 8);
+        line_be[x * 2U + 1U] = (uint8_t)(col & 0xFFU);
+    }
+}
+
+static void opt_overlay_text_row(uint8_t *line_be, uint16_t x0, uint8_t gr, const char *txt, uint16_t col)
+{
+    if (gr >= 12U || txt == NULL) return;
+    uint8_t hi = (uint8_t)(col >> 8);
+    uint8_t lo = (uint8_t)(col & 0xFFU);
+    uint16_t x = x0;
+    while (*txt != '\0' && (x + 6U) <= 320U)
+    {
+        const uint8_t *g = lcd_get_font12(*txt++);
+        uint8_t mask = (gr < 8U) ? (uint8_t)(0x80U >> gr) : (uint8_t)(0x80U >> (gr - 8U));
+        uint8_t off  = (gr < 8U) ? 0U : 1U;
+        for (uint8_t cx = 0U; cx < 6U; cx++)
+        {
+            if (g[cx * 2U + off] & mask)
+            {
+                uint16_t px = (uint16_t)(x + cx);
+                line_be[px * 2U]      = hi;
+                line_be[px * 2U + 1U] = lo;
+            }
+        }
+        x += 6U;
+    }
+}
+
+static void opt_rx_flush_partial_stripe(opt_rx_state_t *st, const uint8_t *st_data)
+{
+    if (!st->file_open || st->cur_stripe >= st->num_stripes || st->stripe_done[st->cur_stripe])
+    {
+        return;
+    }
+    uint16_t new_mask = (uint16_t)(st->cur_data_mask & (uint16_t)~st->block_have[st->cur_stripe]);
+    if (new_mask == 0U)
+    {
+        return;
+    }
+    for (uint8_t d = 0U; d < st->cur_k; d++)
+    {
+        if (new_mask & (uint16_t)(1U << d))
+        {
+            uint32_t ofs = ((uint32_t)st->cur_stripe * C3OPT_STRIPE_MAX_K + d) * C3OPT_BLOCK_BYTES;
+            uint32_t wr_len = C3OPT_BLOCK_BYTES;
+            if (ofs < st->file_size)
+            {
+                if (ofs + wr_len > st->file_size) wr_len = st->file_size - ofs;
+                UINT bw = 0U;
+                if (f_lseek(&file, ofs) == FR_OK &&
+                    f_write(&file, &st_data[(uint32_t)d * C3OPT_BLOCK_BYTES], wr_len, &bw) == FR_OK &&
+                    bw == wr_len)
+                {
+                    st->block_have[st->cur_stripe] |= (uint16_t)(1U << d);
+                }
+            }
+        }
+    }
+}
+
+static uint8_t opt_rx_load_stripe(opt_rx_state_t *st, uint16_t stripe_idx, uint8_t k_cur, uint8_t *st_data)
+{
+    st->cur_stripe    = stripe_idx;
+    st->cur_k         = k_cur;
+    st->cur_data_mask = st->block_have[stripe_idx];
+    st->cur_par_cnt   = 0U;
+    st->cur_par_mask  = 0U;
+
+    if (st->cur_data_mask == 0U || !st->file_open)
+    {
+        return 1U;
+    }
+    for (uint8_t d = 0U; d < k_cur; d++)
+    {
+        if (st->cur_data_mask & (uint16_t)(1U << d))
+        {
+            uint32_t ofs = ((uint32_t)stripe_idx * C3OPT_STRIPE_MAX_K + d) * C3OPT_BLOCK_BYTES;
+            uint32_t rd_len = C3OPT_BLOCK_BYTES;
+            uint8_t *dst = &st_data[(uint32_t)d * C3OPT_BLOCK_BYTES];
+            memset(dst, 0, C3OPT_BLOCK_BYTES);
+            if (ofs < st->file_size)
+            {
+                if (ofs + rd_len > st->file_size) rd_len = st->file_size - ofs;
+                UINT br = 0U;
+                if (f_lseek(&file, ofs) != FR_OK || f_read(&file, dst, rd_len, &br) != FR_OK || br != rd_len)
+                {
+                    st->cur_data_mask &= (uint16_t)~(1U << d);
+                    st->block_have[stripe_idx] &= (uint16_t)~(1U << d);
+                }
+            }
+        }
+    }
+    return 1U;
+}
+
+/* Process one CRC-verified C3OPT frame; returns 1 when entire file is complete! */
+static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
+                                   uint8_t *st_data, uint8_t *st_par)
+{
+    st->total_rs_fixed += fr->rs_fixed;
+
+    if (!st->active || st->session_id != fr->session_id || st->file_size != fr->file_size)
+    {
+        if (st->file_open)
+        {
+            f_close(&file);
+            st->file_open = 0U;
+        }
+        memset(st, 0, sizeof(*st));
+        st->active       = 1U;
+        st->flags        = fr->flags;
+        st->session_id   = fr->session_id;
+        st->file_size    = fr->file_size;
+        st->total_blocks = (uint16_t)((fr->file_size + C3OPT_BLOCK_BYTES - 1UL) / C3OPT_BLOCK_BYTES);
+        st->num_stripes  = (uint16_t)((st->total_blocks + C3OPT_STRIPE_MAX_K - 1U) / C3OPT_STRIPE_MAX_K);
+        st->cur_stripe   = 0xFFFFU;
+        if (st->num_stripes == 0U || st->num_stripes > C3OPT_MAX_STRIPES)
+        {
+            st->active = 0U;
+            return 0U;
+        }
+        const char *tmp_path = ((fr->flags & 7U) == C3OPT_TYPE_LUT) ? OPT_RX_LUT_TMP_PATH : OPT_RX_FW_TMP_PATH;
+        (void)f_mkdir(((fr->flags & 7U) == C3OPT_TYPE_LUT) ? "0:LUTS" : "0:CAYE_FW");
+        if (f_open(&file, tmp_path, FA_CREATE_ALWAYS | FA_WRITE | FA_READ) != FR_OK)
+        {
+            st->active = 0U;
+            return 0U;
+        }
+        st->file_open = 1U;
+    }
+
+    if (fr->stripe_idx >= st->num_stripes || st->stripe_done[fr->stripe_idx])
+    {
+        return 0U;
+    }
+
+    if (fr->stripe_idx != st->cur_stripe)
+    {
+        opt_rx_flush_partial_stripe(st, st_data);
+        opt_rx_load_stripe(st, fr->stripe_idx, fr->k_cur, st_data);
+    }
+
+    if (fr->sym_idx < st->cur_k)
+    {
+        uint16_t bit = (uint16_t)(1U << fr->sym_idx);
+        if ((st->cur_data_mask & bit) == 0U)
+        {
+            memcpy(&st_data[(uint32_t)fr->sym_idx * C3OPT_BLOCK_BYTES], fr->payload, C3OPT_BLOCK_BYTES);
+            st->cur_data_mask |= bit;
+            st->done_blocks++;
+        }
+    }
+    else
+    {
+        uint8_t pidx = (uint8_t)(fr->sym_idx - st->cur_k);
+        if (pidx < C3OPT_STRIPE_MAX_M &&
+            (st->cur_par_mask & (uint8_t)(1U << pidx)) == 0U &&
+            st->cur_par_cnt < 4U)
+        {
+            memcpy(&st_par[(uint32_t)st->cur_par_cnt * C3OPT_BLOCK_BYTES], fr->payload, C3OPT_BLOCK_BYTES);
+            st->cur_par_pidx[st->cur_par_cnt++] = pidx;
+            st->cur_par_mask |= (uint8_t)(1U << pidx);
+        }
+    }
+
+    uint8_t have_d = opt_popcount16(st->cur_data_mask);
+    if ((uint8_t)(have_d + st->cur_par_cnt) >= st->cur_k)
+    {
+        uint8_t need_solve = (uint8_t)(st->cur_k - have_d);
+        if (need_solve == 0U ||
+            c3opt_cauchy_solve(st_data, st->cur_data_mask, st_par, st->cur_par_pidx, st->cur_par_cnt, st->cur_k))
+        {
+            uint32_t ofs    = (uint32_t)st->cur_stripe * C3OPT_STRIPE_MAX_K * C3OPT_BLOCK_BYTES;
+            uint32_t wr_len = (uint32_t)st->cur_k * C3OPT_BLOCK_BYTES;
+            if (ofs + wr_len > st->file_size) wr_len = st->file_size - ofs;
+            UINT bw = 0U;
+            if (f_lseek(&file, ofs) == FR_OK && f_write(&file, st_data, wr_len, &bw) == FR_OK && bw == wr_len)
+            {
+                st->done_blocks = (uint16_t)(st->done_blocks + need_solve);
+                st->cur_data_mask = (uint16_t)((1UL << st->cur_k) - 1UL);
+                st->block_have[st->cur_stripe]  = st->cur_data_mask;
+                st->stripe_done[st->cur_stripe] = 1U;
+                st->done_stripes++;
+                if (st->done_stripes >= st->num_stripes)
+                {
+                    return 1U;
+                }
+            }
+        }
+    }
+    return 0U;
+}
+
+/* Pass 1: Stream 320x240 live color viewfinder + 50% translucent top/bottom progress HUD + 160x120 luma thumb */
+static void __attribute__((optimize("O2"))) opt_rx_pass1_vf_and_thumb(
+    uint8_t *thumb, uint8_t *row_e, uint8_t *row_o,
+    const c3opt_corners_t *last_c, const opt_rx_state_t *st, uint8_t hz50,
+    uint16_t *out_hi_cnt, uint16_t *out_mid_cnt)
+{
+    char top_mid[24];
+    char bot_left[40];
+    uint16_t top_mid_col = CYAN;
+
+    if (st->active)
+    {
+        snprintf(top_mid, sizeof(top_mid), (last_c->valid != 0U) ? "LOCKED RX" : "HOLD STEADY");
+        top_mid_col = (last_c->valid != 0U) ? GREEN : YELLOW;
+    }
+    else
+    {
+        snprintf(top_mid, sizeof(top_mid), (last_c->valid != 0U) ? "LOCKED 4/4" : "ALIGN 4 CORNERS");
+        top_mid_col = (last_c->valid != 0U) ? GREEN : CYAN;
+    }
+
+    uint16_t pct    = 0U;
+    uint16_t fill_w = 0U;
+    if (st->active && st->total_blocks > 0U)
+    {
+        uint32_t db = (st->done_blocks > st->total_blocks) ? st->total_blocks : st->done_blocks;
+        pct    = (uint16_t)((db * 100UL) / st->total_blocks);
+        fill_w = (uint16_t)((db * 298UL) / st->total_blocks);
+        snprintf(bot_left, sizeof(bot_left), "%3u%% %3lu/%3luKB S%u/%u F:%lu",
+                 (unsigned int)pct,
+                 (unsigned long)((db * 512UL + 511UL) / 1024UL),
+                 (unsigned long)((st->file_size + 1023UL) / 1024UL),
+                 (unsigned int)st->done_stripes,
+                 (unsigned int)st->num_stripes,
+                 (unsigned long)st->total_rs_fixed);
+    }
+    else
+    {
+        snprintf(bot_left, sizeof(bot_left), "WAIT SIGNAL  SHOT:%s", hz50 ? "50HZ" : "60HZ");
+    }
+
+    int16_t cx_lcd[4], cy_lcd[4];
+    for (uint8_t q = 0U; q < 4U; q++)
+    {
+        cx_lcd[q] = (int16_t)(last_c->x_q4[q] >> 5);
+        cy_lcd[q] = (int16_t)(last_c->y_q4[q] >> 5);
+    }
+
+    uint16_t tacc[C3OPT_THUMB_W];
+    uint16_t hi_cnt  = 0U;
+    uint16_t mid_cnt = 0U;
+
+    lcd_set_window(0U, 0U, 320U, 240U);
+    lcd_write_ram_prepare();
+    fifo_prepare_read();
+
+    for (uint16_t vy = 0U; vy < 240U; vy++)
+    {
+        fifo_read_bytes(row_e, 644U);
+        fifo_read_bytes(row_o, 644U);
+
+        uint8_t *line = s_line_buf[vy & 1U];
+        uint8_t  odd_pair = (uint8_t)(vy & 1U);
+        uint8_t *trow = &thumb[(vy >> 1) * C3OPT_THUMB_W];
+
+        lcd_dma_wait(); /* Ensure previous DMA using this ping-pong slot finished */
+
+        for (uint16_t tx = 0U; tx < 160U; tx++)
+        {
+            uint16_t x0 = (uint16_t)(tx * 4U + 2U);
+            /* Pixel 0 (vx = 2*tx) */
+            uint8_t g0 = row_e[x0];
+            uint8_t r0 = row_e[x0 + 1U];
+            uint8_t b0 = row_o[x0];
+            uint8_t g1 = row_o[x0 + 1U];
+            uint8_t gm0 = (uint8_t)(((uint16_t)g0 + (uint16_t)g1) >> 1);
+            uint16_t rgb0 = (uint16_t)(((uint16_t)(r0 & 0xF8U) << 8) | ((uint16_t)(gm0 & 0xFCU) << 3) | (b0 >> 3));
+            uint16_t o0 = (uint16_t)(tx * 4U);
+            line[o0]      = (uint8_t)(rgb0 >> 8);
+            line[o0 + 1U] = (uint8_t)(rgb0 & 0xFFU);
+
+            /* Pixel 1 (vx = 2*tx + 1) */
+            uint8_t g2 = row_e[x0 + 2U];
+            uint8_t r1 = row_e[x0 + 3U];
+            uint8_t b1 = row_o[x0 + 2U];
+            uint8_t g3 = row_o[x0 + 3U];
+            uint8_t gm1 = (uint8_t)(((uint16_t)g2 + (uint16_t)g3) >> 1);
+            uint16_t rgb1 = (uint16_t)(((uint16_t)(r1 & 0xF8U) << 8) | ((uint16_t)(gm1 & 0xFCU) << 3) | (b1 >> 3));
+            line[o0 + 2U] = (uint8_t)(rgb1 >> 8);
+            line[o0 + 3U] = (uint8_t)(rgb1 & 0xFFU);
+
+            /* True Bayer luminance sum over 4x2 = 8 raw samples -> accumulate across 2 vy rows = 16 samples */
+            uint16_t s8 = (uint16_t)g0 + r0 + b0 + g1 + g2 + r1 + b1 + g3;
+            if (!odd_pair)
+            {
+                tacc[tx] = s8;
+            }
+            else
+            {
+                uint8_t lum = (uint8_t)((tacc[tx] + s8 + 8U) >> 4);
+                trow[tx] = lum;
+                if (lum > 235U) hi_cnt++;
+                if (lum > 180U) mid_cnt++;
+            }
+        }
+
+        /* Inline HUD overlays (zero flicker) */
+        if (vy < 20U)
+        {
+            opt_darken_span_50(line, 0U, 319U);
+            if (vy >= 4U && vy < 16U)
+            {
+                uint8_t gr = (uint8_t)(vy - 4U);
+                opt_overlay_text_row(line, 8U,   gr, "OPTICAL RX", YELLOW);
+                opt_overlay_text_row(line, 118U, gr, top_mid, top_mid_col);
+                opt_overlay_text_row(line, 286U, gr, hz50 ? "50HZ" : "60HZ", 0x9CD3U);
+            }
+        }
+        else if (vy >= 212U)
+        {
+            /* 28px bottom 50% translucent progress bar HUD */
+            opt_darken_span_50(line, 0U, 319U);
+            if (vy == 215U || vy == 223U)
+            {
+                for (uint16_t x = 10U; x <= 309U; x++) opt_put_px(line, x, CYAN);
+            }
+            else if (vy > 215U && vy < 223U)
+            {
+                opt_put_px(line, 10U, CYAN);
+                opt_put_px(line, 309U, CYAN);
+                if (fill_w > 0U)
+                {
+                    uint16_t fcol = (pct >= 100U) ? GREEN : CYAN;
+                    opt_blend_span_50(line, 11U, (uint16_t)(10U + fill_w), fcol);
+                }
+            }
+            else if (vy >= 226U && vy < 238U)
+            {
+                uint8_t gr = (uint8_t)(vy - 226U);
+                opt_overlay_text_row(line, 10U,  gr, bot_left, st->active ? YELLOW : 0x9CD3U);
+                opt_overlay_text_row(line, 262U, gr, "ASA:EXIT", CYAN);
+            }
+        }
+        else
+        {
+            /* Viewfinder framing brackets (28..291 x 28..203) */
+            if (vy == 28U || vy == 203U)
+            {
+                for (uint16_t x = 28U; x <= 42U; x++) opt_put_px(line, x, CYAN);
+                for (uint16_t x = 277U; x <= 291U; x++) opt_put_px(line, x, CYAN);
+            }
+            else if ((vy > 28U && vy <= 42U) || (vy >= 189U && vy < 203U))
+            {
+                opt_put_px(line, 28U, CYAN);
+                opt_put_px(line, 291U, CYAN);
+            }
+
+            /* Live GREEN corner lock crosshairs */
+            for (uint8_t q = 0U; q < 4U; q++)
+            {
+                if ((last_c->found_mask & (1U << q)) == 0U) continue;
+                int16_t dy = (int16_t)vy - cy_lcd[q];
+                if (dy == 0)
+                {
+                    for (int16_t dx = -4; dx <= 4; dx++)
+                    {
+                        int16_t xx = cx_lcd[q] + dx;
+                        if (xx >= 0 && xx < 320) opt_put_px(line, (uint16_t)xx, GREEN);
+                    }
+                }
+                else if (dy >= -4 && dy <= 4)
+                {
+                    if (cx_lcd[q] >= 0 && cx_lcd[q] < 320) opt_put_px(line, (uint16_t)cx_lcd[q], GREEN);
+                }
+            }
+        }
+
+        lcd_dma_send(line, 640U);
+    }
+    lcd_dma_wait();
+
+    if (out_hi_cnt != NULL)  *out_hi_cnt  = hi_cnt;
+    if (out_mid_cnt != NULL) *out_mid_cnt = mid_cnt;
+}
+
+/* Returns: 0 = cancelled/error, 1 = FW .c3fw saved to /CAYE_FW/c3m1_app.c3fw, 2 = LUT .c3f saved */
+static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+{
+    uint32_t scratch_sz = 0UL;
+    uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
+    if (scratch == NULL || scratch_sz < OPT_RX_SCRATCH_MIN)
+    {
+        return 0U;
+    }
+
+    /* Wait for opening long film-lever release */
+    uint32_t t0 = HAL_GetTick();
+    while (key_any_top_button_pressed() && (HAL_GetTick() - t0) < 600UL)
+    {
+        delay_ms(10);
+    }
+    key_init_state();
+
+    uint8_t *const st_data = scratch + OPT_RX_ST_DATA_OFF;
+    uint8_t *const st_par  = scratch + OPT_RX_ST_PAR_OFF;
+    uint8_t *const thumb   = scratch + OPT_RX_THUMB_OFF;
+    uint8_t *const row_e   = scratch + OPT_RX_ROW0_OFF;
+    uint8_t *const row_o   = scratch + OPT_RX_ROW1_OFF;
+    uint8_t *const raw_buf = scratch + OPT_RX_RAW_OFF;
+    c3opt_pass2_ws_t *const ws = (c3opt_pass2_ws_t *)(void *)(scratch + OPT_RX_THUMB_OFF);
+
+    opt_rx_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.cur_stripe = 0xFFFFU;
+
+    c3opt_corners_t corners;
+    memset(&corners, 0, sizeof(corners));
+    c3opt_frame_t rx_frame;
+
+    /* Lock shutter to 1/60s (383 lines) or 1/50s (459 lines) for flicker-free screen capture; auto-adjust gain */
+    uint8_t hz50       = (g_cfg.flicker_mode == 0U) ? 0U : 0U; /* Default 60Hz (LCD/OLED monitors & phones) */
+    uint8_t gain_idx   = 1U;
+    static const uint8_t s_opt_gains[7] = { 0x00U, 0x04U, 0x08U, 0x0CU, 0x10U, 0x18U, 0x30U };
+    ov7725_apply_exact_lines(hz50 ? 459UL : 383UL, s_opt_gains[gain_idx], NULL);
+    vsync_reset_idle();
+    (void)wait_vsync_state(2U, 300UL);
+
+    uint8_t  result    = 0U;
+    uint8_t  ae_div    = 0U;
+
+    while (1)
+    {
+        if (had_sd && !sd_card_is_present())
+        {
+            ctx->sd_removed_in_menu = 1U;
+            break;
+        }
+        if (c3m1_power_service_modal(last_act_tick))
+        {
+            ctx->woke_from_sleep = 1U;
+            break;
+        }
+
+        uint8_t evts = key_poll_events();
+        if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
+        {
+            *last_act_tick = HAL_GetTick();
+        }
+        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+        {
+            break;
+        }
+        if (evts & BTN_EVT_SHOT)
+        {
+            hz50 ^= 1U;
+            ov7725_apply_exact_lines(hz50 ? 459UL : 383UL, s_opt_gains[gain_idx], NULL);
+        }
+
+        /* Latch 1 fresh sensor frame into AL422B */
+        vsync_reset_idle();
+        if (!wait_vsync_state(2U, 250UL))
+        {
+            continue;
+        }
+
+        /* Pass 1: Full-screen live viewfinder + 50% translucent progress HUD + 160x120 luma thumb */
+        uint16_t hi_cnt = 0U, mid_cnt = 0U;
+        opt_rx_pass1_vf_and_thumb(thumb, row_e, row_o, &corners, &st, hz50, &hi_cnt, &mid_cnt);
+
+        /* Smooth screen exposure auto-gain (keeps white quiet border ~190..230 without clipping) */
+        if ((++ae_div & 1U) == 0U)
+        {
+            if (hi_cnt > 4500U && gain_idx > 0U)
+            {
+                gain_idx--;
+                ov7725_apply_exact_lines(hz50 ? 459UL : 383UL, s_opt_gains[gain_idx], NULL);
+            }
+            else if (mid_cnt < 1200U && gain_idx < 6U)
+            {
+                gain_idx++;
+                ov7725_apply_exact_lines(hz50 ? 459UL : 383UL, s_opt_gains[gain_idx], NULL);
+            }
+        }
+
+        /* Detect 4 corners -> Pass 2 streaming Bayer RGB sample -> RS(204,176) + Cauchy FEC */
+        if (c3opt_find_corners(thumb, &corners) && c3opt_build_pass2_buckets(&corners, ws))
+        {
+            fifo_prepare_read();
+            for (uint16_t y = 0U; y < 480U; y += 2U)
+            {
+                if (ws->head[y >> 1] == 0xFFFFU)
+                {
+                    fifo_skip_bytes(2UL * 644UL);
+                }
+                else
+                {
+                    fifo_read_bytes(row_e, 644U);
+                    fifo_read_bytes(row_o, 644U);
+                    c3opt_sample_bayer_pair(y, row_e, row_o, ws);
+                }
+            }
+
+            if (c3opt_decode_pass2(ws, raw_buf, &rx_frame))
+            {
+                *last_act_tick = HAL_GetTick();
+                if (opt_rx_ingest_frame(&st, &rx_frame, st_data, st_par))
+                {
+                    /* Entire file completed! Finalize temp file -> target path */
+                    f_close(&file);
+                    st.file_open = 0U;
+                    if ((st.flags & 7U) == C3OPT_TYPE_LUT)
+                    {
+                        /* Derive clean 8.3 LUT filename from C3F1 header name field (offset 8..23) */
+                        char dst_path[32] = "0:LUTS/OPTICAL.c3f";
+                        if (f_open(&file, OPT_RX_LUT_TMP_PATH, FA_READ) == FR_OK)
+                        {
+                            uint8_t hdr[32];
+                            UINT br = 0U;
+                            if (f_read(&file, hdr, sizeof(hdr), &br) == FR_OK && br == sizeof(hdr) &&
+                                hdr[0] == 'C' && hdr[1] == '3' && hdr[2] == 'F' && hdr[3] == '1')
+                            {
+                                char nm[9];
+                                uint8_t ni = 0U;
+                                for (uint8_t k = 0U; k < 16U && ni < 8U && hdr[8U + k] != 0U; k++)
+                                {
+                                    char ch = (char)hdr[8U + k];
+                                    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+                                    {
+                                        nm[ni++] = ch;
+                                    }
+                                }
+                                if (ni > 0U)
+                                {
+                                    nm[ni] = '\0';
+                                    snprintf(dst_path, sizeof(dst_path), "0:LUTS/%s.c3f", nm);
+                                }
+                            }
+                            f_close(&file);
+                        }
+                        (void)f_unlink(dst_path);
+                        if (f_rename(OPT_RX_LUT_TMP_PATH, dst_path) == FR_OK)
+                        {
+                            fw_upd_draw_msg_box("OPTICAL RX OK!", "SAVED LUT TO:", dst_path, GREEN);
+                            delay_ms(1600);
+                            result = 2U;
+                        }
+                    }
+                    else
+                    {
+                        (void)f_unlink(C3M1_FW_SD_PATH);
+                        if (f_rename(OPT_RX_FW_TMP_PATH, C3M1_FW_SD_PATH) == FR_OK)
+                        {
+                            result = 1U;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    if (st.file_open)
+    {
+        f_close(&file);
+        st.file_open = 0U;
+        (void)f_unlink(((st.flags & 7U) == C3OPT_TYPE_LUT) ? OPT_RX_LUT_TMP_PATH : OPT_RX_FW_TMP_PATH);
+    }
+
+    /* Restore normal preview exposure and refreeze AL422B FIFO for menu */
+    raw_apply_preview_exposure(1U);
+    __disable_irq();
+    OV7725_WEN(0);
+    g_vsync_state = 2;
+    __enable_irq();
+
+    if (!ctx->woke_from_sleep)
+    {
+        uint32_t tr = HAL_GetTick();
+        while (key_any_top_button_pressed() && (HAL_GetTick() - tr) < 500UL)
+        {
+            delay_ms(10);
+        }
+        key_init_state();
+    }
+    *last_act_tick = HAL_GetTick();
+    return result;
+}
+
+static uint8_t fw_upd_wait_or_optical(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+{
+    /* Wait on NO FILE / INVALID FILE screen: ASA/SHOT returns 0, long film lever opens Optical RX! */
+    *last_act_tick = HAL_GetTick();
+    for (;;)
+    {
+        if (had_sd && !sd_card_is_present())
+        {
+            ctx->sd_removed_in_menu = 1U;
+            return 0U;
+        }
+        if (c3m1_power_service_modal(last_act_tick))
+        {
+            ctx->woke_from_sleep = 1U;
+            return 0U;
+        }
+        uint8_t evts = key_poll_events();
+        if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
+        {
+            *last_act_tick = HAL_GetTick();
+        }
+        if (evts & BTN_EVT_FILM_LONG)
+        {
+            uint8_t rx = opt_rx_run_modal(ctx, had_sd, last_act_tick);
+            if (rx == 1U) return 1U; /* New .c3fw received -> reload confirmation screen */
+            return 0U;
+        }
+        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG | BTN_EVT_SHOT))
+        {
+            return 0U;
+        }
+        delay_ms(10);
+    }
+}
+
 static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
 {
     uint32_t t0 = HAL_GetTick();
@@ -9832,6 +10523,7 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
         return;
     }
 
+reload_pkg:
     g_bat_mv = adc_battery_get_mv();
     if (g_bat_mv >= BAT_PRESENT_MIN_MV && g_bat_mv < C3M1_FW_MIN_BAT_MV)
     {
@@ -9848,8 +10540,14 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
     if (fr != FR_OK)
     {
         fw_upd_draw_msg_box("NO UPDATE FILE", "PUT PACKAGE AT:", "/CAYE_FW/c3m1_app.c3fw", ORANGE);
-        delay_ms(1600);
-        *last_act_tick = HAL_GetTick();
+        lcd_fill(0U, 218U, 319U, 239U, BLACK);
+        lcd_draw_hline(0U, 218U, 320U, 0x4208U);
+        g_back_color = BLACK;
+        lcd_show_string(24U, 223U, 280U, 12U, 12U, "[HOLD LEVER] OPTICAL RX   [ASA] BACK", CYAN);
+        if (fw_upd_wait_or_optical(ctx, had_sd, last_act_tick))
+        {
+            goto reload_pkg;
+        }
         return;
     }
 
@@ -9883,8 +10581,14 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
     if (!hdr_ok)
     {
         fw_upd_draw_msg_box("INVALID FW FILE", err_sub, "RE-DOWNLOAD & COPY AGAIN", RED);
-        delay_ms(1700);
-        *last_act_tick = HAL_GetTick();
+        lcd_fill(0U, 218U, 319U, 239U, BLACK);
+        lcd_draw_hline(0U, 218U, 320U, 0x4208U);
+        g_back_color = BLACK;
+        lcd_show_string(24U, 223U, 280U, 12U, 12U, "[HOLD LEVER] OPTICAL RX   [ASA] BACK", CYAN);
+        if (fw_upd_wait_or_optical(ctx, had_sd, last_act_tick))
+        {
+            goto reload_pkg;
+        }
         return;
     }
 
@@ -9951,6 +10655,15 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
         if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
         {
             return;
+        }
+        if (evts & BTN_EVT_FILM_LONG)
+        {
+            (void)opt_rx_run_modal(ctx, had_sd, last_act_tick);
+            if (ctx->sd_removed_in_menu || ctx->woke_from_sleep)
+            {
+                return;
+            }
+            goto reload_pkg;
         }
         if (evts & BTN_EVT_SHOT)
         {

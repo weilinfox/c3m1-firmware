@@ -158,7 +158,7 @@
 | **`CAMERA SETTINGS > ANTI-FLICKER`** | `50HZ` / `60HZ` / `OFF`（默认 `50HZ`） | 地区工频抗频闪折点（`50HZ: 1/100↔1/50`，`60HZ: 1/120↔1/60`，`OFF` 无阶梯） |
 | **`CAMERA SETTINGS > COUNTER FORMAT`** | `STOCK` / `WEAR-LVL`（自动识别 Flash 格式） | 内部 Flash `0x08070000` 快门计数页存储格式切换（`<3.25V` 保护）：**`STOCK`** 原厂单槽格式（100% 兼容原厂固件）；**`WEAR-LVL`** 1,022 槽顺序追加磨损均衡（寿命 > 1,000 万次，随时可无损切回 `STOCK`） |
 | **`CAMERA SETTINGS > SWD PC LINK`** | `>` | 进入独立 **ST-Link SWD RTT 电脑直连界面**（按 **`ASA`** 随时退出；开机联机务必**仅接 3 线 `SWDIO/SWCLK/GND`、断开 `3.3V` 红线**）：以 1 ms 延迟响应 `scripts/c3m1_swd.py`（实测 DNG 拉取约 `75.9 KB/s`，详见 [BUILD.md §5](./BUILD_cn.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)） |
-| **`CAMERA SETTINGS > FIRMWARE UPDATE`** | `>` | **SD 卡免拆机固件升级**（`/CAYE_FW/c3m1_app.c3fw`）：校验电池（`>= 3.45V`）与 `C3FW` 包头后软复位交由 Bootloader 完成校验刷写（绝不触碰 `0x08070000` 快门数；开机按住 `4X` 可进物理救砖模式） |
+| **`CAMERA SETTINGS > FIRMWARE UPDATE`** | `>` | **SD 卡免拆机固件升级**（`/CAYE_FW/c3m1_app.c3fw`）：校验电池（`>= 3.45V`）与 `C3FW` 包头后软复位交由 Bootloader 完成校验刷写（绝不触碰 `0x08070000` 快门数；开机按住 `4X` 可进物理救砖模式；**在此界面长拉过片拨杆 `≥ 600 ms` 可进入光学接收模式**，直接对准 [`tools/c3m1_optical_tx.html`](./tools/c3m1_optical_tx.html) 无线光传 `.c3fw` 固件或 `.c3f` 滤镜） |
 | **`CAMERA SETTINGS > FORMAT SD`** | `>`（`NO / YES` 二次确认） | 机内格式化 SD 卡（自动按容量选 FAT32/exFAT，`<3.25V` 禁格，完成后自动重建 `/CAYE_CAM` 与配置） |
 | **`CAMERA SETTINGS > CAMERA INFO`** | `>` | 查看文件系统类型、`SD BUS` 速率与回退状态、SD 总容量/剩余容量、快门计数及格式（`STOCK` / `WL N`）、电池电压/百分比、配置路径、App 固件版本哈希及 Bootloader 版本/ABI *（隐藏入口：在此页长拉过片拨杆 `≥ 600 ms` 进入离线 CMOS 256 位随机密钥二维码生成器，详见下文）* |
 | **`CAMERA SETTINGS > DEBUG INFO`** | `OFF` / `ON`（默认 `OFF`） | 调试信息开关：在直方图正上方内联显示实时取景帧率、1 秒平均单帧耗时（`xxF  xxxms`）及快门计数（`SHT: xxxxx`） |

@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C3M1 Optical Firmware &amp; LUT Transmitter (C3OPT v1)</title>
+<style>
+  :root {
+    --bg: #050a12;
+    --navy: #002442;
+    --steel: #182852;
+    --cyan: #00ffff;
+    --yellow: #ffe000;
+    --dim: #9cb4cc;
+    --green: #00e676;
+    --red: #ff5252;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--dim);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    background: var(--navy);
+    border-bottom: 2px solid var(--cyan);
+    padding: 8px 16px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  header h1 {
+    margin: 0; font-size: 16px; color: var(--yellow); letter-spacing: 0.5px;
+  }
+  header .sub { font-size: 12px; color: var(--cyan); }
+  .controls {
+    background: #0a1424;
+    border-bottom: 1px solid #233856;
+    padding: 8px 16px;
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .btn, label.btn {
+    background: var(--steel); color: var(--yellow);
+    border: 1px solid var(--cyan);
+    padding: 5px 12px; border-radius: 4px;
+    cursor: pointer; font-family: inherit; font-size: 13px;
+    user-select: none;
+  }
+  .btn:hover { background: #233c76; }
+  .btn:disabled { opacity: 0.4; cursor: default; }
+  .btn.active { background: var(--cyan); color: #001828; font-weight: bold; }
+  input[type=file] { display: none; }
+  select, input[type=range] {
+    background: var(--navy); color: var(--cyan);
+    border: 1px solid #2b4c72; border-radius: 3px;
+    font-family: inherit; padding: 3px 6px;
+  }
+  .pill {
+    padding: 3px 8px; border-radius: 3px;
+    background: var(--navy); border: 1px solid #244060;
+    color: var(--cyan); font-size: 12px;
+  }
+  .pill b { color: var(--yellow); }
+  main {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 14px; position: relative; min-height: 0;
+  }
+  #dropHint {
+    border: 2px dashed var(--cyan); border-radius: 10px;
+    padding: 36px 48px; text-align: center;
+    background: rgba(0, 36, 66, 0.45);
+    max-width: 560px;
+  }
+  #dropHint h2 { color: var(--yellow); margin-top: 0; font-size: 18px; }
+  #dropHint p { line-height: 1.6; font-size: 13px; }
+  #stageWrap {
+    display: none; width: 100%; height: 100%;
+    align-items: center; justify-content: center;
+    flex-direction: column;
+  }
+  #txCanvas {
+    max-width: 100%; max-height: 100%;
+    background: #ffffff;
+    image-rendering: pixelated;
+    box-shadow: 0 0 28px rgba(0, 255, 255, 0.25);
+  }
+  footer {
+    background: #070f1c; border-top: 1px solid #233856;
+    padding: 6px 16px; font-size: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  body.fs header, body.fs .controls, body.fs footer { display: none; }
+  body.fs main { padding: 0; background: #000; }
+  #fsHud {
+    display: none; position: fixed; bottom: 8px; right: 12px;
+    background: rgba(0, 24, 48, 0.78); border: 1px solid var(--cyan);
+    color: var(--cyan); padding: 4px 10px; border-radius: 4px; font-size: 12px;
+  }
+  body.fs #fsHud { display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>C3M1 OPTICAL TRANSMITTER &mdash; C3OPT v1</h1>
+  <span class="sub">48&times;36 8-Color &bull; 3&times;RS(204,176) + Cauchy RS(K+M,K) &bull; 100% Offline</span>
+</header>
+
+<div class="controls">
+  <label class="btn" for="fileInput">Load .c3fw / .c3f</label>
+  <input id="fileInput" type="file" accept=".c3fw,.c3f,*/*">
+  <button id="btnPlay" class="btn" disabled>Start</button>
+  <button id="btnFs" class="btn" disabled>Fullscreen (F)</button>
+  <span class="pill">FPS: <b id="fpsVal">6</b>
+    <input id="fpsSlider" type="range" min="2" max="12" step="1" value="6" style="width:90px;vertical-align:middle">
+  </span>
+  <span class="pill">Temporal FEC (M):
+    <select id="fecSelect">
+      <option value="0">0 (None)</option>
+      <option value="2">2 (12.5%)</option>
+      <option value="4" selected>4 (25%, Rec)</option>
+      <option value="6">6 (37.5%)</option>
+      <option value="8">8 (50%)</option>
+    </select>
+  </span>
+  <span class="pill">Stripe:
+    <select id="stripeJump" disabled><option>--</option></select>
+  </span>
+  <span id="fileBadge" class="pill">No file loaded</span>
+</div>
+
+<main id="dropZone">
+  <div id="dropHint">
+    <h2>Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here</h2>
+    <p>
+      1. On C3M1: open <b>CAMERA SETTINGS &gt; FIRMWARE UPDATE</b>, then <b>long-pull the film lever (&ge; 600 ms)</b>.<br>
+      2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b>.<br>
+      3. Hold steady until the translucent progress bar hits <b>100%</b>. Dual-layer RS FEC automatically heals glare, noise, and dropped frames.
+    </p>
+  </div>
+  <div id="stageWrap">
+    <canvas id="txCanvas" width="1080" height="840"></canvas>
+  </div>
+</main>
+
+<footer>
+  <span id="statusLeft">Ready &mdash; load a firmware (.c3fw) or LUT (.c3f) package.</span>
+  <span id="statusRight">Esc exits Fullscreen &bull; Space toggles Play/Pause</span>
+</footer>
+<div id="fsHud"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ==================== C3OPT v1 Protocol Constants ==================== */
+  const C3OPT_MAGIC      = 0x4F33;
+  const GRID_COLS        = 48;
+  const GRID_ROWS        = 36;
+  const RS_N             = 204;
+  const RS_K             = 176;
+  const RS_PAR           = 28;
+  const RS_BLOCKS        = 3;
+  const PLAIN_BYTES      = 528;
+  const BLOCK_BYTES      = 512;
+  const STRIPE_MAX_K     = 16;
+  const FRAME_RAW_BYTES  = 612;
+  const COLORS_8 = [
+    '#000000', // 0: 000 Black
+    '#0000FF', // 1: 001 Blue
+    '#00FF00', // 2: 010 Green
+    '#00FFFF', // 3: 011 Cyan
+    '#FF0000', // 4: 100 Red
+    '#FF00FF', // 5: 101 Magenta
+    '#FFFF00', // 6: 110 Yellow
+    '#FFFFFF', // 7: 111 White
+  ];
+
+  /* ==================== GF(256) (poly 0x11D, alpha = 2) ==================== */
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      GF_EXP[i] = x;
+      GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11D;
+    }
+    for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+  }
+  const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+  const gfInv = (a) => (a === 0) ? 0 : GF_EXP[255 - GF_LOG[a]];
+
+  /* Precompute RS(204,176) generator polynomial prod_{j=0..27}(x - alpha^j) */
+  const RS_GEN = new Uint8Array(RS_PAR + 1);
+  RS_GEN[0] = 1;
+  for (let i = 0; i < RS_PAR; i++) {
+    const root = GF_EXP[i];
+    for (let j = i + 1; j > 0; j--) {
+      RS_GEN[j] ^= gfMul(RS_GEN[j - 1], root);
+    }
+  }
+
+  function rsEncode204(data, outParity) {
+    outParity.fill(0);
+    for (let i = 0; i < RS_K; i++) {
+      const fb = data[i] ^ outParity[0];
+      for (let j = 0; j + 1 < RS_PAR; j++) {
+        outParity[j] = outParity[j + 1] ^ gfMul(RS_GEN[j + 1], fb);
+      }
+      outParity[RS_PAR - 1] = gfMul(RS_GEN[RS_PAR], fb);
+    }
+  }
+
+  /* IEEE 802.3 CRC-32 */
+  const CRC_TBL = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let b = 0; b < 8; b++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
+    CRC_TBL[i] = c >>> 0;
+  }
+  function crc32(buf, len) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < len; i++) c = CRC_TBL[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  /* Outer Cauchy parity block for stripe */
+  function cauchyEncode(stripeData, k, pIdx) {
+    const out = new Uint8Array(BLOCK_BYTES);
+    for (let d = 0; d < k; d++) {
+      const coeff = gfInv((16 + pIdx) ^ d);
+      const off = d * BLOCK_BYTES;
+      for (let b = 0; b < BLOCK_BYTES; b++) {
+        out[b] ^= gfMul(coeff, stripeData[off + b]);
+      }
+    }
+    return out;
+  }
+
+  /* Pack 1 C3OPT v1 frame (528 B plain -> 3-way interleaved RS(204,176) = 612 B) */
+  function packFrame(flags, sessionId, fileSize, stripeIdx, symIdx, kCur, mPar, payload512) {
+    const plain = new Uint8Array(PLAIN_BYTES);
+    plain[0]  = C3OPT_MAGIC & 0xFF;
+    plain[1]  = (C3OPT_MAGIC >>> 8) & 0xFF;
+    plain[2]  = flags & 0xFF;
+    plain[3]  = sessionId & 0xFF;
+    plain[4]  = fileSize & 0xFF;
+    plain[5]  = (fileSize >>> 8) & 0xFF;
+    plain[6]  = (fileSize >>> 16) & 0xFF;
+    plain[7]  = (fileSize >>> 24) & 0xFF;
+    plain[8]  = stripeIdx & 0xFF;
+    plain[9]  = (stripeIdx >>> 8) & 0xFF;
+    plain[10] = symIdx & 0xFF;
+    plain[11] = (((kCur - 1) & 0x0F) << 4) | (mPar & 0x0F);
+    plain.set(payload512, 12);
+    const c = crc32(plain, PLAIN_BYTES - 4);
+    plain[524] = c & 0xFF;
+    plain[525] = (c >>> 8) & 0xFF;
+    plain[526] = (c >>> 16) & 0xFF;
+    plain[527] = (c >>> 24) & 0xFF;
+
+    const raw = new Uint8Array(FRAME_RAW_BYTES);
+    const blk = new Uint8Array(RS_K);
+    const par = new Uint8Array(RS_PAR);
+    for (let b = 0; b < RS_BLOCKS; b++) {
+      for (let i = 0; i < RS_K; i++) blk[i] = plain[i * RS_BLOCKS + b];
+      rsEncode204(blk, par);
+      for (let i = 0; i < RS_K; i++) raw[i * RS_BLOCKS + b] = blk[i];
+      for (let i = 0; i < RS_PAR; i++) raw[(RS_K + i) * RS_BLOCKS + b] = par[i];
+    }
+    return raw;
+  }
+
+  /* Grid topology matching c3opt_cell_role() in Core/Src/c3m1_opt_rx.c */
+  function isCornerCell(r, c) {
+    return (r < 4 || r >= GRID_ROWS - 4) && (c < 4 || c >= GRID_COLS - 4);
+  }
+  function isCalCell(r, c) {
+    return ((r === 0 || r === GRID_ROWS - 1) && c >= 20 && c <= 27) ||
+           ((c === 0 || c === GRID_COLS - 1) && r >= 14 && r <= 21);
+  }
+
+  /* Render 612-byte raw frame onto 48x36 canvas with 3-cell white quiet border */
+  const BORDER_CELLS = 3;
+  const CELL_PX = 20;
+  const canvas = document.getElementById('txCanvas');
+  canvas.width  = (GRID_COLS + 2 * BORDER_CELLS) * CELL_PX;
+  canvas.height = (GRID_ROWS + 2 * BORDER_CELLS) * CELL_PX;
+  const ctx2d = canvas.getContext('2d', { alpha: false });
+
+  function drawFrame(rawBytes) {
+    const ox = BORDER_CELLS * CELL_PX;
+    const oy = BORDER_CELLS * CELL_PX;
+    ctx2d.fillStyle = '#FFFFFF';
+    ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+
+    /* 4 Corner finders: 3x3 black ring with 1x1 white center (+ white separator already white) */
+    const cr0 = [0, 0, GRID_ROWS - 3, GRID_ROWS - 3];
+    const cc0 = [0, GRID_COLS - 3, 0, GRID_COLS - 3];
+    for (let q = 0; q < 4; q++) {
+      ctx2d.fillStyle = '#000000';
+      ctx2d.fillRect(ox + cc0[q] * CELL_PX, oy + cr0[q] * CELL_PX, 3 * CELL_PX, 3 * CELL_PX);
+      ctx2d.fillStyle = '#FFFFFF';
+      ctx2d.fillRect(ox + (cc0[q] + 1) * CELL_PX, oy + (cr0[q] + 1) * CELL_PX, CELL_PX, CELL_PX);
+    }
+
+    /* 4 Edge 8-color calibration bars */
+    for (let k = 0; k < 8; k++) {
+      ctx2d.fillStyle = COLORS_8[k];
+      ctx2d.fillRect(ox + (20 + k) * CELL_PX, oy + 0 * CELL_PX, CELL_PX, CELL_PX);
+      ctx2d.fillRect(ox + (20 + k) * CELL_PX, oy + (GRID_ROWS - 1) * CELL_PX, CELL_PX, CELL_PX);
+      ctx2d.fillRect(ox + 0 * CELL_PX, oy + (14 + k) * CELL_PX, CELL_PX, CELL_PX);
+      ctx2d.fillRect(ox + (GRID_COLS - 1) * CELL_PX, oy + (14 + k) * CELL_PX, CELL_PX, CELL_PX);
+    }
+
+    /* 1,632 Data cells (3 bits/cell = 612 B) */
+    let bi = 0;
+    const sym8 = new Uint8Array(8);
+    let si = 8;
+    for (let r = 0; r < GRID_ROWS; r++) {
+      const py = oy + r * CELL_PX;
+      for (let c = 0; c < GRID_COLS; c++) {
+        if (isCornerCell(r, c) || isCalCell(r, c)) continue;
+        if (si === 8) {
+          const b0 = rawBytes[bi++], b1 = rawBytes[bi++], b2 = rawBytes[bi++];
+          sym8[0] = (b0 >>> 5) & 7;
+          sym8[1] = (b0 >>> 2) & 7;
+          sym8[2] = ((b0 & 3) << 1) | ((b1 >>> 7) & 1);
+          sym8[3] = (b1 >>> 4) & 7;
+          sym8[4] = (b1 >>> 1) & 7;
+          sym8[5] = ((b1 & 1) << 2) | ((b2 >>> 6) & 3);
+          sym8[6] = (b2 >>> 3) & 7;
+          sym8[7] = b2 & 7;
+          si = 0;
+        }
+        ctx2d.fillStyle = COLORS_8[sym8[si++]];
+        ctx2d.fillRect(ox + c * CELL_PX, py, CELL_PX, CELL_PX);
+      }
+    }
+  }
+
+  /* ==================== Pre-Build Transfer Schedule ==================== */
+  let fileBytes = null;
+  let fileName  = '';
+  let fileFlags = 0;
+  let sessionId = 1;
+  let frames    = []; // Array of { stripe, sym, k, m, raw }
+  let framePos  = 0;
+  let playing   = false;
+  let timerId   = null;
+
+  const btnPlay     = document.getElementById('btnPlay');
+  const btnFs       = document.getElementById('btnFs');
+  const fpsSlider   = document.getElementById('fpsSlider');
+  const fpsVal      = document.getElementById('fpsVal');
+  const fecSelect   = document.getElementById('fecSelect');
+  const stripeJump  = document.getElementById('stripeJump');
+  const fileBadge   = document.getElementById('fileBadge');
+  const statusLeft  = document.getElementById('statusLeft');
+  const fsHud       = document.getElementById('fsHud');
+  const dropHint    = document.getElementById('dropHint');
+  const stageWrap   = document.getElementById('stageWrap');
+
+  function rebuildFrames() {
+    if (!fileBytes) return;
+    const mPar = parseInt(fecSelect.value, 10) || 0;
+    const totalBlocks = Math.ceil(fileBytes.length / BLOCK_BYTES);
+    const numStripes  = Math.ceil(totalBlocks / STRIPE_MAX_K);
+    sessionId = ((sessionId + 1) & 0xFF) || 1;
+    frames = [];
+
+    stripeJump.innerHTML = '';
+    for (let st = 0; st < numStripes; st++) {
+      const opt = document.createElement('option');
+      opt.value = String(frames.length);
+      opt.textContent = `S${st}/${numStripes - 1}`;
+      stripeJump.appendChild(opt);
+
+      const b0   = st * STRIPE_MAX_K;
+      const kCur = Math.min(STRIPE_MAX_K, totalBlocks - b0);
+      const stripeBuf = new Uint8Array(kCur * BLOCK_BYTES);
+      const srcStart = b0 * BLOCK_BYTES;
+      const srcEnd   = Math.min(fileBytes.length, srcStart + kCur * BLOCK_BYTES);
+      stripeBuf.set(fileBytes.subarray(srcStart, srcEnd), 0);
+
+      for (let d = 0; d < kCur; d++) {
+        const pay = stripeBuf.subarray(d * BLOCK_BYTES, (d + 1) * BLOCK_BYTES);
+        frames.push({
+          stripe: st, sym: d, k: kCur, m: mPar,
+          raw: packFrame(fileFlags, sessionId, fileBytes.length, st, d, kCur, mPar, pay)
+        });
+      }
+      for (let p = 0; p < mPar; p++) {
+        const par = cauchyEncode(stripeBuf, kCur, p);
+        frames.push({
+          stripe: st, sym: kCur + p, k: kCur, m: mPar,
+          raw: packFrame(fileFlags, sessionId, fileBytes.length, st, kCur + p, kCur, mPar, par)
+        });
+      }
+    }
+
+    framePos = 0;
+    stripeJump.disabled = false;
+    btnPlay.disabled = false;
+    btnFs.disabled = false;
+    dropHint.style.display = 'none';
+    stageWrap.style.display = 'flex';
+    renderCurrent();
+    updateStats();
+  }
+
+  function renderCurrent() {
+    if (!frames.length) return;
+    const f = frames[framePos];
+    drawFrame(f.raw);
+    const kind = f.sym < f.k ? `DATA ${f.sym + 1}/${f.k}` : `FEC ${f.sym - f.k + 1}/${f.m}`;
+    const fps  = parseInt(fpsSlider.value, 10);
+    const passSec = (frames.length / fps).toFixed(0);
+    const txt = `Frame ${framePos + 1}/${frames.length} | Stripe ${f.stripe} (${kind}) | SID 0x${sessionId.toString(16).padStart(2,'0')} | ~${passSec}s/pass @ ${fps} fps`;
+    statusLeft.textContent = txt;
+    fsHud.textContent = `${framePos + 1}/${frames.length}  S${f.stripe} ${kind}`;
+  }
+
+  function updateStats() {
+    if (!fileBytes) return;
+    const kb = (fileBytes.length / 1024).toFixed(1);
+    const typeStr = (fileFlags & 7) === 0 ? 'FW .c3fw' : 'LUT .c3f';
+    fileBadge.innerHTML = `<b>${fileName}</b> (${typeStr}, ${kb} KB, ${frames.length} frames)`;
+  }
+
+  function stepFrame() {
+    if (!frames.length) return;
+    framePos = (framePos + 1) % frames.length;
+    renderCurrent();
+  }
+
+  function setPlaying(on) {
+    playing = on;
+    if (timerId) { clearInterval(timerId); timerId = null; }
+    if (playing && frames.length) {
+      const ms = Math.round(1000 / parseInt(fpsSlider.value, 10));
+      timerId = setInterval(stepFrame, ms);
+      btnPlay.textContent = 'Pause';
+      btnPlay.classList.add('active');
+    } else {
+      btnPlay.textContent = 'Start';
+      btnPlay.classList.remove('active');
+    }
+  }
+
+  function loadFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const buf = new Uint8Array(reader.result);
+      if (buf.length === 0 || buf.length > 512 * 1024) {
+        alert('File must be between 1 B and 512 KB.');
+        return;
+      }
+      fileBytes = buf;
+      fileName  = file.name;
+      /* Auto-detect C3FW vs C3F1 LUT magic */
+      const m0 = (buf.length >= 4) ? String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) : '';
+      if (m0 === 'C3F1' || file.name.toLowerCase().endsWith('.c3f')) {
+        fileFlags = 1; /* C3OPT_TYPE_LUT */
+      } else {
+        fileFlags = 0; /* C3OPT_TYPE_FW */
+      }
+      setPlaying(false);
+      rebuildFrames();
+      setPlaying(true);
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  document.getElementById('fileInput').addEventListener('change', (e) => loadFile(e.target.files[0]));
+  btnPlay.addEventListener('click', () => setPlaying(!playing));
+  fpsSlider.addEventListener('input', () => {
+    fpsVal.textContent = fpsSlider.value;
+    if (playing) setPlaying(true);
+    renderCurrent();
+  });
+  fecSelect.addEventListener('change', () => {
+    const wasPlaying = playing;
+    setPlaying(false);
+    rebuildFrames();
+    if (wasPlaying) setPlaying(true);
+  });
+  stripeJump.addEventListener('change', () => {
+    framePos = parseInt(stripeJump.value, 10) || 0;
+    renderCurrent();
+  });
+
+  function toggleFs() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+      document.body.classList.add('fs');
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+      document.body.classList.remove('fs');
+    }
+  }
+  btnFs.addEventListener('click', toggleFs);
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) document.body.classList.remove('fs');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'f' || e.key === 'F') { if (frames.length) toggleFs(); }
+    else if (e.key === ' ') { e.preventDefault(); if (frames.length) setPlaying(!playing); }
+    else if (e.key === 'Escape') { document.body.classList.remove('fs'); }
+  });
+
+  const dropZone = document.getElementById('dropZone');
+  ['dragenter', 'dragover'].forEach(ev => dropZone.addEventListener(ev, e => { e.preventDefault(); }));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+  });
+})();
+</script>
+</body>
+</html>
