@@ -5047,6 +5047,17 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
     }
 
     uint16_t py = (uint16_t)(src_ty * 4U + (use_box4 ? 2U : 0U));
+    uint16_t bw_wr = 64U, bw_wg = 174U, bw_wb = 18U;
+    const uint8_t *bw_tone = c3m1_color_bw_tone_lut(g_cfg.color_mode);
+    if (bw_tone != NULL)
+    {
+        c3m1_color_bw_weights(g_cfg.color_mode, &bw_wr, &bw_wg, &bw_wb);
+    }
+    else if (c3m1_lut_is_mono_dedic())
+    {
+        (void)c3m1_lut_get_mono_params(g_cfg.lut_strength, &bw_wr, &bw_wg, &bw_wb, &bw_tone);
+    }
+
     for (uint16_t tx = 0U; tx < C3M1_DNG_THUMB_W; tx++)
     {
         uint16_t x = (uint16_t)(tx * 4U);
@@ -5095,10 +5106,9 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
         }
 
         uint8_t sr, sg, sb;
-        const uint8_t *bw_tone = c3m1_color_bw_tone_lut(g_cfg.color_mode);
         if (bw_tone != NULL)
         {
-            uint8_t y8 = c3m1_color_bw_cam12_to_y8(rl, gl, bl, g_wb_r_q8, g_wb_b_q8, g_cfg.color_mode, s_srgb_lut);
+            uint8_t y8 = c3m1_color_bw_cam12_to_y8_w(rl, gl, bl, g_wb_r_q8, g_wb_b_q8, bw_wr, bw_wg, bw_wb, s_srgb_lut);
             sr = bw_tone[y8];
             sg = sr;
             sb = sr;
@@ -6297,7 +6307,16 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
         const uint32_t vig_scale = (lens != NULL) ? c3m1_lens_vig_scale_q16_ex(lens->vignette, cx_off, cy_off) : 0UL;
         const int8_t   distort   = (lens != NULL && g_cfg.lens_dist_incam) ? lens->distort : 0;
         const uint8_t  aa_en     = g_cfg.anti_alias ? 1U : 0U;
+        uint16_t       bw_wr     = 64U, bw_wg = 174U, bw_wb = 18U;
         const uint8_t *bw_tone   = c3m1_color_bw_tone_lut(g_cfg.color_mode);
+        if (bw_tone != NULL)
+        {
+            c3m1_color_bw_weights(g_cfg.color_mode, &bw_wr, &bw_wg, &bw_wb);
+        }
+        else if (c3m1_lut_is_mono_dedic())
+        {
+            (void)c3m1_lut_get_mono_params(g_cfg.lut_strength, &bw_wr, &bw_wg, &bw_wb, &bw_tone);
+        }
         uint8_t *fb[4];
         for (uint8_t f = 0U; f < nf; f++)
         {
@@ -6378,9 +6397,9 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                     }
                     if (bw_tone != NULL)
                     {
-                        uint8_t y8 = c3m1_color_hdr_to_bw_y8((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
-                                                             g_wb_r_q8, g_wb_b_q8, ref_white, (uint32_t)wl,
-                                                             g_cfg.color_mode, s_srgb_lut);
+                        uint8_t y8 = c3m1_color_hdr_to_bw_y8_w((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
+                                                               g_wb_r_q8, g_wb_b_q8, ref_white, (uint32_t)wl,
+                                                               bw_wr, bw_wg, bw_wb, s_srgb_lut);
                         sr = bw_tone[y8];
                         sg = sr;
                         sb = sr;

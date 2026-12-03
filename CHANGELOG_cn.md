@@ -6,6 +6,12 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`.c3f` v2 专用黑白 SD 滤镜格式与跳 CCM 纯灰度管线（`Core/Inc/c3m1_lut.h`、`Core/Src/c3m1_lut.c`、`Core/Inc/c3m1_jpeg.h`、`Core/Src/c3m1_jpeg.c`、`Core/Src/main.c`、`scripts/cube_to_c3f.py`、`luts/silver.c3f`）**：
+  - 定义紧凑 `292 B` `.c3f` v2 专用黑白格式（`32 B` `"C3F1"` 包头含 `version=2`、`grid_size=1`、`flags=0x03`、小端 `uint16_t` 线性 RGB 滤镜权重 `(wr, wg, wb)` 严格之和为 `256` + `256 B` 1D sRGB 影调曲线 + `4 B` IEEE CRC-32），与 v1 `2,224 B` 3D LUT 在 `0:/LUTS/` 无缝共存，零配置结构变更（沿用 `v24`），仅增 `+8 B` `.bss`；
+  - 激活 v2 专用黑白滤镜时直通跳过彩色 CCM 的灰度管线（`jpeg_encode_bayer_vga_gray()` 单通道灰度 JPEG、`c3m1_color_bw_cam12_to_y8_w()`、`c3m1_color_hdr_to_bw_y8_w()`），`LUT STRENGTH` 同步向中性权重 `(64, 174, 18)` 与线性影调平滑混合，实时取景烘焙采用 gamma-2.0 线性混色与严格中性 RGB565（`y5 * 0x0841U`，零偏绿）；
+  - 扩展 `scripts/cube_to_c3f.py` 支持 `--mono` 参数化生成（`--filter` / `--weights` / `--curve` / `--contrast` / `--gamma` / `--black` / `--white`）、从黑白 `.cube` 自动提取 256 级曲线与线性权重（`--mono in.cube out.c3f`）及 v1/v2 统一 `--verify`，随仓附带橙镜 `#21` 银盐示例滤镜 `luts/silver.c3f`。
+
 ## [v0.2.4] - 2026-12-03
 
 详细发布说明见 [docs/releases/v0.2.4_cn.md](./docs/releases/v0.2.4_cn.md)。

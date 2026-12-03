@@ -12,12 +12,18 @@
 #include "fatfs.h"
 
 _Static_assert(sizeof(c3m1_c3f_hdr_t) == C3M1_C3F_HDR_BYTES, "c3m1_c3f_hdr_t must be 32 bytes");
+_Static_assert(C3M1_LUT_DATA_BYTES >= (C3M1_LUT_MONO_BYTES * 2U), "s_lut.lut must hold raw + blended 256B mono curves");
 
 typedef struct
 {
-    uint8_t  lut[C3M1_LUT_DATA_BYTES]; /* 2187 B: ((b * 9 + g) * 9 + r) * 3, RGB8 */
+    uint8_t  lut[C3M1_LUT_DATA_BYTES]; /* v1: 2187 B 9x9x9 RGB8; v2 mono: [0..255] raw tone, [256..511] blended tone */
     uint8_t  loaded;
     uint8_t  flags;
+    uint8_t  is_mono_dedic;            /* 1 if active .c3f is v2 Dedicated Mono (skip CCM + RGB weights + 1D tone) */
+    uint8_t  mono_cache_str;           /* Cached strength_idx in lut[256..511] (0xFF = invalid) */
+    uint16_t mono_wr;                  /* v2 linear R weight (0..256, wr+wg+wb == 256) */
+    uint16_t mono_wg;                  /* v2 linear G weight (0..256) */
+    uint16_t mono_wb;                  /* v2 linear B weight (0..256) */
     uint8_t  vf3d_valid;               /* 1 if 16x32x16 LE RGB565 table in s_bayer_strip tail is valid */
     uint8_t  vf3d_str;                 /* Strength index baked into cached 16x32x16 VF table */
     uint32_t gen;                      /* Increments on every load/unload for VF LUT cache invalidation */
@@ -103,10 +109,15 @@ void c3m1_lut_unload(void)
     s_lut.vf3d_valid = 0U;
     if (s_lut.loaded || s_lut.file[0] != '\0')
     {
-        s_lut.loaded  = 0U;
-        s_lut.flags   = 0U;
-        s_lut.name[0] = '\0';
-        s_lut.file[0] = '\0';
+        s_lut.loaded         = 0U;
+        s_lut.flags          = 0U;
+        s_lut.is_mono_dedic  = 0U;
+        s_lut.mono_cache_str = 0xFFU;
+        s_lut.mono_wr        = 64U;
+        s_lut.mono_wg        = 174U;
+        s_lut.mono_wb        = 18U;
+        s_lut.name[0]        = '\0';
+        s_lut.file[0]        = '\0';
         s_lut.gen++;
     }
 }
@@ -145,40 +156,76 @@ uint8_t c3m1_lut_load_file(const char *filename)
         return 0U;
     }
 
-    FSIZE_t fsz = f_size(fp);
-    UINT    br  = 0U;
-    FRESULT fr  = FR_INT_ERR;
-    if (fsz == (FSIZE_t)C3M1_C3F_FILE_SIZE)
+    FSIZE_t  fsz         = f_size(fp);
+    UINT     br          = 0U;
+    FRESULT  fr          = FR_INT_ERR;
+    uint32_t expected_sz = 0UL;
+    if (fsz == (FSIZE_t)C3M1_C3F_FILE_SIZE || fsz == (FSIZE_t)C3M1_C3F_MONO_FILE_SIZE)
     {
-        fr = f_read(fp, raw, C3M1_C3F_FILE_SIZE, &br);
+        expected_sz = (uint32_t)fsz;
+        fr = f_read(fp, raw, expected_sz, &br);
     }
     f_close(fp);
 
-    if (fr != FR_OK || br != C3M1_C3F_FILE_SIZE)
+    if (fr != FR_OK || expected_sz == 0UL || br != expected_sz)
     {
         return 0U;
     }
 
     c3m1_c3f_hdr_t hdr;
     memcpy(&hdr, raw, sizeof(hdr));
-    if (hdr.magic != C3M1_C3F_MAGIC ||
-        hdr.version != C3M1_C3F_VERSION ||
-        hdr.grid_size != C3M1_LUT_GRID)
+    if (hdr.magic != C3M1_C3F_MAGIC)
     {
         return 0U;
     }
 
     uint32_t file_crc = 0UL;
-    memcpy(&file_crc, raw + (C3M1_C3F_FILE_SIZE - 4U), 4U);
-    uint32_t calc_crc = lut_crc32_ieee(raw, C3M1_C3F_FILE_SIZE - 4U);
+    memcpy(&file_crc, raw + (expected_sz - 4UL), 4U);
+    uint32_t calc_crc = lut_crc32_ieee(raw, expected_sz - 4UL);
     if (file_crc != calc_crc)
     {
         return 0U;
     }
 
-    memcpy(s_lut.lut, raw + C3M1_C3F_HDR_BYTES, C3M1_LUT_DATA_BYTES);
-    s_lut.flags  = hdr.flags;
-    s_lut.loaded = 1U;
+    if (expected_sz == C3M1_C3F_FILE_SIZE)
+    {
+        if (hdr.version != C3M1_C3F_VERSION ||
+            hdr.grid_size != C3M1_LUT_GRID ||
+            (hdr.flags & C3M1_C3F_FLAG_MONO_DEDIC) != 0U)
+        {
+            return 0U;
+        }
+        memcpy(s_lut.lut, raw + C3M1_C3F_HDR_BYTES, C3M1_LUT_DATA_BYTES);
+        s_lut.is_mono_dedic  = 0U;
+        s_lut.mono_cache_str = 0xFFU;
+        s_lut.mono_wr        = 64U;
+        s_lut.mono_wg        = 174U;
+        s_lut.mono_wb        = 18U;
+    }
+    else
+    {
+        uint16_t wr = (uint16_t)hdr.reserved[0] | (uint16_t)((uint16_t)hdr.reserved[1] << 8);
+        uint16_t wg = (uint16_t)hdr.reserved[2] | (uint16_t)((uint16_t)hdr.reserved[3] << 8);
+        uint16_t wb = (uint16_t)hdr.reserved[4] | (uint16_t)((uint16_t)hdr.reserved[5] << 8);
+        if (hdr.version != C3M1_C3F_VERSION_MONO ||
+            hdr.grid_size != C3M1_LUT_MONO_GRID ||
+            (hdr.flags & (C3M1_C3F_FLAG_MONO | C3M1_C3F_FLAG_MONO_DEDIC)) !=
+                (C3M1_C3F_FLAG_MONO | C3M1_C3F_FLAG_MONO_DEDIC) ||
+            ((uint32_t)wr + (uint32_t)wg + (uint32_t)wb) != 256UL)
+        {
+            return 0U;
+        }
+        memcpy(s_lut.lut, raw + C3M1_C3F_HDR_BYTES, C3M1_LUT_MONO_BYTES);
+        s_lut.is_mono_dedic  = 1U;
+        s_lut.mono_cache_str = 0xFFU;
+        s_lut.mono_wr        = wr;
+        s_lut.mono_wg        = wg;
+        s_lut.mono_wb        = wb;
+    }
+
+    s_lut.flags      = hdr.flags;
+    s_lut.loaded     = 1U;
+    s_lut.vf3d_valid = 0U;
     lut_sanitize_display_name(s_lut.name, hdr.name, filename);
     strncpy(s_lut.file, filename, C3M1_LUT_NAME_MAX - 1U);
     s_lut.file[C3M1_LUT_NAME_MAX - 1U] = '\0';
@@ -189,6 +236,91 @@ uint8_t c3m1_lut_load_file(const char *filename)
 uint8_t c3m1_lut_is_active(void)
 {
     return s_lut.loaded;
+}
+
+uint8_t c3m1_lut_is_mono_dedic(void)
+{
+    return (s_lut.loaded && s_lut.is_mono_dedic) ? 1U : 0U;
+}
+
+uint8_t c3m1_lut_get_mono_params(uint8_t strength_idx,
+                                 uint16_t *out_wr, uint16_t *out_wg, uint16_t *out_wb,
+                                 const uint8_t **out_tone_lut)
+{
+    if (!s_lut.loaded || !s_lut.is_mono_dedic)
+    {
+        return 0U;
+    }
+
+    uint8_t str = (strength_idx <= 3U) ? strength_idx : 0U;
+    uint16_t wr, wg, wb;
+    switch (str)
+    {
+        case 1U: /* 75% toward neutral (64, 174, 18) */
+            wr = (uint16_t)((64UL + (uint32_t)s_lut.mono_wr * 3UL + 2UL) >> 2);
+            wb = (uint16_t)((18UL + (uint32_t)s_lut.mono_wb * 3UL + 2UL) >> 2);
+            wg = (uint16_t)(256U - wr - wb);
+            break;
+        case 2U: /* 50% */
+            wr = (uint16_t)((64UL + (uint32_t)s_lut.mono_wr + 1UL) >> 1);
+            wb = (uint16_t)((18UL + (uint32_t)s_lut.mono_wb + 1UL) >> 1);
+            wg = (uint16_t)(256U - wr - wb);
+            break;
+        case 3U: /* 25% */
+            wr = (uint16_t)((64UL * 3UL + (uint32_t)s_lut.mono_wr + 2UL) >> 2);
+            wb = (uint16_t)((18UL * 3UL + (uint32_t)s_lut.mono_wb + 2UL) >> 2);
+            wg = (uint16_t)(256U - wr - wb);
+            break;
+        default: /* 100% */
+            wr = s_lut.mono_wr;
+            wg = s_lut.mono_wg;
+            wb = s_lut.mono_wb;
+            break;
+    }
+
+    if (out_wr != NULL) *out_wr = wr;
+    if (out_wg != NULL) *out_wg = wg;
+    if (out_wb != NULL) *out_wb = wb;
+
+    if (out_tone_lut != NULL)
+    {
+        if (str == 0U)
+        {
+            *out_tone_lut = s_lut.lut;
+        }
+        else
+        {
+            uint8_t *dst = s_lut.lut + C3M1_LUT_MONO_BYTES;
+            if (s_lut.mono_cache_str != str)
+            {
+                const uint8_t *src = s_lut.lut;
+                if (str == 1U)
+                {
+                    for (uint32_t i = 0UL; i < 256UL; i++)
+                    {
+                        dst[i] = (uint8_t)((i + (uint32_t)src[i] * 3UL + 2UL) >> 2);
+                    }
+                }
+                else if (str == 2U)
+                {
+                    for (uint32_t i = 0UL; i < 256UL; i++)
+                    {
+                        dst[i] = (uint8_t)((i + (uint32_t)src[i] + 1UL) >> 1);
+                    }
+                }
+                else
+                {
+                    for (uint32_t i = 0UL; i < 256UL; i++)
+                    {
+                        dst[i] = (uint8_t)((i * 3UL + (uint32_t)src[i] + 2UL) >> 2);
+                    }
+                }
+                s_lut.mono_cache_str = str;
+            }
+            *out_tone_lut = dst;
+        }
+    }
+    return 1U;
 }
 
 uint32_t c3m1_lut_generation(void)
@@ -256,7 +388,8 @@ uint8_t c3m1_lut_scan_dir(char out_files[][C3M1_LUT_NAME_MAX], uint8_t max_count
         {
             continue;
         }
-        if (fno->fsize != (FSIZE_t)C3M1_C3F_FILE_SIZE)
+        if (fno->fsize != (FSIZE_t)C3M1_C3F_FILE_SIZE &&
+            fno->fsize != (FSIZE_t)C3M1_C3F_MONO_FILE_SIZE)
         {
             continue;
         }
@@ -384,11 +517,52 @@ static inline void lut_blend_strength(uint8_t *r, uint8_t *g, uint8_t *b,
     }
 }
 
+/* Exact nearest-integer sqrt over [0, 65535] (zero float, zero division) for gamma-2.0 linear VF mono bake */
+static inline uint8_t lut_isqrt_u16_round(uint32_t x)
+{
+    if (x >= 65025UL)
+    {
+        return 255U;
+    }
+    uint32_t root = 0UL;
+    uint32_t bit  = 128UL;
+    while (bit != 0UL)
+    {
+        uint32_t cand = root | bit;
+        if (cand * cand <= x)
+        {
+            root = cand;
+        }
+        bit >>= 1;
+    }
+    if (x > root * (root + 1UL))
+    {
+        root++;
+    }
+    return (uint8_t)root;
+}
+
 void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8(
     uint8_t *r, uint8_t *g, uint8_t *b, uint8_t strength_idx)
 {
     if (!s_lut.loaded)
     {
+        return;
+    }
+
+    if (s_lut.is_mono_dedic)
+    {
+        uint16_t wr, wg, wb;
+        const uint8_t *tone = NULL;
+        if (c3m1_lut_get_mono_params(strength_idx, &wr, &wg, &wb, &tone))
+        {
+            uint32_t rv = *r, gv = *g, bv = *b;
+            uint32_t y_lin = ((uint32_t)wr * rv * rv + (uint32_t)wg * gv * gv + (uint32_t)wb * bv * bv + 128UL) >> 8;
+            uint8_t  y_out = tone[lut_isqrt_u16_round(y_lin)];
+            *r = y_out;
+            *g = y_out;
+            *b = y_out;
+        }
         return;
     }
 
@@ -411,6 +585,25 @@ void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8_planar(
 {
     if (!s_lut.loaded || count == 0UL)
     {
+        return;
+    }
+
+    if (s_lut.is_mono_dedic)
+    {
+        uint16_t wr, wg, wb;
+        const uint8_t *tone = NULL;
+        if (c3m1_lut_get_mono_params(strength_idx, &wr, &wg, &wb, &tone))
+        {
+            for (uint32_t i = 0UL; i < count; i++)
+            {
+                uint32_t rv = r[i], gv = g[i], bv = b[i];
+                uint32_t y_lin = ((uint32_t)wr * rv * rv + (uint32_t)wg * gv * gv + (uint32_t)wb * bv * bv + 128UL) >> 8;
+                uint8_t  y_out = tone[lut_isqrt_u16_round(y_lin)];
+                r[i] = y_out;
+                g[i] = y_out;
+                b[i] = y_out;
+            }
+        }
         return;
     }
 
@@ -495,49 +688,81 @@ const uint16_t * __attribute__((optimize("O3"))) c3m1_lut_vf3d_prepare(uint8_t s
         return tbl;
     }
 
-    const uint8_t *const lut = s_lut.lut;
     uint16_t *dst = tbl;
 
-    /* Pre-bake 16(R) x 32(G) x 16(B) LE RGB565: 1.75x VF chroma boost -> 9x9x9 tetrahedral LUT -> strength */
-    for (uint32_t r4 = 0UL; r4 < 16UL; r4++)
+    if (s_lut.is_mono_dedic)
     {
-        int32_t r8 = (int32_t)(r4 * 17UL); /* Exact 0..255 */
-        for (uint32_t g5 = 0UL; g5 < 32UL; g5++)
+        uint16_t wr, wg, wb;
+        const uint8_t *tone = NULL;
+        if (!c3m1_lut_get_mono_params(strength_idx, &wr, &wg, &wb, &tone))
         {
-            int32_t g8 = (int32_t)((g5 * 255UL + 15UL) / 31UL);
-            for (uint32_t b4 = 0UL; b4 < 16UL; b4++)
+            return NULL;
+        }
+        /* Pre-bake 16(R) x 32(G) x 16(B) strictly neutral RGB565 (R5 == G6/2 == B5, skips 1.75x chroma boost) */
+        for (uint32_t r4 = 0UL; r4 < 16UL; r4++)
+        {
+            uint32_t r8 = r4 * 17UL;
+            uint32_t wr_r2 = (uint32_t)wr * r8 * r8;
+            for (uint32_t g5 = 0UL; g5 < 32UL; g5++)
             {
-                int32_t b8 = (int32_t)(b4 * 17UL);
-
-                /* Match normal COLOR viewfinder 1.75x chroma expansion before LUT (approximates JPEG 3x3 CCM) */
-                int32_t y  = (r8 + (g8 << 1) + b8 + 2L) >> 2;
-                int32_t y3 = y + (y << 1);
-                int32_t cr = ((r8 << 3) - r8 - y3 + 2L) >> 2;
-                int32_t cg = ((g8 << 3) - g8 - y3 + 2L) >> 2;
-                int32_t cb = ((b8 << 3) - b8 - y3 + 2L) >> 2;
-
-                uint8_t sr = (cr <= 0L) ? 0U : ((cr >= 255L) ? 255U : (uint8_t)cr);
-                uint8_t sg = (cg <= 0L) ? 0U : ((cg >= 255L) ? 255U : (uint8_t)cg);
-                uint8_t sb = (cb <= 0L) ? 0U : ((cb >= 255L) ? 255U : (uint8_t)cb);
-
-                uint8_t lr, lg, lb;
-                lut_eval_core(lut, sr, sg, sb, &lr, &lg, &lb);
-                if (strength_idx == 0U)
+                uint32_t g8 = (g5 * 255UL + 15UL) / 31UL;
+                uint32_t wg_g2 = wr_r2 + (uint32_t)wg * g8 * g8 + 128UL;
+                for (uint32_t b4 = 0UL; b4 < 16UL; b4++)
                 {
-                    sr = lr;
-                    sg = lg;
-                    sb = lb;
+                    uint32_t b8    = b4 * 17UL;
+                    uint32_t y_lin = (wg_g2 + (uint32_t)wb * b8 * b8) >> 8;
+                    uint8_t  y_out = tone[lut_isqrt_u16_round(y_lin)];
+                    uint32_t y5    = ((uint32_t)y_out * 249UL + 1014UL) >> 11;
+                    *dst++         = (uint16_t)(y5 * 0x0841UL);
                 }
-                else
-                {
-                    lut_blend_strength(&sr, &sg, &sb, lr, lg, lb, strength_idx);
-                }
+            }
+        }
+    }
+    else
+    {
+        const uint8_t *const lut = s_lut.lut;
 
-                /* Exact shift-only RGB8 -> LE RGB565 rounding (bit-exact to round(v*31/255) & round(v*63/255)) */
-                uint32_t r5 = ((uint32_t)sr * 249UL + 1014UL) >> 11;
-                uint32_t g6 = ((uint32_t)sg * 253UL +  505UL) >> 10;
-                uint32_t b5 = ((uint32_t)sb * 249UL + 1014UL) >> 11;
-                *dst++ = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
+        /* Pre-bake 16(R) x 32(G) x 16(B) LE RGB565: 1.75x VF chroma boost -> 9x9x9 tetrahedral LUT -> strength */
+        for (uint32_t r4 = 0UL; r4 < 16UL; r4++)
+        {
+            int32_t r8 = (int32_t)(r4 * 17UL); /* Exact 0..255 */
+            for (uint32_t g5 = 0UL; g5 < 32UL; g5++)
+            {
+                int32_t g8 = (int32_t)((g5 * 255UL + 15UL) / 31UL);
+                for (uint32_t b4 = 0UL; b4 < 16UL; b4++)
+                {
+                    int32_t b8 = (int32_t)(b4 * 17UL);
+
+                    /* Match normal COLOR viewfinder 1.75x chroma expansion before LUT (approximates JPEG 3x3 CCM) */
+                    int32_t y  = (r8 + (g8 << 1) + b8 + 2L) >> 2;
+                    int32_t y3 = y + (y << 1);
+                    int32_t cr = ((r8 << 3) - r8 - y3 + 2L) >> 2;
+                    int32_t cg = ((g8 << 3) - g8 - y3 + 2L) >> 2;
+                    int32_t cb = ((b8 << 3) - b8 - y3 + 2L) >> 2;
+
+                    uint8_t sr = (cr <= 0L) ? 0U : ((cr >= 255L) ? 255U : (uint8_t)cr);
+                    uint8_t sg = (cg <= 0L) ? 0U : ((cg >= 255L) ? 255U : (uint8_t)cg);
+                    uint8_t sb = (cb <= 0L) ? 0U : ((cb >= 255L) ? 255U : (uint8_t)cb);
+
+                    uint8_t lr, lg, lb;
+                    lut_eval_core(lut, sr, sg, sb, &lr, &lg, &lb);
+                    if (strength_idx == 0U)
+                    {
+                        sr = lr;
+                        sg = lg;
+                        sb = lb;
+                    }
+                    else
+                    {
+                        lut_blend_strength(&sr, &sg, &sb, lr, lg, lb, strength_idx);
+                    }
+
+                    /* Exact shift-only RGB8 -> LE RGB565 rounding (bit-exact to round(v*31/255) & round(v*63/255)) */
+                    uint32_t r5 = ((uint32_t)sr * 249UL + 1014UL) >> 11;
+                    uint32_t g6 = ((uint32_t)sg * 253UL +  505UL) >> 10;
+                    uint32_t b5 = ((uint32_t)sb * 249UL + 1014UL) >> 11;
+                    *dst++ = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
+                }
             }
         }
     }

@@ -215,6 +215,20 @@ void c3m1_color_hdr_to_srgb8(uint16_t r16, uint16_t g16, uint16_t b16,
 const uint8_t *c3m1_color_bw_tone_lut(uint8_t color_mode);
 
 /**
+ * @brief  Return built-in linear-light B&W channel weights (strictly summing to 256) for color_mode (1..3).
+ */
+void c3m1_color_bw_weights(uint8_t color_mode, uint16_t *out_wr, uint16_t *out_wg, uint16_t *out_wb);
+
+/**
+ * @brief  Convert 12-bit linear camera RGB (post-BlackLevel) directly to pre-tone sRGB luma (0..255)
+ *         using explicit positive linear weights (wr+wg+wb == 256), skipping color CCM.
+ */
+uint8_t c3m1_color_bw_cam12_to_y8_w(uint16_t r12, uint16_t g12, uint16_t b12,
+                                    uint16_t wb_r_q8, uint16_t wb_b_q8,
+                                    uint16_t wr, uint16_t wg, uint16_t wb,
+                                    const uint8_t srgb_lut[256]);
+
+/**
  * @brief  Convert 12-bit linear camera RGB (post-BlackLevel) directly to pre-tone sRGB luma (0..255),
  *         skipping color CCM to avoid ~1.55x matrix noise amplification.
  */
@@ -245,6 +259,16 @@ uint16_t c3m1_ov7725_gain_q4_from_iso(uint16_t iso);
 uint16_t c3m1_ov7725_unstep_12(uint16_t y_meas, uint16_t aec_fast, uint16_t gain_q4, uint16_t q_mid);
 void     c3m1_ov7725_build_lin_dng(uint16_t dst[256], const uint16_t src[256], const uint16_t bl4[4],
                                    uint32_t exp_num, uint32_t exp_den, uint16_t iso);
+
+/**
+ * @brief  Convert 16-bit linear HDR camera RGB directly to pre-tone sRGB luma (0..255)
+ *         using explicit positive linear weights (wr+wg+wb == 256), skipping color CCM.
+ */
+uint8_t c3m1_color_hdr_to_bw_y8_w(uint16_t r16, uint16_t g16, uint16_t b16,
+                                  uint16_t wb_r_q8, uint16_t wb_b_q8,
+                                  uint32_t ref_white, uint32_t white_level,
+                                  uint16_t wr, uint16_t wg, uint16_t wb,
+                                  const uint8_t srgb_lut[256]);
 
 /**
  * @brief  Convert 16-bit linear HDR camera RGB directly to pre-tone sRGB luma (0..255), skipping color CCM.

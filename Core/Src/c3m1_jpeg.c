@@ -1491,10 +1491,28 @@ const uint8_t *c3m1_color_bw_tone_lut(uint8_t color_mode)
     return NULL;
 }
 
-static inline __attribute__((always_inline)) uint8_t color_bw_cam12_to_y8_norm(
+void c3m1_color_bw_weights(uint8_t color_mode, uint16_t *out_wr, uint16_t *out_wg, uint16_t *out_wb)
+{
+    if (color_mode == 3U)
+    {
+        /* Red #25A filter: 0.66 R + 0.31 G + 0.03 B (dramatically darkens blue skies) */
+        if (out_wr != NULL) *out_wr = 168U;
+        if (out_wg != NULL) *out_wg = 80U;
+        if (out_wb != NULL) *out_wb = 8U;
+    }
+    else
+    {
+        /* Standard & Hi-BW: 0.25 R + 0.68 G + 0.07 B (G-heavy for max SNR & low tungsten B noise) */
+        if (out_wr != NULL) *out_wr = 64U;
+        if (out_wg != NULL) *out_wg = 174U;
+        if (out_wb != NULL) *out_wb = 18U;
+    }
+}
+
+static inline __attribute__((always_inline)) uint8_t color_bw_cam12_to_y8_norm_w(
     uint16_t r12, uint16_t g12, uint16_t b12,
     uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
-    uint8_t color_mode,
+    uint16_t wr, uint16_t wg, uint16_t wb,
     const uint8_t srgb_lut[256])
 {
     int32_t rl = (int32_t)(((uint32_t)r12 * (uint32_t)wbr_n) >> 8);
@@ -1504,19 +1522,19 @@ static inline __attribute__((always_inline)) uint8_t color_bw_cam12_to_y8_norm(
     if (gl > 4064) gl = 4064;
     if (bl > 4064) bl = 4064;
 
-    /* Positive-weight linear mix (skips color CCM to avoid ~1.55x noise amplification) */
-    int32_t yl;
-    if (color_mode == 3U)
-    {
-        /* Red #25A filter: 0.66 R + 0.31 G + 0.03 B (dramatically darkens blue skies) */
-        yl = (168 * rl + 80 * gl + 8 * bl + 128) >> 8;
-    }
-    else
-    {
-        /* Standard & Hi-BW: 0.25 R + 0.68 G + 0.07 B (G-heavy for max SNR & low tungsten B noise) */
-        yl = (64 * rl + 174 * gl + 18 * bl + 128) >> 8;
-    }
+    /* Positive-weight linear mix (wr+wg+wb == 256, skips color CCM to avoid ~1.55x noise amplification) */
+    int32_t yl = ((int32_t)wr * rl + (int32_t)wg * gl + (int32_t)wb * bl + 128L) >> 8;
     return lin12_to_srgb8(yl, srgb_lut);
+}
+
+uint8_t c3m1_color_bw_cam12_to_y8_w(uint16_t r12, uint16_t g12, uint16_t b12,
+                                    uint16_t wb_r_q8, uint16_t wb_b_q8,
+                                    uint16_t wr, uint16_t wg, uint16_t wb,
+                                    const uint8_t srgb_lut[256])
+{
+    uint16_t wbr_n, wbg_n, wbb_n;
+    color_norm_wb_q8(wb_r_q8, wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
+    return color_bw_cam12_to_y8_norm_w(r12, g12, b12, wbr_n, wbg_n, wbb_n, wr, wg, wb, srgb_lut);
 }
 
 uint8_t c3m1_color_bw_cam12_to_y8(uint16_t r12, uint16_t g12, uint16_t b12,
@@ -1524,9 +1542,9 @@ uint8_t c3m1_color_bw_cam12_to_y8(uint16_t r12, uint16_t g12, uint16_t b12,
                                   uint8_t color_mode,
                                   const uint8_t srgb_lut[256])
 {
-    uint16_t wbr_n, wbg_n, wbb_n;
-    color_norm_wb_q8(wb_r_q8, wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
-    return color_bw_cam12_to_y8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, color_mode, srgb_lut);
+    uint16_t wr, wg, wb;
+    c3m1_color_bw_weights(color_mode, &wr, &wg, &wb);
+    return c3m1_color_bw_cam12_to_y8_w(r12, g12, b12, wb_r_q8, wb_b_q8, wr, wg, wb, srgb_lut);
 }
 
 uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8)
@@ -1558,11 +1576,11 @@ uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8)
     return 5500U;
 }
 
-uint8_t __attribute__((optimize("O2"))) c3m1_color_hdr_to_bw_y8(uint16_t r16, uint16_t g16, uint16_t b16,
-                                                                uint16_t wb_r_q8, uint16_t wb_b_q8,
-                                                                uint32_t ref_white, uint32_t white_level,
-                                                                uint8_t color_mode,
-                                                                const uint8_t srgb_lut[256])
+uint8_t __attribute__((optimize("O2"))) c3m1_color_hdr_to_bw_y8_w(uint16_t r16, uint16_t g16, uint16_t b16,
+                                                                  uint16_t wb_r_q8, uint16_t wb_b_q8,
+                                                                  uint32_t ref_white, uint32_t white_level,
+                                                                  uint16_t wr, uint16_t wg, uint16_t wb,
+                                                                  const uint8_t srgb_lut[256])
 {
     if (ref_white == 0UL || white_level == 0UL) return 0U;
 
@@ -1579,15 +1597,7 @@ uint8_t __attribute__((optimize("O2"))) c3m1_color_hdr_to_bw_y8(uint16_t r16, ui
     if (gl > wb_ceil) gl = wb_ceil;
     if (bl > wb_ceil) bl = wb_ceil;
 
-    uint32_t yl;
-    if (color_mode == 3U)
-    {
-        yl = (uint32_t)((168 * rl + 80 * gl + 8 * bl + 128) >> 8);
-    }
-    else
-    {
-        yl = (uint32_t)((64 * rl + 174 * gl + 18 * bl + 128) >> 8);
-    }
+    uint32_t yl = (uint32_t)(((int32_t)wr * rl + (int32_t)wg * gl + (int32_t)wb * bl + 128L) >> 8);
     if (yl == 0UL) return 0U;
 
     uint32_t x_max = (uint32_t)(((uint64_t)(uint32_t)wb_ceil * 4064ULL + (uint64_t)(ref_white >> 1)) /
@@ -1610,6 +1620,17 @@ uint8_t __attribute__((optimize("O2"))) c3m1_color_hdr_to_bw_y8(uint16_t r16, ui
         }
     }
     return lin12_to_srgb8((int32_t)level, srgb_lut);
+}
+
+uint8_t c3m1_color_hdr_to_bw_y8(uint16_t r16, uint16_t g16, uint16_t b16,
+                                uint16_t wb_r_q8, uint16_t wb_b_q8,
+                                uint32_t ref_white, uint32_t white_level,
+                                uint8_t color_mode,
+                                const uint8_t srgb_lut[256])
+{
+    uint16_t wr, wg, wb;
+    c3m1_color_bw_weights(color_mode, &wr, &wg, &wb);
+    return c3m1_color_hdr_to_bw_y8_w(r16, g16, b16, wb_r_q8, wb_b_q8, ref_white, white_level, wr, wg, wb, srgb_lut);
 }
 
 /* ---------------- OV7725 Fast-Shutter Incomplete-Reset Compensation (Experiment 8) ---------------- */
@@ -3201,7 +3222,7 @@ static void __attribute__((noinline, optimize("O2"))) warp_fill_one_blk_gray(
     const warp_tile_t *tile,
     uint16_t sx00, uint16_t sy00, uint16_t sx10, uint16_t sy10,
     uint16_t sx01, uint16_t sy01, uint16_t sx11, uint16_t sy11,
-    uint32_t gq8, uint8_t cmode, const uint8_t *srgb,
+    uint32_t gq8, uint16_t bw_wr, uint16_t bw_wg, uint16_t bw_wb, const uint8_t *srgb,
     int8_t y_blk[8][8])
 {
     /* Multiply by 1/7 in Q15 (4681/32768) to avoid hardware division */
@@ -3240,7 +3261,7 @@ static void __attribute__((noinline, optimize("O2"))) warp_fill_one_blk_gray(
                 gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
                 bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
             }
-            uint8_t y8 = color_bw_cam12_to_y8_norm(rl, gl, bl, 256U, 256U, 256U, cmode, srgb);
+            uint8_t y8 = color_bw_cam12_to_y8_norm_w(rl, gl, bl, 256U, 256U, 256U, bw_wr, bw_wg, bw_wb, srgb);
             y_blk[dy][dx] = (int8_t)((int32_t)y8 - 128);
         }
     }
@@ -3250,7 +3271,7 @@ static void __attribute__((noinline, optimize("O2"))) warp_fill_one_blk_gray(
 static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_pair_gray(
     uint16_t x0, uint16_t y0, uint16_t y_bot,
     const c3m1_lens_warp_t *warp,
-    uint32_t vig_scale, uint8_t cmode, const uint8_t *srgb,
+    uint32_t vig_scale, uint16_t bw_wr, uint16_t bw_wg, uint16_t bw_wb, const uint8_t *srgb,
     int8_t y_blk_l[8][8], int8_t y_blk_r[8][8])
 {
     uint16_t lx00, ly00, lx10, ly10, lx01, ly01, lx11, ly11;
@@ -3288,8 +3309,8 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_warp_fill_pair_gray(
                                          warp->cx, warp->cy, vig_scale);
     }
 
-    warp_fill_one_blk_gray(&tile, lx00, ly00, lx10, ly10, lx01, ly01, lx11, ly11, gq8_l, cmode, srgb, y_blk_l);
-    warp_fill_one_blk_gray(&tile, rx00, ry00, rx10, ry10, rx01, ry01, rx11, ry11, gq8_r, cmode, srgb, y_blk_r);
+    warp_fill_one_blk_gray(&tile, lx00, ly00, lx10, ly10, lx01, ly01, lx11, ly11, gq8_l, bw_wr, bw_wg, bw_wb, srgb, y_blk_l);
+    warp_fill_one_blk_gray(&tile, rx00, ry00, rx10, ry10, rx01, ry01, rx11, ry11, gq8_r, bw_wr, bw_wg, bw_wb, srgb, y_blk_r);
 }
 
 /* Streaming true Grayscale Baseline JPEG (Nf=1, 1x1 8x8 MCU, skips CCM & Cb/Cr, noinline stack sibling) */
@@ -3297,7 +3318,17 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
     const c3m1_jpeg_ctx_t *ctx,
     uint32_t *out_total_bytes)
 {
-    const uint8_t *const tone_lut = c3m1_color_bw_tone_lut(ctx->color_mode);
+    uint16_t bw_wr = 64U, bw_wg = 174U, bw_wb = 18U;
+    const uint8_t *tone_lut = NULL;
+    if (ctx->color_mode != 0U)
+    {
+        tone_lut = c3m1_color_bw_tone_lut(ctx->color_mode);
+        c3m1_color_bw_weights(ctx->color_mode, &bw_wr, &bw_wg, &bw_wb);
+    }
+    else if (ctx->lut_enable && c3m1_lut_is_mono_dedic())
+    {
+        (void)c3m1_lut_get_mono_params(ctx->lut_strength, &bw_wr, &bw_wg, &bw_wb, &tone_lut);
+    }
     if (tone_lut == NULL)
     {
         return 0U;
@@ -3323,7 +3354,6 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
     const uint16_t        bl_g_avg  = (uint16_t)(((uint32_t)bl_g0 + bl_g1 + 1UL) >> 1);
     const uint16_t        wbr       = ctx->wb_r_q8;
     const uint16_t        wbb       = ctx->wb_b_q8;
-    const uint8_t         cmode     = ctx->color_mode;
     const int8_t          cx_off    = c3m1_lens_clamp_ctr_off(ctx->lens_cx_off);
     const int8_t          cy_off    = c3m1_lens_clamp_ctr_off(ctx->lens_cy_off);
     const int16_t         vig_cx    = (int16_t)(320 + (int16_t)cx_off);
@@ -3383,7 +3413,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                 const uint16_t x0 = (uint16_t)bx * 8U;
 
                 jpeg_warp_fill_pair_gray(x0, y0, y_bot, &warp,
-                                         vig_scale, cmode, srgb, y_blk, y_blk_r);
+                                         vig_scale, bw_wr, bw_wg, bw_wb, srgb, y_blk, y_blk_r);
 
                 jpeg_bw_nr_tone_and_encode(&js, &nr, tone_lut, prev_bot_y, prev_right_y,
                                            s_usm_bot_y, usm_right_y, &usm_prev_tl, bx, by, y_blk, &prev_dc_y);
@@ -3613,7 +3643,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
                             gl = (gg > 32767UL) ? 32767U : (uint16_t)gg;
                             bl = (bb > 32767UL) ? 32767U : (uint16_t)bb;
                         }
-                        uint8_t y8 = color_bw_cam12_to_y8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, cmode, srgb);
+                        uint8_t y8 = color_bw_cam12_to_y8_norm_w(rl, gl, bl, wbr_n, wbg_n, wbb_n, bw_wr, bw_wg, bw_wb, srgb);
                         y_blk[dy][dx] = (int8_t)((int32_t)y8 - 128);
                     }
                 }
@@ -4605,7 +4635,7 @@ uint8_t c3m1_jpeg_encode_bayer_vga(const c3m1_jpeg_ctx_t *ctx,
         return 0U;
     }
     c3m1_lut_vf3d_invalidate();
-    if (ctx->color_mode != 0U)
+    if (ctx->color_mode != 0U || (ctx->lut_enable && c3m1_lut_is_mono_dedic()))
     {
         return jpeg_encode_bayer_vga_gray(ctx, out_total_bytes);
     }
