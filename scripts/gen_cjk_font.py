@@ -16,8 +16,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 I18N_C = os.path.join(ROOT, "Core", "Src", "c3m1_i18n.c")
 OUT_H = os.path.join(ROOT, "Core", "Inc", "c3m1_cjk_font.h")
 
-FREETYPE_LIB = "/opt/homebrew/lib/libfreetype.dylib"
-FONT_TTC = "/Users/hachi/Library/Fonts/NotoSansCJK.ttc"
+FREETYPE_LIB = os.environ.get("C3M1_FREETYPE_LIB", "/opt/homebrew/lib/libfreetype.dylib")
+FONT_TTC = os.environ.get("C3M1_FONT_TTC", os.path.expanduser("~/Library/Fonts/NotoSansCJK.ttc"))
 
 # Verified face indices inside NotoSansCJK.ttc:
 #   27 = Noto Sans CJK SC Regular
@@ -209,7 +209,6 @@ def collect_needed_chars(table, natives):
             sid.startswith("STR_HINT_")
             or sid.startswith("STR_FT_")
             or sid.endswith("_SUB")
-            or sid in ("STR_DLG_FMT_SAVE_ERR_SUB",)
         )
         both_12_and_16 = sid in (
             "STR_VAL_OFF",
@@ -315,7 +314,7 @@ def verify_layout(table, natives):
         "STR_ITEM_SD_INFO": [">"],
         "STR_ITEM_FW_UPDATE": [">"],
         "STR_ITEM_SWD_LINK": [">"],
-        "STR_ITEM_SUB_HDR": ["H16x30 >", "16B 4F >"],
+        "STR_ITEM_SUB_HDR": ["H16x30 >", "16B 4F >", "OFF_ARROW"],
         "STR_ITEM_SUB_ISO": [">"],
         "STR_ITEM_SUB_LENS": [">"],
         "STR_ITEM_SUB_ASSIST": [">"],
@@ -328,13 +327,16 @@ def verify_layout(table, natives):
         for item, vlist in item_max_val.items():
             lw = text_px(table[item][l], 16)
             for v in vlist:
-                vs = table[v][l] if v in table else v
+                if v == "OFF_ARROW":
+                    vs = table["STR_VAL_OFF"][l] + " >"
+                else:
+                    vs = table[v][l] if v in table else v
                 vw = text_px(vs, 16)
                 gap = (304 - vw) - (24 + lw)
                 min_row_gap = min(min_row_gap, gap)
                 assert gap >= 12, f"Row overlap [{lang_names[l]}] {item}='{table[item][l]}' ({lw}px) + '{vs}' ({vw}px): gap={gap}"
 
-    # 3. Dialogs fit inside 264px inner box; popup hints fit inside 284px
+    # 3. Dialogs, popup hints, footers, confirm buttons, system info, center popup & clock UI
     for l in range(4):
         for sid in table:
             if sid.startswith("STR_DLG_") and sid.endswith("_TITLE"):
@@ -345,10 +347,53 @@ def verify_layout(table, natives):
                 assert w <= 264, f"Dialog sub overflow [{lang_names[l]}] {sid}: {w}px > 264px"
             if sid.startswith("STR_HINT_"):
                 w = text_px(table[sid][l], 12)
-                assert w <= 290, f"Hint overflow [{lang_names[l]}] {sid}: {w}px > 290px"
-            if sid.startswith("STR_FT_"):
+                assert w <= 276, f"Hint overflow [{lang_names[l]}] {sid}: {w}px > 276px"
+            if sid.startswith("STR_FT_") or sid in ("STR_VAL_CNT_STOCK", "STR_VAL_CNT_WL"):
                 w = text_px(table[sid][l], 12)
-                assert w <= 104, f"Footer overflow [{lang_names[l]}] {sid}: {w}px > 104px"
+                assert w <= 108, f"Footer overflow [{lang_names[l]}] {sid}: {w}px > 108px"
+
+        # Header hint cap (164px) & Clock/Info headers
+        for h_sid in ("STR_HINT_NAV", "STR_HINT_INFO_BACK", "STR_HINT_CLK_HDR_NEXT", "STR_HINT_CLK_HDR_DONE"):
+            hw = text_px(table[h_sid][l], 12)
+            assert hw <= 164, f"Header hint overflow [{lang_names[l]}] {h_sid}: {hw}px > 164px"
+        for t_sid, h_sid in (
+            ("STR_ITEM_SD_INFO", "STR_HINT_INFO_BACK"),
+            ("STR_CLK_SET_DATE", "STR_HINT_CLK_HDR_NEXT"),
+            ("STR_CLK_SET_TIME", "STR_HINT_CLK_HDR_DONE"),
+        ):
+            gap = (314 - text_px(table[h_sid][l], 12)) - (8 + text_px(table[t_sid][l], 16))
+            min_hdr_gap = min(min_hdr_gap, gap)
+            assert gap >= 8, f"Header overlap [{lang_names[l]}] {t_sid} vs {h_sid}: gap={gap}"
+
+        # Confirm NO / YES buttons (83px wide)
+        for btn_sid in ("STR_VAL_NO", "STR_VAL_YES"):
+            bw = text_px(table[btn_sid][l], 16)
+            assert bw <= 83, f"Confirm button overflow [{lang_names[l]}] {btn_sid}: {bw}px > 83px"
+
+        # Optical center axis labels (248px max)
+        for ax_sid in ("STR_CTR_AXIS_X", "STR_CTR_AXIS_Y"):
+            aw = text_px(f"> {table[ax_sid][l]}: -64 px", 16)
+            assert aw <= 248, f"Center axis overflow [{lang_names[l]}] {ax_sid}: {aw}px > 248px"
+
+        # CAMERA INFO worst-case composed lines (296px max)
+        info_samples = [
+            f"{table['STR_INFO_FS'][l]} {table['STR_INFO_UNFORMATTED'][l]}",
+            f"{table['STR_INFO_SD_BUS'][l]} 24.0 MHz (FB) DMA2",
+            f"{table['STR_INFO_SD_TOTAL'][l]} 128000 MB",
+            f"{table['STR_INFO_SHUTTER'][l]} #65534 ({table['STR_VAL_CNT_WL'][l]} 1023)",
+            f"{table['STR_INFO_BATTERY'][l]} 4.20V (100%)",
+        ]
+        for line in info_samples:
+            iw = text_px(line, 16)
+            assert iw <= 296, f"CAMERA INFO overflow [{lang_names[l]}] '{line}': {iw}px > 296px"
+
+        # Clock UI box labels (59px min box) & context lines (320px)
+        for clk_sid, max_bw in (
+            ("STR_CLK_YEAR", 75), ("STR_CLK_MON", 59), ("STR_CLK_DAY", 59),
+            ("STR_CLK_HOUR", 64), ("STR_CLK_MIN", 64), ("STR_CLK_SEC", 64),
+        ):
+            cw = text_px(table[clk_sid][l], 16)
+            assert cw <= max_bw, f"Clock label overflow [{lang_names[l]}] {clk_sid}: {cw}px > {max_bw}px"
 
     print(f"[layout] ALL 4 languages verified: min_hdr_gap={min_hdr_gap}px, min_row_gap={min_row_gap}px, 0 overlaps")
 
@@ -357,7 +402,10 @@ def write_header(entries16, entries12):
     total_bytes = len(entries16) * (4 + 64) + len(entries12) * (4 + 36)
     with open(OUT_H, "w", encoding="utf-8") as f:
         f.write("/* Auto-generated by scripts/gen_cjk_font.py from NotoSansCJK.ttc (SC/HK/JP Regular) */\n")
-        f.write("#ifndef C3M1_CJK_FONT_H_\n#define C3M1_CJK_FONT_H_\n\n#include <stdint.h>\n\n")
+        f.write("#ifndef C3M1_CJK_FONT_H_\n#define C3M1_CJK_FONT_H_\n\n")
+        f.write("#ifndef C3M1_UI_TEXT_IMPL_\n")
+        f.write("#error \"c3m1_cjk_font.h may only be included by Core/Src/c3m1_ui_text.c\"\n")
+        f.write("#endif\n\n#include <stdint.h>\n\n")
         f.write(f"#define C3M1_CJK16_COUNT {len(entries16)}UL\n")
         f.write(f"#define C3M1_CJK12_COUNT {len(entries12)}UL\n\n")
 

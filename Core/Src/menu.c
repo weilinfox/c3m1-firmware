@@ -84,6 +84,8 @@ enum
     MITEM_COUNT
 };
 
+_Static_assert(STR_COUNT <= 255U, "c3m1_str_id_t must fit in uint8_t");
+
 static const uint8_t s_item_str_ids[MITEM_COUNT] = {
     STR_ITEM_EXP_MODE,
     STR_ITEM_COLOR_MODE,
@@ -272,11 +274,16 @@ static void menu_draw_header(const char *title, const char *hint, uint8_t lang)
 {
     lcd_fill(0, 0, 319, 23, MENU_COL_HEADER_BG);
     lcd_draw_hline(0, 24, 320, CYAN);
-    ui_draw_text(8, 4, 176, 16, title, WHITE, MENU_COL_HEADER_BG, lang);
+    uint16_t title_max = 304U;
     if (hint != NULL)
     {
+        uint16_t hw = ui_text_width(hint, 12U);
+        if (hw > 164U) hw = 164U;
+        uint16_t hx = (uint16_t)(314U - hw);
+        title_max = (hx > 16U) ? (uint16_t)(hx - 16U) : 0U;
         ui_draw_text_right(314, 6, 164, 12, hint, CYAN, MENU_COL_HEADER_BG, lang);
     }
+    ui_draw_text(8, 4, title_max, 16, title, WHITE, MENU_COL_HEADER_BG, lang);
 }
 
 static void menu_draw_footer(const char *status_msg, uint16_t status_col, uint8_t lang)
@@ -286,7 +293,7 @@ static void menu_draw_footer(const char *status_msg, uint16_t status_col, uint8_
     lcd_draw_hline(0, 218, 320, MENU_COL_DIVIDER);
     g_back_color = BLACK;
     snprintf(ver_line, sizeof(ver_line), "%s (%s)", FW_VERSION_STR, FW_GIT_HASH_STR);
-    lcd_show_string(6, 223, 210, 12, 12, ver_line, MENU_COL_DIM);
+    lcd_show_string(6, 223, 196, 12, 12, ver_line, MENU_COL_DIM);
     if (status_msg != NULL)
     {
         ui_draw_text_right(314, 223, 108, 12, status_msg, status_col, BLACK, lang);
@@ -754,9 +761,11 @@ static void menu_show_system_info(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
     uint16_t cslot = (ctx->get_cnt_slots_fn != NULL) ? ctx->get_cnt_slots_fn() : 0U;
     if (cmode != 0U)
     {
-        snprintf(line, sizeof(line), "%s #%05u (WL %u)",
+        snprintf(line, sizeof(line), "%s #%05u (%s %u)",
                  c3m1_tr(lang, STR_INFO_SHUTTER),
-                 (unsigned int)(*ctx->shutter_count), (unsigned int)cslot);
+                 (unsigned int)(*ctx->shutter_count),
+                 c3m1_tr(lang, STR_VAL_CNT_WL),
+                 (unsigned int)cslot);
     }
     else
     {
