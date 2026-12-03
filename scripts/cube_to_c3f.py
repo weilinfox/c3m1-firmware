@@ -64,6 +64,8 @@ def srgb_to_lin(u: float) -> float:
 
 
 def normalize_weights_256(wr: float, wg: float, wb: float):
+    if not (math.isfinite(wr) and math.isfinite(wg) and math.isfinite(wb)):
+        raise ValueError("RGB weights must be finite numbers")
     if wr < 0.0 or wg < 0.0 or wb < 0.0:
         raise ValueError("RGB weights must be non-negative (skip-CCM mono requires positive weights)")
     total = wr + wg + wb
@@ -159,7 +161,7 @@ def sample_trilinear(data, n: int, r: float, g: float, b: float):
     return tuple(out)
 
 
-def build_parametric_tone_curve(curve_preset: str, contrast: float, gamma: float, black: float, white: float) -> bytes:
+def build_parametric_tone_curve(curve_preset: str, contrast: float, gamma: float, black, white: float) -> bytes:
     """Build a smooth 256-entry sRGB8 -> sRGB8 tone curve."""
     # Preset base S-curve parameters (strength, shadow_toe, hi_rolloff, black_lift)
     presets = {
@@ -169,8 +171,15 @@ def build_parametric_tone_curve(curve_preset: str, contrast: float, gamma: float
         "hc":      (0.85, 0.08, 0.05, 0.0),  # Punchy street high-contrast B&W
     }
     s_amt, toe_cut, hi_soft, lift = presets[curve_preset]
-    if black == 0.0 and lift > 0.0:
-        black = lift
+    black_val = lift if black is None else float(black)
+    if not (math.isfinite(contrast) and math.isfinite(gamma) and math.isfinite(black_val) and math.isfinite(white)):
+        raise ValueError("--contrast, --gamma, --black, and --white must be finite numbers")
+    if contrast <= 0.0:
+        raise ValueError(f"--contrast must be > 0, got {contrast}")
+    if gamma <= 0.0:
+        raise ValueError(f"--gamma must be > 0, got {gamma}")
+    if not (0.0 <= black_val < white <= 255.0):
+        raise ValueError(f"Expected 0 <= --black < --white <= 255, got black={black_val}, white={white}")
 
     out = bytearray(256)
     for i in range(256):
@@ -180,7 +189,7 @@ def build_parametric_tone_curve(curve_preset: str, contrast: float, gamma: float
             x = clamp01((x - toe_cut * 0.5) / (1.0 - toe_cut * 0.5))
         # Midtone gamma
         if abs(gamma - 1.0) > 1e-6:
-            x = clamp01(x) ** (1.0 / max(gamma, 0.1))
+            x = clamp01(x) ** (1.0 / gamma)
         # Smooth logistic S-curve around 0.5
         if s_amt > 1e-6:
             k = 1.0 + s_amt * 5.0
@@ -195,8 +204,8 @@ def build_parametric_tone_curve(curve_preset: str, contrast: float, gamma: float
         # Extra contrast multiplier around 0.5
         if abs(contrast - 1.0) > 1e-6:
             x = clamp01((x - 0.5) * contrast + 0.5)
-        # Map into [black, white]
-        v = black + x * (white - black)
+        # Map into [black_val, white]
+        v = black_val + x * (white - black_val)
         out[i] = max(0, min(255, int(round(v))))
     return bytes(out)
 
@@ -310,12 +319,12 @@ def main():
     ap.add_argument("--filter", choices=sorted(MONO_FILTER_PRESETS.keys()), default=None,
                     help="Optical filter weight preset for --mono (default: neutral, or auto-estimated from .cube)")
     ap.add_argument("--weights", default="", help="Custom linear RGB weights 'R,G,B' for --mono (auto-normalized to sum 256)")
-    ap.add_argument("--curve", choices=("flat", "classic", "filmic", "hc"), default="classic",
+    ap.add_argument("--curve", choices=("flat", "classic", "filmic", "hc"), default=None,
                     help="Tone curve preset for parametric --mono (default: classic)")
-    ap.add_argument("--contrast", type=float, default=1.0, help="Extra midtone contrast multiplier for parametric --mono (default: 1.0)")
-    ap.add_argument("--gamma", type=float, default=1.0, help="Midtone gamma for parametric --mono (default: 1.0)")
-    ap.add_argument("--black", type=float, default=0.0, help="Black point 0..127 for parametric --mono (default: 0)")
-    ap.add_argument("--white", type=float, default=255.0, help="White point 128..255 for parametric --mono (default: 255)")
+    ap.add_argument("--contrast", type=float, default=None, help="Extra midtone contrast multiplier for parametric --mono (default: 1.0)")
+    ap.add_argument("--gamma", type=float, default=None, help="Midtone gamma for parametric --mono (default: 1.0)")
+    ap.add_argument("--black", type=float, default=None, help="Black point 0..254 for parametric --mono (default: preset lift / 0)")
+    ap.add_argument("--white", type=float, default=None, help="White point 1..255 for parametric --mono (default: 255)")
     args = ap.parse_args()
 
     if args.verify:
@@ -333,10 +342,18 @@ def main():
                 wr, wg, wb = MONO_FILTER_PRESETS[args.filter]
             else:
                 wr, wg, wb = MONO_FILTER_PRESETS["neutral"]
-            tone = build_parametric_tone_curve(args.curve, args.contrast, args.gamma, args.black, args.white)
+            tone = build_parametric_tone_curve(
+                args.curve or "classic",
+                1.0 if args.contrast is None else args.contrast,
+                1.0 if args.gamma is None else args.gamma,
+                args.black,
+                255.0 if args.white is None else args.white,
+            )
             stem = os.path.splitext(os.path.basename(out_path))[0]
             name = args.name or stem.upper()
         elif len(args.inputs) == 2:
+            if any(v is not None for v in (args.curve, args.contrast, args.gamma, args.black, args.white)):
+                ap.error("Parametric curve flags (--curve/--contrast/--gamma/--black/--white) cannot be combined with .cube extraction")
             in_path, out_path = args.inputs
             title, size, dmin, dmax, data = parse_cube(in_path)
             tone, est_w = extract_mono_from_cube(data, size, dmin, dmax)
