@@ -4910,23 +4910,7 @@ static uint16_t camera_get_capture_iso(void)
     {
         return (uint16_t)(100U << (g_iso_idx - 1U));
     }
-    static const uint16_t s_iso_steps[16] = {
-        100U, 125U, 160U, 200U, 250U, 320U, 400U, 500U,
-        640U, 800U, 1000U, 1250U, 1600U, 2000U, 2500U, 3200U
-    };
-    uint32_t iso = ((uint32_t)g_auto_gain_q4 * 100UL + 8UL) / 16UL;
-    uint16_t best = s_iso_steps[0];
-    uint32_t best_diff = 10000UL;
-    for (uint8_t i = 0U; i < 16U; i++)
-    {
-        uint32_t d = (iso > s_iso_steps[i]) ? (iso - s_iso_steps[i]) : (s_iso_steps[i] - iso);
-        if (d < best_diff)
-        {
-            best_diff = d;
-            best = s_iso_steps[i];
-        }
-    }
-    return best;
+    return ov7725_snap_iso(g_auto_gain_q4);
 }
 
 static void camera_build_capture_exif(uint32_t exact_fast_lines, c3m1_dng_exif_t *out)
@@ -9679,16 +9663,28 @@ int main(void)
     key_init_state();
     g_dial_pos = camera_sync_dial_on_resume();
 
-    /* Probe OV7725 once, then stay permanently in 644x480 GRBG RAW mode (zero mode switches) */
-    if (ov7725_init() == 0)
+    /* Probe & initialize OV7725 directly into 644x480 GRBG RAW mode (single reset, zero YUV overhead) */
+    uint8_t cmos_err = ov7725_RAW_init();
+    if (cmos_err == 0U)
     {
         C3M1_LOG("CMOS_Init_Successfully\r\n");
     }
-    ov7725_RAW_init();
+    else
+    {
+        C3M1_LOG("CMOS_Init_Failed (%u)\r\n", (unsigned int)cmos_err);
+    }
     raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8, 1U, 500U, 16U);
     raw_apply_preview_exposure(1U);
 
     boot_anim_finish(boot_t0);
+
+    if (cmos_err != 0U)
+    {
+        osd_show_toast("SENSOR ERR!", RED, 1500);
+        delay_ms(1500);
+        g_toast_until = 0;
+        lcd_clear(BLACK);
+    }
 
     if (!sd_ok)
     {

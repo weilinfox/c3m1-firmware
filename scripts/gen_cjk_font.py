@@ -452,8 +452,47 @@ def write_header(entries16, entries12):
     print(f"[font] Wrote {OUT_H}: 16px={len(entries16)} glyphs, 12px={len(entries12)} glyphs, total={total_bytes} B ({total_bytes/1024:.1f} KB)")
 
 
+def check_coverage(table, natives, header_path):
+    """Font-free CI check: verify layout budgets and that every needed non-ASCII glyph exists in c3m1_cjk_font.h."""
+    verify_layout(table, natives)
+    need16, need12 = collect_needed_chars(table, natives)
+    src = open(header_path, encoding="utf-8").read()
+
+    def parse_keys(arr_name):
+        m = re.search(rf"{arr_name}\s*\[[^\]]*\]\s*=\s*\{{([^}}]*)\}};", src, re.S)
+        assert m, f"Could not find {arr_name} in {header_path}"
+        keys = [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]+)UL", m.group(1))]
+        assert keys == sorted(set(keys)), f"{arr_name} is not strictly sorted/unique (binary search will fail)"
+        return keys
+
+    keys16 = parse_keys("s_cjk16_keys")
+    keys12 = parse_keys("s_cjk12_keys")
+    cps16 = {k & 0xFFFFFF for k in keys16}
+    cps12 = {k & 0xFFFFFF for k in keys12}
+
+    miss16 = sorted({cp for _, cp in need16 if cp not in cps16})
+    miss12 = sorted({cp for _, cp in need12 if cp not in cps12})
+    if miss16 or miss12:
+        if miss16:
+            chars = " ".join(f"U+{cp:04X}({chr(cp)})" for cp in miss16)
+            print(f"ERROR: Missing 16px glyphs in {header_path}: {chars}", file=sys.stderr)
+        if miss12:
+            chars = " ".join(f"U+{cp:04X}({chr(cp)})" for cp in miss12)
+            print(f"ERROR: Missing 12px glyphs in {header_path}: {chars}", file=sys.stderr)
+        sys.exit(1)
+
+    print(
+        f"[check] CJK font coverage OK: "
+        f"16px={len({cp for _, cp in need16})}/{len(keys16)} glyphs, "
+        f"12px={len({cp for _, cp in need12})}/{len(keys12)} glyphs"
+    )
+
+
 def main():
     table, natives = parse_i18n_strings(I18N_C)
+    if "--check-coverage" in sys.argv[1:]:
+        check_coverage(table, natives, OUT_H)
+        return
     verify_layout(table, natives)
 
     ft = ctypes.CDLL(FREETYPE_LIB)

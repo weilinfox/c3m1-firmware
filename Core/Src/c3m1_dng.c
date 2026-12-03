@@ -399,13 +399,16 @@ static const char s_make[]   = "CAYE";
 static const char s_model[]  = "C3M1";
 static const char s_unique[] = "CAYE C3M1";
 
-void c3m1_dng_build_header(uint8_t *out,
-                           const uint16_t inv_gamma_12[256],
-                           const uint16_t bl4[4],
-                           uint16_t wb_r_q8,
-                           uint16_t wb_b_q8,
-                           const c3m1_dng_exif_t *exif,
-                           const c3m1_dng_lens_t *lens)
+static void dng_build_header_common(uint8_t *out,
+                                    uint8_t is_hdr,
+                                    const uint16_t inv_gamma_12[256],
+                                    const uint16_t bl4[4],
+                                    uint16_t white_level,
+                                    int32_t baseline_ev_x100,
+                                    uint16_t wb_r_q8,
+                                    uint16_t wb_b_q8,
+                                    const c3m1_dng_exif_t *exif,
+                                    const c3m1_dng_lens_t *lens)
 {
     char s_dt[20];
     c3m1_clock_format_exif(s_dt);
@@ -426,10 +429,10 @@ void c3m1_dng_build_header(uint8_t *out,
     const char *desc_str = (exif != NULL) ? dng_color_mode_desc(exif->color_mode, &desc_len) : NULL;
     uint8_t has_desc = (desc_str != NULL && desc_len > 0UL) ? 1U : 0U;
 
-    const uint16_t ifd0_cnt    = has_desc ? 30U : 29U;
+    const uint16_t ifd0_cnt    = (uint16_t)((has_desc ? 30U : 29U) + (is_hdr ? 1U : 0U));
     const uint32_t ifd0_off    = 8U;
     const uint32_t subifd_off  = (ifd0_off + 2U + (uint32_t)ifd0_cnt * 12U + 4U + 3U) & ~3UL;
-    const uint16_t subifd_cnt  = has_op3 ? 25U : 24U;
+    const uint16_t subifd_cnt  = (uint16_t)((has_op3 ? 25U : 24U) - (is_hdr ? 1U : 0U));
     const uint32_t exififd_off = (subifd_off + 2U + (uint32_t)subifd_cnt * 12U + 4U + 3U) & ~3UL;
     const uint32_t lm_len      = exif_lens_model_len(exif);
     const uint32_t exif_cnt    = 6UL + ((exif != NULL && exif->exp_program >= 1U && exif->exp_program <= 4U) ? 1UL : 0UL)
@@ -489,11 +492,30 @@ void c3m1_dng_build_header(uint8_t *out,
     wr32(out, off_asn + 8U,  wb_min); wr32(out, off_asn + 12U, 256UL);
     wr32(out, off_asn + 16U, wb_min); wr32(out, off_asn + 20U, wb_b_q8);
 
+    uint32_t off_bev = 0UL;
+    if (is_hdr)
+    {
+        off_bev = alloc_data(&data_pos, 8U);
+        wr32(out, off_bev + 0U, (uint32_t)baseline_ev_x100);
+        wr32(out, off_bev + 4U, 100U);
+    }
+
     uint32_t off_bl = alloc_data(&data_pos, 4U * 2U);
-    wr16(out, off_bl + 0U, bl4[0]); /* G0 (even row, even col) */
-    wr16(out, off_bl + 2U, bl4[1]); /* R  (even row, odd col)  */
-    wr16(out, off_bl + 4U, bl4[2]); /* B  (odd row, even col)  */
-    wr16(out, off_bl + 6U, bl4[3]); /* G1 (odd row, odd col)   */
+    if (is_hdr || bl4 == NULL)
+    {
+        /* HDR data is already black-subtracted -> (0,0,0,0) */
+        wr16(out, off_bl + 0U, 0U);
+        wr16(out, off_bl + 2U, 0U);
+        wr16(out, off_bl + 4U, 0U);
+        wr16(out, off_bl + 6U, 0U);
+    }
+    else
+    {
+        wr16(out, off_bl + 0U, bl4[0]); /* G0 (even row, even col) */
+        wr16(out, off_bl + 2U, bl4[1]); /* R  (even row, odd col)  */
+        wr16(out, off_bl + 4U, bl4[2]); /* B  (odd row, even col)  */
+        wr16(out, off_bl + 6U, bl4[3]); /* G1 (odd row, odd col)   */
+    }
 
     uint32_t off_scale = alloc_data(&data_pos, 2U * 8U);
     wr32(out, off_scale + 0U,  1U); wr32(out, off_scale + 4U,  1U);
@@ -517,10 +539,14 @@ void c3m1_dng_build_header(uint8_t *out,
         memcpy(&out[off_op3], op3_buf, op3_len);
     }
 
-    uint32_t off_lin = alloc_data(&data_pos, 256U * 2U);
-    for (uint16_t i = 0; i < 256U; i++)
+    uint32_t off_lin = 0UL;
+    if (!is_hdr)
     {
-        wr16(out, off_lin + (uint32_t)i * 2U, inv_gamma_12[i]);
+        off_lin = alloc_data(&data_pos, 256U * 2U);
+        for (uint16_t i = 0; i < 256U; i++)
+        {
+            wr16(out, off_lin + (uint32_t)i * 2U, inv_gamma_12[i]);
+        }
     }
 
     /* ---- Write IFD0: 160x120 RGB Embedded Preview (tags strictly ascending) ---- */
@@ -559,6 +585,10 @@ void c3m1_dng_build_header(uint8_t *out,
     wr_entry(out, &p, 0xC621U, TIFF_SRATIONAL, 9U, off_cm1);                  /* ColorMatrix1 (StdA) */
     wr_entry(out, &p, 0xC622U, TIFF_SRATIONAL, 9U, off_cm2);                  /* ColorMatrix2 (D65) */
     wr_entry(out, &p, 0xC628U, TIFF_RATIONAL,  3U, off_asn);                  /* AsShotNeutral (AWB) */
+    if (is_hdr)
+    {
+        wr_entry(out, &p, 0xC62AU, TIFF_SRATIONAL, 1U, off_bev);              /* BaselineExposure */
+    }
     wr_entry(out, &p, 0xC65AU, TIFF_SHORT,     1U, 17U);                      /* CalibrationIlluminant1 = StdA */
     wr_entry(out, &p, 0xC65BU, TIFF_SHORT,     1U, 21U);                      /* CalibrationIlluminant2 = D65 */
     wr32(out, p, 0U); /* Next IFD = 0 */
@@ -571,22 +601,25 @@ void c3m1_dng_build_header(uint8_t *out,
     wr_entry(out, &p, 0x00FEU, TIFF_LONG,      1U, 0U);                     /* NewSubfileType: Full-res */
     wr_entry(out, &p, 0x0100U, TIFF_LONG,      1U, C3M1_DNG_RAW_W);         /* ImageWidth = 644 */
     wr_entry(out, &p, 0x0101U, TIFF_LONG,      1U, C3M1_DNG_RAW_H);         /* ImageLength = 480 */
-    wr_entry(out, &p, 0x0102U, TIFF_SHORT,     1U, 8U);                     /* BitsPerSample = 8 */
+    wr_entry(out, &p, 0x0102U, TIFF_SHORT,     1U, is_hdr ? 16U : 8U);      /* BitsPerSample */
     wr_entry(out, &p, 0x0103U, TIFF_SHORT,     1U, 1U);                     /* Compression = None */
     wr_entry(out, &p, 0x0106U, TIFF_SHORT,     1U, 32803U);                 /* Photometric = CFA */
     wr_entry(out, &p, 0x0111U, TIFF_LONG,      1U, C3M1_DNG_RAW_OFFSET);    /* StripOffsets */
     wr_entry(out, &p, 0x0115U, TIFF_SHORT,     1U, 1U);                     /* SamplesPerPixel = 1 */
     wr_entry(out, &p, 0x0116U, TIFF_LONG,      1U, C3M1_DNG_RAW_H);         /* RowsPerStrip = 480 */
-    wr_entry(out, &p, 0x0117U, TIFF_LONG,      1U, C3M1_DNG_RAW_BYTES);     /* StripByteCounts = 309120 */
+    wr_entry(out, &p, 0x0117U, TIFF_LONG,      1U, is_hdr ? C3M1_DNG_HDR_RAW_BYTES : C3M1_DNG_RAW_BYTES);
     wr_entry(out, &p, 0x011CU, TIFF_SHORT,     1U, 1U);                     /* PlanarConfiguration = 1 */
     wr_entry(out, &p, 0x828DU, TIFF_SHORT,     2U, 0x00020002UL);           /* CFARepeatPatternDim 2x2 */
     wr_entry(out, &p, 0x828EU, TIFF_BYTE,      4U, 0x01020001UL);           /* CFAPattern GRBG */
     wr_entry(out, &p, 0xC616U, TIFF_BYTE,      3U, 0x00020100UL);           /* CFAPlaneColor RGB */
     wr_entry(out, &p, 0xC617U, TIFF_SHORT,     1U, 1U);                     /* CFALayout = Rectangular */
-    wr_entry(out, &p, 0xC618U, TIFF_SHORT,     256U, off_lin);              /* LinearizationTable */
+    if (!is_hdr)
+    {
+        wr_entry(out, &p, 0xC618U, TIFF_SHORT, 256U, off_lin);              /* LinearizationTable */
+    }
     wr_entry(out, &p, 0xC619U, TIFF_SHORT,     2U, 0x00020002UL);           /* BlackLevelRepeatDim 2x2 */
     wr_entry(out, &p, 0xC61AU, TIFF_SHORT,     4U, off_bl);                 /* BlackLevel GRBG */
-    wr_entry(out, &p, 0xC61DU, TIFF_LONG,      1U, 4064U);                  /* WhiteLevel = 4064 */
+    wr_entry(out, &p, 0xC61DU, TIFF_LONG,      1U, is_hdr ? (uint32_t)white_level : 4064UL); /* WhiteLevel */
     wr_entry(out, &p, 0xC61EU, TIFF_RATIONAL,  2U, off_scale);              /* DefaultScale 1/1, 1/1 */
     wr_entry(out, &p, 0xC61FU, TIFF_SHORT,     2U, 0x00000000UL);           /* DefaultCropOrigin 0,0 */
     wr_entry(out, &p, 0xC620U, TIFF_SHORT,     2U, 0x01E00280UL);           /* DefaultCropSize 640x480 */
@@ -601,6 +634,17 @@ void c3m1_dng_build_header(uint8_t *out,
     write_exif_ifd(out, exififd_off, off_dt, off_exp, off_fnum, off_ev, off_focal, off_lm, lm_len, exif);
 }
 
+void c3m1_dng_build_header(uint8_t *out,
+                           const uint16_t inv_gamma_12[256],
+                           const uint16_t bl4[4],
+                           uint16_t wb_r_q8,
+                           uint16_t wb_b_q8,
+                           const c3m1_dng_exif_t *exif,
+                           const c3m1_dng_lens_t *lens)
+{
+    dng_build_header_common(out, 0U, inv_gamma_12, bl4, 4064U, 0L, wb_r_q8, wb_b_q8, exif, lens);
+}
+
 void c3m1_dng_build_hdr_header(uint8_t *out,
                                uint16_t white_level,
                                int32_t baseline_ev_x100,
@@ -609,191 +653,5 @@ void c3m1_dng_build_hdr_header(uint8_t *out,
                                const c3m1_dng_exif_t *exif,
                                const c3m1_dng_lens_t *lens)
 {
-    char s_dt[20];
-    c3m1_clock_format_exif(s_dt);
-
-    memset(out, 0, C3M1_DNG_HEADER_SIZE);
-
-    out[0] = 'I';
-    out[1] = 'I';
-    wr16(out, 2U, 42U);
-    wr32(out, 4U, 8U);
-
-    uint8_t op3_buf[160];
-    uint32_t op3_len = build_opcode_list3(op3_buf, lens);
-    uint8_t has_op3  = (op3_len > 0UL) ? 1U : 0U;
-
-    uint32_t desc_len = 0UL;
-    const char *desc_str = (exif != NULL) ? dng_color_mode_desc(exif->color_mode, &desc_len) : NULL;
-    uint8_t has_desc = (desc_str != NULL && desc_len > 0UL) ? 1U : 0U;
-
-    const uint16_t ifd0_cnt    = has_desc ? 31U : 30U;
-    const uint32_t ifd0_off    = 8U;
-    const uint32_t subifd_off  = (ifd0_off + 2U + (uint32_t)ifd0_cnt * 12U + 4U + 3U) & ~3UL;
-    const uint16_t subifd_cnt  = has_op3 ? 24U : 23U;
-    const uint32_t exififd_off = (subifd_off + 2U + (uint32_t)subifd_cnt * 12U + 4U + 3U) & ~3UL;
-    const uint32_t lm_len      = exif_lens_model_len(exif);
-    const uint32_t exif_cnt    = 6UL + ((exif != NULL && exif->exp_program >= 1U && exif->exp_program <= 4U) ? 1UL : 0UL)
-                                     + ((exif != NULL && exif->focal_x10 > 0U) ? 1UL : 0UL)
-                                     + ((exif != NULL && exif->focal_eq35 > 0U) ? 1UL : 0UL)
-                                     + ((lm_len > 0UL) ? 1UL : 0UL);
-    uint32_t data_pos          = (exififd_off + 2U + exif_cnt * 12U + 4U + 3U) & ~3UL;
-
-    uint32_t off_bps_rgb = alloc_data(&data_pos, 6U);
-    wr16(out, off_bps_rgb + 0U, 8U);
-    wr16(out, off_bps_rgb + 2U, 8U);
-    wr16(out, off_bps_rgb + 4U, 8U);
-
-    uint32_t off_desc = 0UL;
-    if (has_desc)
-    {
-        off_desc = alloc_data(&data_pos, desc_len);
-        memcpy(&out[off_desc], desc_str, desc_len);
-    }
-
-    uint32_t off_make = alloc_data(&data_pos, sizeof(s_make));
-    memcpy(&out[off_make], s_make, sizeof(s_make));
-
-    uint32_t off_model = alloc_data(&data_pos, sizeof(s_model));
-    memcpy(&out[off_model], s_model, sizeof(s_model));
-
-    uint32_t off_unique = alloc_data(&data_pos, sizeof(s_unique));
-    memcpy(&out[off_unique], s_unique, sizeof(s_unique));
-
-    uint32_t off_res = alloc_data(&data_pos, 8U);
-    wr32(out, off_res + 0U, 72U);
-    wr32(out, off_res + 4U, 1U);
-
-    uint32_t off_dt = alloc_data(&data_pos, sizeof(s_dt));
-    memcpy(&out[off_dt], s_dt, sizeof(s_dt));
-
-    uint32_t off_exp   = alloc_data(&data_pos, 8U);
-    uint32_t off_fnum  = alloc_data(&data_pos, 8U);
-    uint32_t off_ev    = alloc_data(&data_pos, 8U);
-    uint32_t off_focal = (exif != NULL && exif->focal_x10 > 0U) ? alloc_data(&data_pos, 8U) : 0UL;
-    uint32_t off_lm    = (lm_len > 4UL) ? alloc_data(&data_pos, lm_len) : 0UL;
-
-    uint32_t off_cm1 = alloc_data(&data_pos, 9U * 8U);
-    wr_color_matrix(out, off_cm1, s_color_matrix1);
-    uint32_t off_cm2 = alloc_data(&data_pos, 9U * 8U);
-    wr_color_matrix(out, off_cm2, s_color_matrix2);
-
-    if (wb_r_q8 == 0U) wb_r_q8 = 256U;
-    if (wb_b_q8 == 0U) wb_b_q8 = 256U;
-    uint32_t wb_min = 256UL;
-    if (wb_r_q8 < wb_min) wb_min = wb_r_q8;
-    if (wb_b_q8 < wb_min) wb_min = wb_b_q8;
-    uint32_t off_asn = alloc_data(&data_pos, 3U * 8U);
-    wr32(out, off_asn + 0U,  wb_min); wr32(out, off_asn + 4U,  wb_r_q8);
-    wr32(out, off_asn + 8U,  wb_min); wr32(out, off_asn + 12U, 256UL);
-    wr32(out, off_asn + 16U, wb_min); wr32(out, off_asn + 20U, wb_b_q8);
-
-    uint32_t off_bev = alloc_data(&data_pos, 8U);
-    wr32(out, off_bev + 0U, (uint32_t)baseline_ev_x100);
-    wr32(out, off_bev + 4U, 100U);
-
-    uint32_t off_bl = alloc_data(&data_pos, 4U * 2U); /* Already black-subtracted -> (0,0,0,0) */
-    wr16(out, off_bl + 0U, 0U);
-    wr16(out, off_bl + 2U, 0U);
-    wr16(out, off_bl + 4U, 0U);
-    wr16(out, off_bl + 6U, 0U);
-
-    uint32_t off_scale = alloc_data(&data_pos, 2U * 8U);
-    wr32(out, off_scale + 0U,  1U); wr32(out, off_scale + 4U,  1U);
-    wr32(out, off_scale + 8U,  1U); wr32(out, off_scale + 12U, 1U);
-
-    uint32_t off_active = alloc_data(&data_pos, 4U * 4U);
-    wr32(out, off_active + 0U,  0U);
-    wr32(out, off_active + 4U,  0U);
-    wr32(out, off_active + 8U,  480U);
-    wr32(out, off_active + 12U, 640U);
-
-    uint32_t off_noise = alloc_data(&data_pos, 48U);
-    memcpy(&out[off_noise + 0U],  s_noise_pair, 16U);
-    memcpy(&out[off_noise + 16U], s_noise_pair, 16U);
-    memcpy(&out[off_noise + 32U], s_noise_pair, 16U);
-
-    uint32_t off_op3 = 0UL;
-    if (has_op3)
-    {
-        off_op3 = alloc_data(&data_pos, op3_len);
-        memcpy(&out[off_op3], op3_buf, op3_len);
-    }
-
-    /* ---- IFD0: 160x120 Tone-Mapped RGB Embedded Preview (30..31 tags, strictly ascending) ---- */
-    uint32_t p = ifd0_off;
-    wr16(out, p, ifd0_cnt);
-    p += 2U;
-
-    wr_entry(out, &p, 0x00FEU, TIFF_LONG,      1U, 1U);
-    wr_entry(out, &p, 0x0100U, TIFF_LONG,      1U, C3M1_DNG_THUMB_W);
-    wr_entry(out, &p, 0x0101U, TIFF_LONG,      1U, C3M1_DNG_THUMB_H);
-    wr_entry(out, &p, 0x0102U, TIFF_SHORT,     3U, off_bps_rgb);
-    wr_entry(out, &p, 0x0103U, TIFF_SHORT,     1U, 1U);
-    wr_entry(out, &p, 0x0106U, TIFF_SHORT,     1U, 2U);
-    if (has_desc)
-    {
-        wr_entry(out, &p, 0x010EU, TIFF_ASCII, desc_len, off_desc);
-    }
-    wr_entry(out, &p, 0x010FU, TIFF_ASCII,     sizeof(s_make), off_make);
-    wr_entry(out, &p, 0x0110U, TIFF_ASCII,     sizeof(s_model), off_model);
-    wr_entry(out, &p, 0x0111U, TIFF_LONG,      1U, C3M1_DNG_THUMB_OFFSET);
-    wr_entry(out, &p, 0x0112U, TIFF_SHORT,     1U, 1U);
-    wr_entry(out, &p, 0x0115U, TIFF_SHORT,     1U, 3U);
-    wr_entry(out, &p, 0x0116U, TIFF_LONG,      1U, C3M1_DNG_THUMB_H);
-    wr_entry(out, &p, 0x0117U, TIFF_LONG,      1U, C3M1_DNG_THUMB_BYTES);
-    wr_entry(out, &p, 0x011AU, TIFF_RATIONAL,  1U, off_res);
-    wr_entry(out, &p, 0x011BU, TIFF_RATIONAL,  1U, off_res);
-    wr_entry(out, &p, 0x011CU, TIFF_SHORT,     1U, 1U);
-    wr_entry(out, &p, 0x0128U, TIFF_SHORT,     1U, 2U);
-    wr_entry(out, &p, 0x0132U, TIFF_ASCII,     sizeof(s_dt), off_dt);
-    wr_entry(out, &p, 0x014AU, TIFF_LONG,      1U, subifd_off);
-    wr_entry(out, &p, 0x8769U, TIFF_LONG,      1U, exififd_off);            /* ExifIFD */
-    wr_entry(out, &p, 0x9216U, TIFF_BYTE,      4U, 0x00000001UL);
-    wr_entry(out, &p, 0xC612U, TIFF_BYTE,      4U, 0x00000401UL);
-    wr_entry(out, &p, 0xC613U, TIFF_BYTE,      4U, 0x00000101UL);
-    wr_entry(out, &p, 0xC614U, TIFF_ASCII,     sizeof(s_unique), off_unique);
-    wr_entry(out, &p, 0xC621U, TIFF_SRATIONAL, 9U, off_cm1);
-    wr_entry(out, &p, 0xC622U, TIFF_SRATIONAL, 9U, off_cm2);
-    wr_entry(out, &p, 0xC628U, TIFF_RATIONAL,  3U, off_asn);
-    wr_entry(out, &p, 0xC62AU, TIFF_SRATIONAL, 1U, off_bev);                /* BaselineExposure */
-    wr_entry(out, &p, 0xC65AU, TIFF_SHORT,     1U, 17U);                    /* CalibrationIlluminant1 = StdA */
-    wr_entry(out, &p, 0xC65BU, TIFF_SHORT,     1U, 21U);                    /* CalibrationIlluminant2 = D65 */
-    wr32(out, p, 0U);
-
-    /* ---- SubIFD: Full-Resolution 644x480 16-bit Linear HDR GRBG RAW (23..24 tags, ascending) ---- */
-    p = subifd_off;
-    wr16(out, p, subifd_cnt);
-    p += 2U;
-
-    wr_entry(out, &p, 0x00FEU, TIFF_LONG,      1U, 0U);
-    wr_entry(out, &p, 0x0100U, TIFF_LONG,      1U, C3M1_DNG_RAW_W);
-    wr_entry(out, &p, 0x0101U, TIFF_LONG,      1U, C3M1_DNG_RAW_H);
-    wr_entry(out, &p, 0x0102U, TIFF_SHORT,     1U, 16U);                    /* BitsPerSample = 16 */
-    wr_entry(out, &p, 0x0103U, TIFF_SHORT,     1U, 1U);
-    wr_entry(out, &p, 0x0106U, TIFF_SHORT,     1U, 32803U);
-    wr_entry(out, &p, 0x0111U, TIFF_LONG,      1U, C3M1_DNG_RAW_OFFSET);
-    wr_entry(out, &p, 0x0115U, TIFF_SHORT,     1U, 1U);
-    wr_entry(out, &p, 0x0116U, TIFF_LONG,      1U, C3M1_DNG_RAW_H);
-    wr_entry(out, &p, 0x0117U, TIFF_LONG,      1U, C3M1_DNG_HDR_RAW_BYTES); /* 618,240 B */
-    wr_entry(out, &p, 0x011CU, TIFF_SHORT,     1U, 1U);
-    wr_entry(out, &p, 0x828DU, TIFF_SHORT,     2U, 0x00020002UL);
-    wr_entry(out, &p, 0x828EU, TIFF_BYTE,      4U, 0x01020001UL);
-    wr_entry(out, &p, 0xC616U, TIFF_BYTE,      3U, 0x00020100UL);
-    wr_entry(out, &p, 0xC617U, TIFF_SHORT,     1U, 1U);
-    wr_entry(out, &p, 0xC619U, TIFF_SHORT,     2U, 0x00020002UL);
-    wr_entry(out, &p, 0xC61AU, TIFF_SHORT,     4U, off_bl);
-    wr_entry(out, &p, 0xC61DU, TIFF_LONG,      1U, (uint32_t)white_level);  /* 12-bit / 14-bit WL */
-    wr_entry(out, &p, 0xC61EU, TIFF_RATIONAL,  2U, off_scale);
-    wr_entry(out, &p, 0xC61FU, TIFF_SHORT,     2U, 0x00000000UL);
-    wr_entry(out, &p, 0xC620U, TIFF_SHORT,     2U, 0x01E00280UL);
-    wr_entry(out, &p, 0xC68DU, TIFF_LONG,      4U, off_active);
-    if (has_op3)
-    {
-        wr_entry(out, &p, 0xC74EU, TIFF_UNDEFINED, op3_len, off_op3);
-    }
-    wr_entry(out, &p, 0xC761U, TIFF_DOUBLE,    6U, off_noise);
-    wr32(out, p, 0U);
-
-    write_exif_ifd(out, exififd_off, off_dt, off_exp, off_fnum, off_ev, off_focal, off_lm, lm_len, exif);
+    dng_build_header_common(out, 1U, NULL, NULL, white_level, baseline_ev_x100, wb_r_q8, wb_b_q8, exif, lens);
 }

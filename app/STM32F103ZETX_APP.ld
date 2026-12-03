@@ -15,7 +15,7 @@ ENTRY(Reset_Handler)
 
 _estack = 0x20010000;
 
-_Min_Heap_Size  = 0x200;
+_Min_Heap_Size  = 0x0;    /* Dynamic heap disabled (_sbrk always returns ENOMEM) */
 _Min_Stack_Size = 0x2200; /* 8.5 KB guaranteed minimum stack (covers ~8.1 KB AEB color-warp + nested IRQ peak) */
 
 MEMORY

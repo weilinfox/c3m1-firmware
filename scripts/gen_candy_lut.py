@@ -10,6 +10,7 @@ Usage:
 import argparse
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -264,19 +265,35 @@ def write_png(path: str, w: int, h: int, rgb_bytes: bytes):
         f.write(png)
 
 
+def decode_image_rgb(path: str, tmp_dir: str, idx: int):
+    if path.lower().endswith(".bmp"):
+        return read_bmp_rgb(path)
+    sips = shutil.which("sips")
+    if sips:
+        bmp = os.path.join(tmp_dir, f"{idx}.bmp")
+        subprocess.run(
+            [sips, "-s", "format", "bmp", path, "--out", bmp],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        return read_bmp_rgb(bmp)
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise RuntimeError(
+            "Preview decoding requires macOS 'sips', Pillow ('pip install pillow'), or 24-bit .bmp input."
+        ) from exc
+    im = Image.open(path).convert("RGB")
+    return im.width, im.height, im.tobytes()
+
+
 def render_preview(c3f_path: str, img_paths, out_png: str):
     lut = load_c3f(c3f_path)
     tiles = []
     with tempfile.TemporaryDirectory() as td:
         for idx, jp in enumerate(img_paths):
-            bmp = os.path.join(td, f"{idx}.bmp")
-            subprocess.run(
-                ["/usr/bin/sips", "-s", "format", "bmp", jp, "--out", bmp],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
-            w, h, rgb = read_bmp_rgb(bmp)
+            w, h, rgb = decode_image_rgb(jp, td, idx)
             g75 = apply_c3f_tetra_rgb(lut, rgb, 0.75)
             g100 = apply_c3f_tetra_rgb(lut, rgb, 1.00)
             tiles.append((w, h, rgb, g75, g100))

@@ -10,6 +10,9 @@
 #include "c3m1_lut.h"
 #include "c3m1_jpeg.h"
 #include "fatfs.h"
+#if defined(C3M1_APP_BUILD)
+#include "c3m1_bl_api.h"
+#endif
 
 _Static_assert(sizeof(c3m1_c3f_hdr_t) == C3M1_C3F_HDR_BYTES, "c3m1_c3f_hdr_t must be 32 bytes");
 _Static_assert(C3M1_LUT_DATA_BYTES >= (C3M1_LUT_MONO_BYTES * 2U), "s_lut.lut must hold raw + blended 256B mono curves");
@@ -36,6 +39,9 @@ static c3m1_lut_state_t s_lut;
 
 static uint32_t lut_crc32_ieee(const uint8_t *data, uint32_t len)
 {
+#if defined(C3M1_APP_BUILD)
+    return C3M1_BL->crc32_update(0UL, data, len);
+#else
     uint32_t crc = 0xFFFFFFFFUL;
     for (uint32_t i = 0UL; i < len; i++)
     {
@@ -46,6 +52,7 @@ static uint32_t lut_crc32_ieee(const uint8_t *data, uint32_t len)
         }
     }
     return ~crc;
+#endif
 }
 
 static uint8_t lut_valid_filename(const char *fn)
@@ -201,9 +208,9 @@ uint8_t c3m1_lut_load_file(const char *filename)
     }
     else
     {
-        uint16_t wr = (uint16_t)hdr.reserved[0] | (uint16_t)((uint16_t)hdr.reserved[1] << 8);
-        uint16_t wg = (uint16_t)hdr.reserved[2] | (uint16_t)((uint16_t)hdr.reserved[3] << 8);
-        uint16_t wb = (uint16_t)hdr.reserved[4] | (uint16_t)((uint16_t)hdr.reserved[5] << 8);
+        uint16_t wr = hdr.ext.mono.wr;
+        uint16_t wg = hdr.ext.mono.wg;
+        uint16_t wb = hdr.ext.mono.wb;
         if (hdr.grid_size != C3M1_LUT_MONO_GRID ||
             (hdr.flags & C3M1_C3F_FLAG_MONO) == 0U ||
             ((uint32_t)wr + (uint32_t)wg + (uint32_t)wb) != 256UL)
@@ -603,18 +610,7 @@ void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8_planar(
     }
 
     const uint8_t *const lut = s_lut.lut;
-    if (strength_idx == 0U)
-    {
-        for (uint32_t i = 0UL; i < count; i++)
-        {
-            uint8_t lr, lg, lb;
-            lut_eval_core(lut, (uint32_t)r[i], (uint32_t)g[i], (uint32_t)b[i], &lr, &lg, &lb);
-            r[i] = lr;
-            g[i] = lg;
-            b[i] = lb;
-        }
-    }
-    else if (strength_idx == 1U)
+    if (strength_idx == 1U)
     {
         for (uint32_t i = 0UL; i < count; i++)
         {
@@ -652,6 +648,7 @@ void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8_planar(
     }
     else
     {
+        /* strength_idx == 0U (100%, default) or any out-of-range value */
         for (uint32_t i = 0UL; i < count; i++)
         {
             uint8_t lr, lg, lb;

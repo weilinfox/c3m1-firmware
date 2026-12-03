@@ -36,7 +36,17 @@ typedef struct __attribute__((packed))
     uint8_t  flags;         /* Bitflags (C3M1_C3F_FLAG_*) */
     uint8_t  reserved0;     /* 0 */
     char     name[16];      /* Null-terminated ASCII display name (<= 15 chars) */
-    uint8_t  reserved[8];   /* grid=9: 0; grid=1 mono: LE uint16 wr, wg, wb (sum==256) in [0..5], [6..7]=0 */
+    union __attribute__((packed))
+    {
+        uint8_t reserved[8]; /* grid=9: zero padding */
+        struct __attribute__((packed))
+        {
+            uint16_t wr;     /* grid=1 mono: LE linear R weight (wr + wg + wb == 256) */
+            uint16_t wg;     /* grid=1 mono: LE linear G weight */
+            uint16_t wb;     /* grid=1 mono: LE linear B weight */
+            uint16_t pad;    /* 0 */
+        } mono;
+    } ext;
 } c3m1_c3f_hdr_t;
 
 void        c3m1_lut_unload(void);

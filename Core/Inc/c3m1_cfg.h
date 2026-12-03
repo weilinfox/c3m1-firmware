@@ -124,9 +124,7 @@ typedef enum
     CFG_LOAD_IO_ERR,
     CFG_LOAD_BAD_SIZE,
     CFG_LOAD_BAD_MAGIC,
-    CFG_LOAD_BAD_FW_VER,
     CFG_LOAD_BAD_CRC,
-    CFG_LOAD_BAD_RANGE,
 } c3m1_cfg_status_t;
 
 typedef struct

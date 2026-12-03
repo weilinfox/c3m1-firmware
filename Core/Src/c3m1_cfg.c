@@ -14,8 +14,16 @@
 #include "fatfs.h"
 #include "fw_version.h"
 #include "../../BSP/OV7725/ov7725.h"
+#if defined(C3M1_APP_BUILD)
+#include "c3m1_bl_api.h"
+#endif
 
 _Static_assert(sizeof(c3m1_cfg_t) == 80U, "c3m1_cfg_t must remain 80 bytes");
+_Static_assert(offsetof(c3m1_cfg_t, saved_epoch) == 28U, "c3m1_cfg_t.saved_epoch ABI offset changed");
+_Static_assert(offsetof(c3m1_cfg_t, lens_focal_mm) == 36U, "c3m1_cfg_t.lens_focal_mm ABI offset changed");
+_Static_assert(offsetof(c3m1_cfg_t, mode_ev_comp) == 52U, "c3m1_cfg_t.mode_ev_comp ABI offset changed");
+_Static_assert(offsetof(c3m1_cfg_t, lut_file) == 60U, "c3m1_cfg_t.lut_file ABI offset changed");
+_Static_assert(offsetof(c3m1_cfg_t, crc32) == 76U, "c3m1_cfg_t.crc32 ABI offset changed");
 
 static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
     /* 0: CUSTOM (default: keeps current FOCAL/APERTURE/DIST/VIG unchanged, omits EXIF LensModel) */
@@ -51,23 +59,20 @@ c3m1_cfg_t g_cfg;
 
 static uint32_t crc32_ieee(const uint8_t *data, size_t len)
 {
+#if defined(C3M1_APP_BUILD)
+    return C3M1_BL->crc32_update(0UL, data, (uint32_t)len);
+#else
     uint32_t crc = 0xFFFFFFFFUL;
     for (size_t i = 0; i < len; i++)
     {
         crc ^= (uint32_t)data[i];
         for (uint8_t b = 0; b < 8U; b++)
         {
-            if (crc & 1UL)
-            {
-                crc = (crc >> 1) ^ 0xEDB88320UL;
-            }
-            else
-            {
-                crc >>= 1;
-            }
+            crc = (crc & 1UL) ? ((crc >> 1) ^ 0xEDB88320UL) : (crc >> 1);
         }
     }
     return ~crc;
+#endif
 }
 
 static void cfg_stamp_header_and_crc(c3m1_cfg_t *cfg)

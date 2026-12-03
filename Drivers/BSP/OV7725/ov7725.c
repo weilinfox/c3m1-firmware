@@ -127,20 +127,47 @@ static uint16_t s_raw_last_dummy  = 0xFFFFU;
 static uint16_t s_raw_last_aec    = 0xFFFFU;
 static uint8_t  s_raw_last_gain   = 0xFFU;
 
-/*这段代码用于测试RAW格式*/
-uint8_t ov7725_RAW_init(void)  /*这个函数是OV7725摄像头RAW输出的*开机自检+初始化流程*，返回值0表示成功，1或2表示失败。*/
+uint8_t ov7725_RAW_init(void)
 {
-    uint16_t i = 0;
-    sccb_init(); /* 初始化SCCB 的IO口  初始化SCCB总线（就像给摄像头和主控搭个*电话线*） */
-    ov7725_write_reg(0x12, 0x80);/*重置寄存器*/
-    delay_ms(2);
-    /*ov7725_init_reg_tb1是一个表格，存了数据手册中一部分要写的寄存器值和数据（比如分辨率、亮度、对比度）。用循环遍历表格，挨个写入摄像头，相当于*开机自检完成，开始干活！**/
+    uint16_t i;
+    uint16_t reg;
+
+    OV7725_WRST(1);
+    OV7725_RRST(1);
+    OV7725_OE(1);
+    OV7725_RCLK(1);
+    OV7725_WEN(1);
+
+    sccb_init();
+
+    if (ov7725_write_reg(0x12, 0x80))   /* Software reset */
+    {
+        return 1U;
+    }
+    delay_ms(5);
+
+    reg  = (uint16_t)ov7725_read_reg(0x1C) << 8;
+    reg |= (uint16_t)ov7725_read_reg(0x1D);
+    if ((reg != OV7725_MID) && (reg != OV7725_MID1))
+    {
+        C3M1_LOG("MID:0x%04X\r\n", (unsigned int)reg);
+        return 1U;
+    }
+
+    reg  = (uint16_t)ov7725_read_reg(0x0A) << 8;
+    reg |= (uint16_t)ov7725_read_reg(0x0B);
+    if (reg != OV7725_PID)
+    {
+        C3M1_LOG("PID:0x%04X\r\n", (unsigned int)reg);
+        return 2U;
+    }
+
     for (i = 0; i < sizeof(ov7725_init_reg_tbRAW) / sizeof(ov7725_init_reg_tbRAW[0]); i++)
     {
         ov7725_write_reg(ov7725_init_reg_tbRAW[i][0], ov7725_init_reg_tbRAW[i][1]);
     }
     s_raw_cache_valid = 0U;
-    return 0;   /* ok */
+    return 0U;
 }
 
 /**
@@ -400,8 +427,8 @@ void ov7725_special_effects(uint8_t eft)
 /* ==================== C3M1 曝光/ISO/4X对焦放大控制 ==================== */
 
 /* 16 档快门拨盘映射表 (COM4=0x81 6x PLL, 12MHz XCLK, 18MHz PCLK):
- *   0..9  = 快门与 1/25 档: CLKRC=0x00 (22,959 行/秒, 45fps 基准), 精确物理曝光时间
- *   10..14= 慢门手动档 (1/8..2s): 拍照瞬间切 CLKRC=0x01 (11,480 行/秒, 2s=22959 行)
+ *   0..8  = 高速手动档 (1/8000..1/50): CLKRC=0x00 (22,959 行/秒, 45fps 基准), 精确物理曝光时间
+ *   9..14 = 慢门手动档 (1/25..2s): 拍照瞬间切 CLKRC=0x01 (11,480 行/秒, 2s=22959 行)
  *   15    = AUTO 自动测光档 (CLKRC=0x00, 1..459 行 = 1/23000..1/50s, 全程 DM_LN=0)
  */
 #define OV7725_DIAL_IS_AUTO(pos)  ((pos) >= 15U)
@@ -716,7 +743,7 @@ uint16_t ov7725_apply_always_raw_preview(uint8_t dial_pos, uint8_t iso_idx, uint
     }
     else
     {
-        /* Fast shutters 0..9: exact capture lines & dummy at CLKRC=0x00 */
+        /* Fast shutters 0..8: exact capture lines & dummy at CLKRC=0x00 */
         prev_aec   = s_shutter_aec_tbl[dial_pos];
         prev_dummy = s_shutter_dummy_tbl[dial_pos];
     }
@@ -788,21 +815,16 @@ void ov7725_format_shutter_value(uint8_t dial_pos, uint16_t auto_aec, char *buf,
         snprintf(buf, buf_len, "1s");
 }
 
-/* Format ISO value (1/3-stop clean steps in AUTO mode: 100, 125, 160, 200, ... 1600) */
-void ov7725_format_iso_value(uint8_t iso_idx, uint16_t auto_gain_q4, char *buf, uint8_t buf_len)
+uint16_t ov7725_snap_iso(uint16_t gain_q4)
 {
-    if (iso_idx > 0U && iso_idx < OV7725_ISO_COUNT)
-    {
-        snprintf(buf, buf_len, "%s", s_iso_label_tbl[iso_idx]);
-        return;
-    }
     static const uint16_t s_iso_steps[16] = {
-        100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200
+        100U, 125U, 160U, 200U, 250U, 320U, 400U, 500U,
+        640U, 800U, 1000U, 1250U, 1600U, 2000U, 2500U, 3200U
     };
-    uint32_t iso = ((uint32_t)auto_gain_q4 * 100UL + 8UL) / 16UL;
+    uint32_t iso = ((uint32_t)gain_q4 * 100UL + 8UL) / 16UL;
     uint16_t best = s_iso_steps[0];
     uint32_t best_diff = 10000UL;
-    for (uint8_t i = 0; i < 16U; i++)
+    for (uint8_t i = 0U; i < 16U; i++)
     {
         uint32_t d = (iso > s_iso_steps[i]) ? (iso - s_iso_steps[i]) : (s_iso_steps[i] - iso);
         if (d < best_diff)
@@ -811,7 +833,18 @@ void ov7725_format_iso_value(uint8_t iso_idx, uint16_t auto_gain_q4, char *buf, 
             best = s_iso_steps[i];
         }
     }
-    snprintf(buf, buf_len, "%u", (unsigned int)best);
+    return best;
+}
+
+/* Format ISO value (1/3-stop clean steps in AUTO mode: 100, 125, 160, 200, ... 3200) */
+void ov7725_format_iso_value(uint8_t iso_idx, uint16_t auto_gain_q4, char *buf, uint8_t buf_len)
+{
+    if (iso_idx > 0U && iso_idx < OV7725_ISO_COUNT)
+    {
+        snprintf(buf, buf_len, "%s", s_iso_label_tbl[iso_idx]);
+        return;
+    }
+    snprintf(buf, buf_len, "%u", (unsigned int)ov7725_snap_iso(auto_gain_q4));
 }
 
 void ov7725_apply_raw_exposure(uint8_t dial_pos, uint8_t iso_idx, uint16_t auto_aec, uint8_t auto_gain)
@@ -819,7 +852,7 @@ void ov7725_apply_raw_exposure(uint8_t dial_pos, uint8_t iso_idx, uint16_t auto_
     if (dial_pos >= OV7725_SHUTTER_COUNT) dial_pos = 15U;
     if (iso_idx  >= OV7725_ISO_COUNT)     iso_idx  = 0U;
 
-    /* Slow shutters (10..14) drop CLKRC to 0x01 (15.3kHz lines) so 2s fits 16-bit AEC/DM_LN */
+    /* Slow shutters (9..14: 1/25..2s) drop CLKRC to 0x01 (11,480 lines/s) so 2s fits 16-bit AEC/DM_LN */
     uint8_t clkrc = ov7725_is_slow_shutter(dial_pos) ? 0x01U : 0x00U;
     ov7725_write_reg(CLKRC, clkrc);
     ov7725_write_reg(COM8,  0x02U);

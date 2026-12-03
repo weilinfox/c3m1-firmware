@@ -28,6 +28,9 @@ jobs:
           make clean
           make -j"$(sysctl -n hw.ncpu)"
 
+      - name: Verify CJK font coverage and i18n layout
+        run: python3 scripts/gen_cjk_font.py --check-coverage
+
       - name: Verify partition safety invariants
         run: |
           python3 - <<'PY'

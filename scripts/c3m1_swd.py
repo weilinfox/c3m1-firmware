@@ -21,6 +21,7 @@ import fnmatch
 import os
 import re
 import select
+import shlex
 import socket
 import subprocess
 import sys
@@ -579,29 +580,37 @@ def cmd_shell(conn: RttConn) -> int:
             continue
         if line in ("quit", "exit", "q"):
             return 0
-        if line.startswith("get "):
-            parts = line.split(None, 2)
+        if line.startswith("get ") or line.startswith("put ") or line == "ls" or line.startswith("ls "):
             try:
-                cmd_get(conn, parts[1], parts[2] if len(parts) > 2 else None)
-            except RttError as exc:
+                parts = shlex.split(line)
+            except ValueError as exc:
                 print(f"ERROR: {exc}", file=sys.stderr)
-            continue
-        if line.startswith("put "):
-            parts = line.split(None, 2)
-            if len(parts) < 3:
-                print("Usage: put <local_file> <remote_path>", file=sys.stderr)
                 continue
-            try:
-                cmd_put(conn, parts[1], parts[2])
-            except RttError as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
-            continue
-        if line == "ls" or line.startswith("ls "):
-            try:
-                cmd_ls(conn, line[3:].strip() if len(line) > 3 else None)
-            except RttError as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
-            continue
+            cmd_name = parts[0]
+            if cmd_name == "get":
+                if len(parts) < 2:
+                    print("Usage: get <remote_path> [local_file]", file=sys.stderr)
+                    continue
+                try:
+                    cmd_get(conn, parts[1], parts[2] if len(parts) > 2 else None)
+                except RttError as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                continue
+            if cmd_name == "put":
+                if len(parts) < 3:
+                    print("Usage: put <local_file> <remote_path>", file=sys.stderr)
+                    continue
+                try:
+                    cmd_put(conn, parts[1], parts[2])
+                except RttError as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                continue
+            if cmd_name == "ls":
+                try:
+                    cmd_ls(conn, parts[1] if len(parts) > 1 else None)
+                except RttError as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                continue
         if line == "flash":
             try:
                 cmd_bl_flash(conn)

@@ -827,88 +827,6 @@ static uint32_t __attribute__((noinline, optimize("O2"))) js_flush_op(jstream_t 
     return (uint32_t)js->out_pos;
 }
 
-/* Cold fallback for encode_block_i8 when caller out_buf_size < 512 B (never hit with 4 KB SD I/O buffer) */
-static void __attribute__((noinline, optimize("Os"))) encode_block_i8_smallbuf(
-    jstream_t *js,
-    const int32_t blk[64],
-    const uint16_t qrecip_zz[64],
-    const uint8_t qhalf_zz[64],
-    const huff_dc_lut_t *dc_lut,
-    const huff_ac_lut_t *ac_lut,
-    int32_t *prev_dc,
-    uint16_t nr_ac_tau)
-{
-    uint32_t bb   = js->bitbuf;
-    uint32_t bc   = (uint32_t)js->bitcnt;
-    uint8_t *ob   = js->ctx->out_buf;
-    uint32_t op   = (uint32_t)js->out_pos;
-    uint32_t ocap = (uint32_t)js->ctx->out_buf_size;
-
-#define EMIT_SLOW(code_, len_) do { \
-        uint32_t _l = (uint32_t)(len_); \
-        bb = (bb << _l) | (uint32_t)(code_); \
-        bc += _l; \
-        while (bc >= 8UL) { \
-            bc -= 8UL; \
-            uint8_t _b = (uint8_t)(bb >> bc); \
-            ob[op++] = _b; \
-            if (op >= ocap) { op = js_flush_op(js, op); if (js->io_err) return; } \
-            if (_b == 0xFFU) { \
-                ob[op++] = 0x00U; \
-                if (op >= ocap) { op = js_flush_op(js, op); if (js->io_err) return; } \
-            } \
-        } \
-    } while (0)
-
-    {
-        int32_t  v0   = blk[0];
-        uint32_t mag0 = (v0 >= 0) ? (uint32_t)v0 : (uint32_t)(-v0);
-        uint32_t qv0  = (((mag0 + (uint32_t)qhalf_zz[0]) >> 3) * (uint32_t)qrecip_zz[0]) >> 15;
-        int32_t  dc   = (v0 >= 0) ? (int32_t)qv0 : -(int32_t)qv0;
-        int32_t  diff = dc - *prev_dc;
-        *prev_dc = dc;
-        uint32_t vcode = 0UL;
-        uint8_t  vlen  = vli_bits(diff, &vcode);
-        EMIT_SLOW(dc_lut->code[vlen], dc_lut->len[vlen]);
-        if (vlen > 0U) EMIT_SLOW(vcode, vlen);
-    }
-
-    uint32_t run = 0UL;
-    const uint32_t tau_hi = (uint32_t)nr_ac_tau;
-    const uint32_t tau_lo = tau_hi >> 1;
-    for (uint32_t z = 1UL; z < 64UL; z++)
-    {
-        int32_t  v   = blk[s_unzigzag[z]];
-        uint32_t mag = (v >= 0) ? (uint32_t)v : (uint32_t)(-v);
-        if (tau_hi != 0UL)
-        {
-            uint32_t tau = (z < 10UL) ? tau_lo : tau_hi;
-            if (mag <= tau) { run++; continue; }
-            if (mag < (tau << 1)) mag = (mag - tau) << 1;
-        }
-        uint32_t qh = (uint32_t)qhalf_zz[z];
-        if (mag < qh) { run++; continue; }
-        uint32_t qv = (((mag + qh) >> 3) * (uint32_t)qrecip_zz[z]) >> 15;
-        while (run >= 16UL)
-        {
-            EMIT_SLOW(ac_lut->code[0xF0U], ac_lut->len[0xF0U]);
-            run -= 16UL;
-        }
-        uint32_t vlen  = 32UL - (uint32_t)__builtin_clz(qv);
-        uint32_t vcode = (v < 0) ? (((1UL << vlen) - 1UL) - qv) : qv;
-        uint32_t sym   = (run << 4) | vlen;
-        EMIT_SLOW(ac_lut->code[sym], ac_lut->len[sym]);
-        EMIT_SLOW(vcode, vlen);
-        run = 0UL;
-    }
-    if (run > 0UL) EMIT_SLOW(ac_lut->code[0x00U], ac_lut->len[0x00U]);
-#undef EMIT_SLOW
-
-    js->bitbuf  = bb;
-    js->bitcnt  = (uint8_t)bc;
-    js->out_pos = (uint16_t)op;
-}
-
 /* Fused FDCT + zig-zag quantization + NR shrinkage + RLE + single-guard pointer-cached Huffman writer */
 static void __attribute__((noinline, optimize("O2"))) encode_block_i8(
     jstream_t *js,
@@ -933,12 +851,8 @@ static void __attribute__((noinline, optimize("O2"))) encode_block_i8(
     uint32_t op   = (uint32_t)js->out_pos;
     uint32_t ocap = (uint32_t)js->ctx->out_buf_size;
 
-    if (__builtin_expect(ocap < 512UL, 0))
-    {
-        encode_block_i8_smallbuf(js, blk, qrecip_zz, qhalf_zz, dc_lut, ac_lut, prev_dc, nr_ac_tau);
-        return;
-    }
-    /* Worst-case single 8x8 block <= 209 bytes * 2 (all 0xFF stuffed) = 418 B < 448 B -> zero per-byte bounds checks */
+    /* Caller guaranteed out_buf_size >= 512 B at c3m1_jpeg_encode_bayer_vga() entry.
+     * Worst-case single 8x8 block <= 209 bytes * 2 (all 0xFF stuffed) = 418 B < 448 B -> zero per-byte bounds checks. */
     if (__builtin_expect(op > (ocap - 448UL), 0))
     {
         op = js_flush_op(js, op);
@@ -4651,7 +4565,7 @@ uint8_t c3m1_jpeg_encode_bayer_vga(const c3m1_jpeg_ctx_t *ctx,
         *out_total_bytes = 0UL;
     }
     if (ctx == NULL || ctx->inv_gamma_12 == NULL || ctx->srgb_lut == NULL ||
-        ctx->out_buf == NULL || ctx->out_buf_size == 0U ||
+        ctx->out_buf == NULL || ctx->out_buf_size < 512U ||
         ctx->read_row_fn == NULL || ctx->write_fn == NULL)
     {
         return 0U;
