@@ -107,7 +107,7 @@
 ## 菜单系统与配置（Menu & `CAYE_CFG`）
 
 ### 进入与交互
-- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入 **Leica M11 风格两级四语菜单**（支持 **`ENGLISH`** / **`简体中文`** / **`繁體中文`（香港繁體 `zh-HK`）** / **`日本語`**，可在 `CAMERA SETTINGS > LANGUAGE` 实时切换，内置 2-bit 抗锯齿 Noto Sans CJK SC/HK/JP 地区字形；一级 `15` 行：`EXPOSURE MODE (P/A/S/M)` + 7 项日常高频拍摄直控，其后汇集 `HDR` / `ISO SETTINGS` / `LENS PROFILES` / `CAPTURE ASSISTANTS` / `CUSTOMIZE CONTROL` / `CAMERA SETTINGS` 共 6 个子菜单；SD 正常挂载时显示 `READY`，卡未格式化/损坏时显示 `CARD ERR` 并支持进 `CAMERA SETTINGS > FORMAT SD` 救卡，无卡时显示 `NO SD` 仍可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 与 `UNSAVED` 临时调参；中途热拔卡立即安全退出并卸载文件系统）。
+- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入 **Leica M11 风格两级四语菜单**（支持 **`ENGLISH`** / **`简体中文`** / **`繁體中文`（香港繁體 `zh-HK`）** / **`日本語`**，可在 `CAMERA SETTINGS > LANGUAGE` 实时切换，内置 2-bit 抗锯齿 Noto Sans CJK SC/HK/JP 地区字形；一级 `15` 行：`EXPOSURE MODE (P/A/S/M)` + 7 项日常高频拍摄直控，其后汇集 `HDR SETTINGS` / `ISO SETTINGS` / `LENS PROFILES` / `CAPTURE ASSISTANTS` / `CUSTOMIZE CONTROL` / `CAMERA SETTINGS` 共 6 个子菜单；SD 正常挂载时显示 `READY`，卡未格式化/损坏时显示 `CARD ERR` 并支持进 `CAMERA SETTINGS > FORMAT SD` 救卡，无卡时显示 `NO SD` 仍可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 与 `UNSAVED` 临时调参；中途热拔卡立即安全退出并卸载文件系统）。
 - **操作映射**：
   - **旋转快门波轮**：上下选择菜单项（支持跨 `15↔0` 循环与滚动条翻页），在确认弹窗中切换 `NO / YES`；在光圈、畸变、暗角、光心等大跨度滑条中快速同向连续拧动自动触发 **5× 加速**（慢拧保留单格精度）。
   - **按 `KEYSHOT`（快门）**：循环切换当前设置项（即时保存至 SD 卡，弹窗未改动值确认时免写卡）、进入子菜单（`>`）或确认执行子操作。
@@ -116,17 +116,17 @@
 
 ### 两级菜单结构与条目一览（Leica M11 体系）
 - **一级主菜单（15 行）**：
-  - **日常拍摄直控**：`EXPOSURE MODE`（`P/A/S/M`）· `DRIVE MODE` · `HDR >` · `FILE FORMAT` · `COLOR MODE` · `WHITE BALANCE` · `EXPOSURE COMP` · `METERING MODE`
+  - **日常拍摄直控**：`EXPOSURE MODE`（`P/A/S/M`）· `DRIVE MODE` · `HDR SETTINGS >` · `FILE FORMAT` · `COLOR MODE` · `WHITE BALANCE` · `EXPOSURE COMP` · `METERING MODE`
   - **子菜单与系统**：`ISO SETTINGS >` · `ANTI-ALIASING` · `LENS PROFILES >` · `CAPTURE ASSISTANTS >` · `CUSTOMIZE CONTROL >` · `CAMERA SETTINGS >` · `EXIT MENU`
 
 | 菜单路径 / 条目 | 可选值 / 操作 | 说明 |
 | :--- | :--- | :--- |
 | **`EXPOSURE MODE`** | `P` / `A` / `S` / `M`（默认 **`A`**，**持久化**） | 曝光模式（持久化写入 `c3m1.cfg` schema v22+，取景左上角常驻彩色 `P/A/S/M` 角标，并向 DNG 与 JPEG 写入标准 EXIF `ExposureProgram 0x8822`）：**`A`**（默认，原生机身自由模式——C3M1 无机内电动光圈）完全保留原机顶板手感，快门波轮可在 `1/8000..2s` 与 `AUTO`（`0..15`）间自由切换、`ASA` 可自由切换 `AUTO / 100..1600`；**`P`**（程序自动）锁定自动快门（4 段抗频闪 P 曲线）与自动 ISO（`100..MAX AUTO ISO`），顶板波轮直接按 `±1/3 EV` 调节曝光补偿；**`S`**（快门优先）锁定手动快门（`1/8000..2s`，遵循 `SHUTTER DIAL`）+ 自动 ISO；**`M`**（全手动）锁定手动快门（`1/8000..2s`）+ 手动 ISO（`100..1600`），底栏实时测光提示 `±EV` |
 | **`DRIVE MODE`** | `SINGLE` / `BURST` / `AEB 3F`（默认 `SINGLE`，**不写配置**） | 拍照驱动模式（仅运行态生效、关机自动复位 `SINGLE`，与 `HDR` 下模式自动互斥）：`SINGLE` 单张拍摄；`BURST` 按住快门持续连拍直至松手（实时刷新每张锁存预览并显示 `B001..`，遵循当前 `FILE FORMAT`，连拍结束后一次性提交快门计数）；`AEB 3F` 无倒计时自动包围曝光 3 张（`0EV / -2EV / +2EV`，锁当前 ISO 与白平衡，保存 `CDIxxxxx_0/_1/_2.{dng,jpg}`，不做 HDR 合成且不受 `DELETE HDR SOURCE` 影响） |
-| **`HDR > HDR MODE`** | `OFF` / `12B 2F` / `14B 3F` / `16B 4F`（默认 `OFF`，**不写配置**） | 脚架机内多帧流式 HDR 合成（一级 `HDR` 行实时显示当前组合状态 `OFF >` / `16B 4F >` / `JSR14 >` / `H16x14 >`；仅运行态生效、关机自动复位 `OFF`）：全程**锁定当前 ISO、仅调节快门时间**（即使 `ISO 3200` 也可靠延长快门完成包围），拍摄 `2` 帧（`-1/+1 EV` → 真 **12-bit** DNG）、`3` 帧（`-2/0/+2 EV` → 真 **14-bit** DNG）或 `4` 帧（`-3/-1/+1/+3 EV` → 真 **16-bit** DNG，约 `676 KB`），输出 `CDIxxxxx_0.._3.dng` 与 `CDIxxxxx_hdr.dng`，左上角显示青色 `H12`/`H14`/`H16`。**画质建议**：上脚架时建议手动将 ISO 设为 `100` 或 `200` |
-| **`HDR > JSR BURST`** | `OFF` / `7F` / `14F` / `30F`（默认 `OFF`，**不写配置**） | **JSR（Jiangtherapee Super-Resolution）三脚架超分连拍**（仅运行态生效、关机自动复位 `OFF`，可与 `HDR MODE` 正交组合输出 10/12/14/16-bit 序列）：3 秒脚架倒计时后锁定曝光/ISO/白平衡并创建 `/CAYE_CAM/YYYYMMDD/CDIxxxxx_7`（`_14` / `_30`）；拍完亮帧后弹窗 **`JSR DARK FRAME / COVER LENS COMPLETELY`** 提示遮挡镜头拍摄匹配黑场 `CDIyyyyy_dark.dng`（按 `ASA` 可跳过）；左上角显示 `JSR7/14/30` 或 `H16x14`，详见下方 JSR 满阱容量表 |
-| **`HDR > HIDE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 回看跳过 HDR 包围单帧：开启后，若同一组 HDR 存在合成片 `_hdr`，回看自动跳过同组 `_0` / `_1` / `_2` / `_3` 直接浏览 `_hdr` |
-| **`HDR > DELETE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 删除 HDR 包围单帧：开启后，单次 `HDR MODE` 在 `_hdr` 合成完成后自动删除 `_0.._3`；`JSR BURST` + `HDR` 在整组亮帧与黑场**全部拍完并合成完毕后**统一删除所有 `_0.._3`，仅保留 `_hdr` 与 `_dark` |
+| **`HDR SETTINGS > HDR MODE`** | `OFF` / `12B 2F` / `14B 3F` / `16B 4F`（默认 `OFF`，**不写配置**） | 脚架机内多帧流式 HDR 合成（一级 `HDR SETTINGS` 行实时显示当前组合状态 `OFF >` / `16B 4F >` / `JSR14 >` / `H16x14 >`；仅运行态生效、关机自动复位 `OFF`）：全程**锁定当前 ISO、仅调节快门时间**（即使 `ISO 3200` 也可靠延长快门完成包围），拍摄 `2` 帧（`-1/+1 EV` → 真 **12-bit** DNG）、`3` 帧（`-2/0/+2 EV` → 真 **14-bit** DNG）或 `4` 帧（`-3/-1/+1/+3 EV` → 真 **16-bit** DNG，约 `676 KB`），输出 `CDIxxxxx_0.._3.dng` 与 `CDIxxxxx_hdr.dng`，左上角显示青色 `H12`/`H14`/`H16`。**画质建议**：上脚架时建议手动将 ISO 设为 `100` 或 `200` |
+| **`HDR SETTINGS > JSR BURST`** | `OFF` / `7F` / `14F` / `30F`（默认 `OFF`，**不写配置**） | **JSR（Jiangtherapee Super-Resolution）三脚架超分连拍**（仅运行态生效、关机自动复位 `OFF`，可与 `HDR MODE` 正交组合输出 10/12/14/16-bit 序列）：3 秒脚架倒计时后锁定曝光/ISO/白平衡并创建 `/CAYE_CAM/YYYYMMDD/CDIxxxxx_7`（`_14` / `_30`）；拍完亮帧后弹窗 **`JSR DARK FRAME / COVER LENS COMPLETELY`** 提示遮挡镜头拍摄匹配黑场 `CDIyyyyy_dark.dng`（按 `ASA` 可跳过）；左上角显示 `JSR7/14/30` 或 `H16x14`，详见下方 JSR 满阱容量表 |
+| **`HDR SETTINGS > HIDE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 回看跳过 HDR 包围单帧：开启后，若同一组 HDR 存在合成片 `_hdr`，回看自动跳过同组 `_0` / `_1` / `_2` / `_3` 直接浏览 `_hdr` |
+| **`HDR SETTINGS > DELETE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 删除 HDR 包围单帧：开启后，单次 `HDR MODE` 在 `_hdr` 合成完成后自动删除 `_0.._3`；`JSR BURST` + `HDR` 在整组亮帧与黑场**全部拍完并合成完毕后**统一删除所有 `_0.._3`，仅保留 `_hdr` 与 `_dark` |
 | **`FILE FORMAT`** | `DNG` / `DNG+JPG` / `JPG`（默认 `DNG`） | 存储格式：单 DNG（含嵌入预览图）、同帧 DNG+JPEG 双出、或单 VGA JPEG 直出 |
 | **`COLOR MODE`** | `COLOR` / `B&W` / `B&W HC` / `B&W RED`（默认 `COLOR`） | 色彩/黑白胶片模式（持久化写入 `c3m1.cfg`）：`COLOR` 标准彩色；`B&W` 经典中性黑白（跳过彩色 CCM，线性光正权重混色 + 温和胶片 S 曲线）；`B&W HC` 高反差街拍黑白；`B&W RED` `#25A` 红滤镜黑白（压暗蓝天突出云层与建筑反差）。取景采用严格中性 64 级 RGB565 查表（保留彩色对焦峰值与左上角 `BW/BW+/BWR` 角标）；直出单通道灰度 Baseline JPEG（`SOF0 Nf=1`）；DNG 保持 100% 无损彩色 RAW 并写入 IFD0 `0x010E` 标记与黑白缩略图 |
 | **`WHITE BALANCE`** | `AUTO` / `3200K` / `5500K` / `6500K`（默认 `AUTO`） | 白平衡：自动白平衡、灯光卷（`3200K`）、普通胶片（`5500K`）、日光卷（`6500K`），同步作用于取景、DNG `AsShotNeutral` 与直出 JPEG |

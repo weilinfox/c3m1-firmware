@@ -20,7 +20,7 @@ static const char *const s_lang_native[C3M1_LANG_COUNT] = {
 static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     /* ---- Page titles ---- */
     [STR_TITLE_MAIN]          = { "C3M1 MENU",          "C3M1 菜单",      "C3M1 選單",       "C3M1 メニュー" },            /* Leica M11 */
-    [STR_TITLE_HDR]           = { "HDR",                "HDR",            "HDR",             "HDR" },                       /* Leica/Sony/Pentax */
+    [STR_TITLE_HDR]           = { "HDR SETTINGS",       "HDR 设置",       "HDR 設定",        "HDR 設定" },                  /* Leica M11 style */
     [STR_TITLE_ISO]           = { "ISO SETTINGS",       "ISO 设置",       "ISO 設定",        "ISO 設定" },                  /* Leica M11 */
     [STR_TITLE_LENS]          = { "LENS PROFILES",      "镜头配置",       "鏡頭設定檔",      "レンズプロファイル" },         /* Leica M11/SL3 */
     [STR_TITLE_ASSIST]        = { "CAPTURE ASSISTANTS", "拍摄辅助",       "拍攝輔助",        "撮影アシスト" },               /* Leica M11 */
@@ -66,7 +66,7 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     [STR_ITEM_SD_INFO]        = { "CAMERA INFO",        "相机信息",       "相機資訊",        "カメラ情報" },                 /* Leica M11 */
     [STR_ITEM_FW_UPDATE]      = { "FIRMWARE UPDATE",    "固件更新",       "韌體更新",        "ファームウェア更新" },         /* Leica M11 CN/HK/JP, Sony HK */
     [STR_ITEM_SWD_LINK]       = { "SWD PC LINK",        "SWD 电脑联机",   "SWD 電腦連線",    "SWD PC接続" },                 /* C3M1 */
-    [STR_ITEM_SUB_HDR]        = { "HDR",                "HDR",            "HDR",             "HDR" },                       /* Leica/Sony/Pentax */
+    [STR_ITEM_SUB_HDR]        = { "HDR SETTINGS",       "HDR 设置",       "HDR 設定",        "HDR 設定" },                  /* Leica M11 style */
     [STR_ITEM_SUB_ISO]        = { "ISO SETTINGS",       "ISO 设置",       "ISO 設定",        "ISO 設定" },                  /* Leica M11 */
     [STR_ITEM_SUB_LENS]       = { "LENS PROFILES",      "镜头配置",       "鏡頭設定檔",      "レンズプロファイル" },         /* Leica M11/SL3 */
     [STR_ITEM_SUB_ASSIST]     = { "CAPTURE ASSISTANTS", "拍摄辅助",       "拍攝輔助",        "撮影アシスト" },               /* Leica M11 */
