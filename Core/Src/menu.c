@@ -9,6 +9,7 @@
 
 #include "menu.h"
 #include "c3m1_i18n.h"
+#include "c3m1_lut.h"
 #include "c3m1_ui_text.h"
 #include "main.h"
 #include "adc.h"
@@ -36,6 +37,8 @@ enum
 {
     MITEM_EXP_MODE = 0,
     MITEM_COLOR_MODE,
+    MITEM_SD_LUT,
+    MITEM_LUT_STRENGTH,
     MITEM_DRIVE_MODE,
     MITEM_SAVE_MODE,
     MITEM_SHUTTER_DIAL,
@@ -75,6 +78,7 @@ enum
 #endif
     MITEM_SWD_LINK,
     MITEM_SUB_HDR,
+    MITEM_SUB_COLOR,
     MITEM_SUB_ISO,
     MITEM_SUB_LENS,
     MITEM_SUB_ASSIST,
@@ -89,6 +93,8 @@ _Static_assert(STR_COUNT <= 255U, "c3m1_str_id_t must fit in uint8_t");
 static const uint8_t s_item_str_ids[MITEM_COUNT] = {
     STR_ITEM_EXP_MODE,
     STR_ITEM_COLOR_MODE,
+    STR_ITEM_SD_LUT,
+    STR_ITEM_LUT_STRENGTH,
     STR_ITEM_DRIVE_MODE,
     STR_ITEM_SAVE_MODE,
     STR_ITEM_SHUTTER_DIAL,
@@ -128,6 +134,7 @@ static const uint8_t s_item_str_ids[MITEM_COUNT] = {
 #endif
     STR_ITEM_SWD_LINK,
     STR_ITEM_SUB_HDR,
+    STR_ITEM_SUB_COLOR,
     STR_ITEM_SUB_ISO,
     STR_ITEM_SUB_LENS,
     STR_ITEM_SUB_ASSIST,
@@ -140,6 +147,7 @@ enum
 {
     MPAGE_MAIN = 0,
     MPAGE_HDR,
+    MPAGE_COLOR,
     MPAGE_ISO,
     MPAGE_LENS,
     MPAGE_ASSIST,
@@ -160,7 +168,7 @@ static const uint8_t s_page_main_items[] = {
     MITEM_DRIVE_MODE,
     MITEM_SUB_HDR,
     MITEM_SAVE_MODE,
-    MITEM_COLOR_MODE,
+    MITEM_SUB_COLOR,
     MITEM_WB_MODE,
     MITEM_EV_COMP,
     MITEM_METER_MODE,
@@ -178,6 +186,12 @@ static const uint8_t s_page_hdr_items[] = {
     MITEM_JSR_MODE,
     MITEM_PB_SKIP_BRK,
     MITEM_DEL_HDR_BRK,
+};
+
+static const uint8_t s_page_color_items[] = {
+    MITEM_COLOR_MODE,
+    MITEM_SD_LUT,
+    MITEM_LUT_STRENGTH,
 };
 
 static const uint8_t s_page_iso_items[] = {
@@ -228,6 +242,7 @@ static const uint8_t s_page_camera_items[] = {
 static const menu_page_t s_pages[MPAGE_COUNT] = {
     { STR_TITLE_MAIN,    s_page_main_items,    MENU_ARR_LEN(s_page_main_items)    },
     { STR_TITLE_HDR,     s_page_hdr_items,     MENU_ARR_LEN(s_page_hdr_items)     },
+    { STR_TITLE_COLOR,   s_page_color_items,   MENU_ARR_LEN(s_page_color_items)   },
     { STR_TITLE_ISO,     s_page_iso_items,     MENU_ARR_LEN(s_page_iso_items)     },
     { STR_TITLE_LENS,    s_page_lens_items,    MENU_ARR_LEN(s_page_lens_items)    },
     { STR_TITLE_ASSIST,  s_page_assist_items,  MENU_ARR_LEN(s_page_assist_items)  },
@@ -236,6 +251,28 @@ static const menu_page_t s_pages[MPAGE_COUNT] = {
 };
 
 static const char *const s_exp_mode_vals[C3M1_EXP_MODE_COUNT]       = { "P", "A", "S", "M" };
+static const char *const s_lut_str_vals[C3M1_LUT_STRENGTH_COUNT]    = { "100%", "75%", "50%", "25%" };
+
+typedef struct
+{
+    char    files[C3M1_LUT_SCAN_MAX][C3M1_LUT_NAME_MAX];
+    uint8_t count;
+} menu_lut_cache_t;
+
+static menu_lut_cache_t *s_menu_luts = NULL;
+
+static int menu_strcasecmp_ascii(const char *a, const char *b)
+{
+    while (*a != '\0' && *b != '\0')
+    {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'a' && ca <= 'z') ca = (unsigned char)(ca - 32U);
+        if (cb >= 'a' && cb <= 'z') cb = (unsigned char)(cb - 32U);
+        if (ca != cb) return (int)ca - (int)cb;
+    }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
 static const char *const s_save_mode_vals[C3M1_SAVE_MODE_COUNT]     = { "DNG", "DNG+JPG", "JPG" };
 static const char *const s_hdr_mode_vals[C3M1_HDR_MODE_COUNT]       = { "", "12B 2F", "14B 3F", "16B 4F" };
 static const char *const s_jsr_mode_vals[C3M1_JSR_MODE_COUNT]       = { "", "7F", "14F", "30F" };
@@ -359,6 +396,18 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
             return s_exp_mode_vals[c->exp_mode % C3M1_EXP_MODE_COUNT];
         case MITEM_COLOR_MODE:
             return c3m1_tr(lang, (c3m1_str_id_t)s_color_mode_ids[c->color_mode % C3M1_COLOR_MODE_COUNT]);
+        case MITEM_SD_LUT:
+            if (c->color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active())
+            {
+                return c3m1_lut_display_name();
+            }
+            if (s_menu_luts == NULL || s_menu_luts->count == 0U)
+            {
+                return c3m1_tr(lang, STR_VAL_NONE);
+            }
+            return c3m1_tr(lang, STR_VAL_OFF);
+        case MITEM_LUT_STRENGTH:
+            return s_lut_str_vals[c->lut_strength % C3M1_LUT_STRENGTH_COUNT];
         case MITEM_SAVE_MODE:
             return s_save_mode_vals[c->save_mode % C3M1_SAVE_MODE_COUNT];
         case MITEM_SHUTTER_DIAL:
@@ -506,6 +555,20 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
             snprintf(s_hdr_sub_buf, sizeof(s_hdr_sub_buf), "%s >", c3m1_tr(lang, STR_VAL_OFF));
             return s_hdr_sub_buf;
         }
+        case MITEM_SUB_COLOR:
+        {
+            static char s_color_sub_buf[24];
+            if (c->color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active())
+            {
+                snprintf(s_color_sub_buf, sizeof(s_color_sub_buf), "%s >", c3m1_lut_display_name());
+            }
+            else
+            {
+                snprintf(s_color_sub_buf, sizeof(s_color_sub_buf), "%s >",
+                         c3m1_tr(lang, (c3m1_str_id_t)s_color_mode_ids[c->color_mode % C3M1_COLOR_MODE_COUNT]));
+            }
+            return s_color_sub_buf;
+        }
         case MITEM_SUB_ISO:
         case MITEM_SUB_LENS:
         case MITEM_SUB_ASSIST:
@@ -595,6 +658,7 @@ static uint8_t menu_item_target_page(uint8_t item_id)
     switch (item_id)
     {
         case MITEM_SUB_HDR:     return MPAGE_HDR;
+        case MITEM_SUB_COLOR:   return MPAGE_COLOR;
         case MITEM_SUB_ISO:     return MPAGE_ISO;
         case MITEM_SUB_LENS:    return MPAGE_LENS;
         case MITEM_SUB_ASSIST:  return MPAGE_ASSIST;
@@ -869,6 +933,9 @@ static uint8_t menu_do_format_sd(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t 
     if (fres == FR_OK && ctx->remount_sd_fn())
     {
         ctx->sd_ready = 1U;
+        ctx->cfg->lut_file[0] = '\0';
+        c3m1_lut_unload();
+        if (s_menu_luts != NULL) s_menu_luts->count = 0U;
         if (c3m1_cfg_save(ctx->cfg))
         {
             menu_draw_modal_msg(c3m1_tr(lang, STR_DLG_FMT_OK_TITLE),
@@ -1509,6 +1576,10 @@ static uint8_t menu_edit_lens_center(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint3
 
 void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 {
+    menu_lut_cache_t lut_cache;
+    lut_cache.count = 0U;
+    s_menu_luts     = &lut_cache;
+
     uint8_t  cur_page      = MPAGE_MAIN;
     uint8_t  sel           = 0U;
     uint8_t  scroll_top    = 0U;
@@ -1601,6 +1672,12 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
             uint8_t next_page = menu_item_target_page(item_id);
             if (next_page < MPAGE_COUNT)
             {
+                if (next_page == MPAGE_COLOR)
+                {
+                    lut_cache.count = ctx->sd_ready
+                                    ? c3m1_lut_scan_dir(lut_cache.files, C3M1_LUT_SCAN_MAX)
+                                    : 0U;
+                }
                 main_sel   = sel;
                 main_top   = scroll_top;
                 cur_page   = next_page;
@@ -1626,6 +1703,73 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 
                 case MITEM_COLOR_MODE:
                     ctx->cfg->color_mode = (uint8_t)((ctx->cfg->color_mode + 1U) % C3M1_COLOR_MODE_COUNT);
+                    if (ctx->cfg->color_mode != C3M1_COLOR_COLOR &&
+                        (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active()))
+                    {
+                        ctx->cfg->lut_file[0] = '\0';
+                        c3m1_lut_unload();
+                        menu_draw_list(ctx, pg, sel, scroll_top);
+                    }
+                    setting_changed = 1U;
+                    break;
+
+                case MITEM_SD_LUT:
+                {
+                    if (!ctx->sd_ready || lut_cache.count == 0U)
+                    {
+                        if (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active())
+                        {
+                            ctx->cfg->lut_file[0] = '\0';
+                            c3m1_lut_unload();
+                            setting_changed = 1U;
+                        }
+                        break;
+                    }
+                    int16_t cur_idx = -1;
+                    if (ctx->cfg->color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active())
+                    {
+                        const char *af = c3m1_lut_active_file();
+                        for (uint8_t i = 0U; i < lut_cache.count; i++)
+                        {
+                            if (menu_strcasecmp_ascii(lut_cache.files[i], af) == 0)
+                            {
+                                cur_idx = (int16_t)i;
+                                break;
+                            }
+                        }
+                    }
+                    uint8_t loaded_ok = 0U;
+                    int16_t probe     = cur_idx + 1;
+                    while (probe < (int16_t)lut_cache.count)
+                    {
+                        if (c3m1_lut_load_file(lut_cache.files[probe]))
+                        {
+                            strncpy(ctx->cfg->lut_file, lut_cache.files[probe], C3M1_LUT_FILE_MAX - 1U);
+                            ctx->cfg->lut_file[C3M1_LUT_FILE_MAX - 1U] = '\0';
+                            ctx->cfg->color_mode = C3M1_COLOR_COLOR;
+                            loaded_ok = 1U;
+                            break;
+                        }
+                        probe++;
+                    }
+                    if (!loaded_ok)
+                    {
+                        ctx->cfg->lut_file[0] = '\0';
+                        c3m1_lut_unload();
+                        if (cur_idx == -1)
+                        {
+                            uint8_t lang = menu_lang(ctx);
+                            menu_draw_footer(c3m1_tr(lang, STR_FT_CARD_ERR), RED, lang);
+                            break;
+                        }
+                    }
+                    menu_draw_list(ctx, pg, sel, scroll_top);
+                    setting_changed = 1U;
+                    break;
+                }
+
+                case MITEM_LUT_STRENGTH:
+                    ctx->cfg->lut_strength = (uint8_t)((ctx->cfg->lut_strength + 1U) % C3M1_LUT_STRENGTH_COUNT);
                     setting_changed = 1U;
                     break;
 
@@ -2015,6 +2159,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
     }
 
 menu_exit:
+    s_menu_luts = NULL;
     if (dirty && ctx->sd_ready && !ctx->sd_removed_in_menu && !ctx->woke_from_sleep &&
         ctx->is_sd_present_fn() && !ctx->is_low_bat_fn())
     {

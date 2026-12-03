@@ -18,6 +18,7 @@
 #include "c3m1_dng.h"
 #include "c3m1_jpeg.h"
 #include "c3m1_log.h"
+#include "c3m1_lut.h"
 #include "c3m1_rtt.h"
 #include "fatfs.h"
 #include "fw_version.h"
@@ -114,6 +115,9 @@ static uint16_t g_lut_last_boost_q8    = 0U;
 static uint8_t  g_lut_last_gain_x      = 1U;   /* Active hardware gain_x (1..32) for per-channel 12-bit BlackLevel */
 static uint16_t g_lut_last_aec         = 500U; /* Active fast-shutter AEC lines (1..500) for incomplete-reset LUT */
 static uint16_t g_lut_last_gain_q4     = 16U;  /* Active sensor analog gain in Q4 (16..496) */
+static uint32_t g_lut_last_sd_gen      = 0xFFFFFFFFUL;
+static uint8_t  g_lut_last_sd_str      = 0xFFU;
+static uint8_t  g_lut_last_sd_cm       = 0xFFU;
 static uint16_t g_preview_boost_q8     = 256U; /* 256 = 1.0x digital boost for extreme slow shutters */
 static uint8_t  g_ae_settle_frames     = 0U;   /* Skip 1 frame after SCCB write so new exposure settles */
 static uint8_t  g_pending_ae_apply     = 0U;   /* Applied atomically right after VSYNC (g_vsync_state==1) */
@@ -557,10 +561,21 @@ static void cfg_apply_to_runtime(void)
     if (g_auto_aec > max_aec)      g_auto_aec     = max_aec;
 
     uint16_t wbr = 0U, wbb = 0U;
+    uint8_t  need_vf_lut = 0U;
     if (c3m1_cfg_wb_gains(&g_cfg, &wbr, &wbb))
     {
-        g_wb_r_q8 = wbr;
-        g_wb_b_q8 = wbb;
+        g_wb_r_q8   = wbr;
+        g_wb_b_q8   = wbb;
+        need_vf_lut = 1U;
+    }
+    if (g_lut_last_sd_gen != c3m1_lut_generation() ||
+        g_lut_last_sd_str != g_cfg.lut_strength ||
+        g_lut_last_sd_cm  != g_cfg.color_mode)
+    {
+        need_vf_lut = 1U;
+    }
+    if (need_vf_lut)
+    {
         raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8,
                                  g_lut_last_gain_x, g_lut_last_aec, g_lut_last_gain_q4);
     }
@@ -623,6 +638,7 @@ static uint8_t sd_try_mount(void)
 #endif
         g_sd_ready = 1;
         sd_ensure_photo_dir();
+        (void)f_mkdir(C3M1_LUT_DIR);
         C3M1_LOG("SD_Mounted: %s (%lu MB)\r\n", fs_str, (unsigned long)sd_get_total_mb());
         c3m1_cfg_status_t cst = c3m1_cfg_load(&g_cfg);
         if (cst == CFG_LOAD_IO_ERR)
@@ -648,6 +664,17 @@ static uint8_t sd_try_mount(void)
             {
                 g_cfg_save_due = 0U;
             }
+        }
+        if (g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_file[0] != '\0')
+        {
+            if (!c3m1_lut_load_file(g_cfg.lut_file))
+            {
+                c3m1_lut_unload();
+            }
+        }
+        else
+        {
+            c3m1_lut_unload();
         }
         cfg_apply_to_runtime();
         sd_refresh_free_kb();
@@ -686,6 +713,7 @@ static uint8_t sd_remount_after_format(void)
     {
         g_sd_ready = 1;
         sd_ensure_photo_dir();
+        (void)f_mkdir(C3M1_LUT_DIR);
         sd_refresh_free_kb();
         return 1;
     }
@@ -968,6 +996,14 @@ static void osd_rebuild_top_hud_buf(void)
             osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, bw_x, bw_w, bw_str, bw_col);
         }
     }
+    else if (c3m1_lut_is_active())
+    {
+        uint16_t lx = (uint16_t)(mode_x + (uint16_t)strlen(mode_str) * 6U + 4U);
+        if ((uint16_t)(lx + 18U) <= TOP_HUD_W)
+        {
+            osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, lx, 18U, "LUT", OSD_COL_CYAN);
+        }
+    }
 }
 
 static void osd_rebuild_bar_buf(const char *status_override, uint16_t status_color)
@@ -1213,6 +1249,9 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
         }
     }
 
+    const uint8_t use_sd_lut = (g_cfg.color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active()) ? 1U : 0U;
+    const uint8_t lut_str    = g_cfg.lut_strength;
+
     for (uint16_t i = 0; i < 256U; i++)
     {
         uint16_t v12   = s_inv_gamma_12[i];
@@ -1242,9 +1281,18 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
             }
         }
 
-        s_lut_r6[i] = (uint8_t)(linear12_to_srgb8((lin_r * scale_r) >> 8) >> 2);
-        s_lut_g6[i] = (uint8_t)(linear12_to_srgb8((lin_g * scale_g) >> 8) >> 2);
-        s_lut_b6[i] = (uint8_t)(linear12_to_srgb8((lin_b * scale_b) >> 8) >> 2);
+        uint8_t r8 = linear12_to_srgb8((lin_r * scale_r) >> 8);
+        uint8_t g8 = linear12_to_srgb8((lin_g * scale_g) >> 8);
+        uint8_t b8 = linear12_to_srgb8((lin_b * scale_b) >> 8);
+        if (use_sd_lut)
+        {
+            c3m1_lut_preview_1d_rgb8(r8, lut_str, &r8, NULL, NULL);
+            c3m1_lut_preview_1d_rgb8(g8, lut_str, NULL, &g8, NULL);
+            c3m1_lut_preview_1d_rgb8(b8, lut_str, NULL, NULL, &b8);
+        }
+        s_lut_r6[i] = (uint8_t)(r8 >> 2);
+        s_lut_g6[i] = (uint8_t)(g8 >> 2);
+        s_lut_b6[i] = (uint8_t)(b8 >> 2);
     }
 
     g_lut_last_r_q8     = wb_r_q8;
@@ -1253,6 +1301,9 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
     g_lut_last_gain_x   = gain_x;
     g_lut_last_aec      = aec_fast;
     g_lut_last_gain_q4  = gain_q4;
+    g_lut_last_sd_gen   = c3m1_lut_generation();
+    g_lut_last_sd_str   = lut_str;
+    g_lut_last_sd_cm    = g_cfg.color_mode;
 }
 
 /*
@@ -4840,6 +4891,10 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
         else
         {
             c3m1_color_cam12_to_srgb8(rl, gl, bl, g_wb_r_q8, g_wb_b_q8, s_srgb_lut, &sr, &sg, &sb);
+            if (c3m1_lut_is_active())
+            {
+                c3m1_lut_apply_rgb8(&sr, &sg, &sb, g_cfg.lut_strength);
+            }
         }
         dst_rgb480[tx * 3U + 0U] = sr;
         dst_rgb480[tx * 3U + 1U] = sg;
@@ -5086,6 +5141,8 @@ static uint8_t save_jpg_from_fifo(FIL *fp, const uint16_t bl4[4],
         .anti_alias    = g_cfg.anti_alias,
         .high_iso_nr   = g_cfg.high_iso_nr,
         .color_mode    = g_cfg.color_mode,
+        .lut_enable    = (g_cfg.color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active()) ? 1U : 0U,
+        .lut_strength  = g_cfg.lut_strength,
         .exp_program   = (exif != NULL) ? exif->exp_program : 0U,
         .out_buf      = s_sd_io_buf,
         .out_buf_size = (uint16_t)sizeof(s_sd_io_buf),
@@ -6118,6 +6175,10 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                         c3m1_color_hdr_to_srgb8((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
                                                 g_wb_r_q8, g_wb_b_q8, ref_white, (uint32_t)wl,
                                                 s_srgb_lut, &sr, &sg, &sb);
+                        if (c3m1_lut_is_active())
+                        {
+                            c3m1_lut_apply_rgb8(&sr, &sg, &sb, g_cfg.lut_strength);
+                        }
                     }
                     dst_row[tx * 3U + 0U] = sr;
                     dst_row[tx * 3U + 1U] = sg;

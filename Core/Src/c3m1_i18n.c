@@ -21,6 +21,7 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     /* ---- Page titles ---- */
     [STR_TITLE_MAIN]          = { "C3M1 MENU",          "C3M1 菜单",      "C3M1 選單",       "C3M1 メニュー" },            /* Leica M11 */
     [STR_TITLE_HDR]           = { "HDR SETTINGS",       "HDR 设置",       "HDR 設定",        "HDR 設定" },                  /* Leica M11 style */
+    [STR_TITLE_COLOR]         = { "COLOR MODE",         "色彩模式",       "色彩模式",        "カラーモード" },               /* Leica/Fuji/Sony */
     [STR_TITLE_ISO]           = { "ISO SETTINGS",       "ISO 设置",       "ISO 設定",        "ISO 設定" },                  /* Leica M11 */
     [STR_TITLE_LENS]          = { "LENS PROFILES",      "镜头配置",       "鏡頭設定檔",      "レンズプロファイル" },         /* Leica M11/SL3 */
     [STR_TITLE_ASSIST]        = { "CAPTURE ASSISTANTS", "拍摄辅助",       "拍攝輔助",        "撮影アシスト" },               /* Leica M11 */
@@ -29,7 +30,9 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
 
     /* ---- Menu item labels ---- */
     [STR_ITEM_EXP_MODE]       = { "EXPOSURE MODE",      "曝光模式",       "曝光模式",        "露出モード" },                 /* Leica Q3/SL3, Sony */
-    [STR_ITEM_COLOR_MODE]     = { "COLOR MODE",         "色彩模式",       "色彩模式",        "カラーモード" },               /* Leica/Fuji/Sony */
+    [STR_ITEM_COLOR_MODE]     = { "COLOR STYLE",        "色彩风格",       "色彩風格",        "カラースタイル" },             /* Leica/Sony Creative Look */
+    [STR_ITEM_SD_LUT]         = { "SD LUT",             "SD 外置滤镜",    "SD 外置濾鏡",     "SD 外部LUT" },                 /* Panasonic REAL TIME LUT / C3M1 */
+    [STR_ITEM_LUT_STRENGTH]   = { "LUT STRENGTH",       "滤镜强度",       "濾鏡強度",        "LUT 強度" },                   /* Panasonic/Sony LUT Opacity */
     [STR_ITEM_DRIVE_MODE]     = { "DRIVE MODE",         "驱动模式",       "驅動模式",        "ドライブモード" },             /* Leica M11, Sony CN/HK/JP */
     [STR_ITEM_SAVE_MODE]      = { "FILE FORMAT",        "文件格式",       "檔案格式",        "ファイル形式" },               /* Leica M11, Sony CN/HK/JP */
     [STR_ITEM_SHUTTER_DIAL]   = { "SHUTTER DIAL",       "快门波轮",       "快門撥盤",        "シャッターダイヤル" },         /* Leica/Fuji/C3M1 */
@@ -67,6 +70,7 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     [STR_ITEM_FW_UPDATE]      = { "FIRMWARE UPDATE",    "固件更新",       "韌體更新",        "ファームウェア更新" },         /* Leica M11 CN/HK/JP, Sony HK */
     [STR_ITEM_SWD_LINK]       = { "SWD PC LINK",        "SWD 电脑联机",   "SWD 電腦連線",    "SWD PC接続" },                 /* C3M1 */
     [STR_ITEM_SUB_HDR]        = { "HDR SETTINGS",       "HDR 设置",       "HDR 設定",        "HDR 設定" },                  /* Leica M11 style */
+    [STR_ITEM_SUB_COLOR]      = { "COLOR MODE",         "色彩模式",       "色彩模式",        "カラーモード" },               /* Leica/Fuji/Sony */
     [STR_ITEM_SUB_ISO]        = { "ISO SETTINGS",       "ISO 设置",       "ISO 設定",        "ISO 設定" },                  /* Leica M11 */
     [STR_ITEM_SUB_LENS]       = { "LENS PROFILES",      "镜头配置",       "鏡頭設定檔",      "レンズプロファイル" },         /* Leica M11/SL3 */
     [STR_ITEM_SUB_ASSIST]     = { "CAPTURE ASSISTANTS", "拍摄辅助",       "拍攝輔助",        "撮影アシスト" },               /* Leica M11 */
@@ -79,6 +83,7 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     [STR_VAL_ON]              = { "ON",                 "开",             "開",              "オン" },                       /* Leica/Sony */
     [STR_VAL_AUTO]            = { "AUTO",               "自动",           "自動",            "オート" },                     /* Leica/Sony */
     [STR_VAL_CUSTOM]          = { "CUSTOM",             "自定义",         "自訂",            "カスタム" },                   /* Leica/Sony */
+    [STR_VAL_NONE]            = { "NONE",               "无",             "無",              "なし" },                       /* Leica/Sony */
     [STR_VAL_BACK]            = { "BACK",               "返回",           "返回",            "戻る" },                       /* Leica/Sony */
     [STR_VAL_NO]              = { "NO",                 "否",             "否",              "いいえ" },                     /* Leica/Sony */
     [STR_VAL_YES]             = { "YES",                "是",             "是",              "はい" },                       /* Leica/Sony */

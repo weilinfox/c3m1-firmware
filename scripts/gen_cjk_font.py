@@ -261,7 +261,7 @@ def verify_layout(table, natives):
     lang_names = ["EN", "zh-CN", "zh-HK", "ja"]
     # 1. Page headers: title @ x=8 (16px) vs hint right-aligned @ x=314 (12px)
     titles = [
-        "STR_TITLE_MAIN", "STR_TITLE_HDR", "STR_TITLE_ISO", "STR_TITLE_LENS",
+        "STR_TITLE_MAIN", "STR_TITLE_HDR", "STR_TITLE_COLOR", "STR_TITLE_ISO", "STR_TITLE_LENS",
         "STR_TITLE_ASSIST", "STR_TITLE_CONTROL", "STR_TITLE_CAMERA",
     ]
     min_hdr_gap = 999
@@ -278,6 +278,8 @@ def verify_layout(table, natives):
     item_max_val = {
         "STR_ITEM_EXP_MODE": ["M"],
         "STR_ITEM_COLOR_MODE": ["STR_VAL_COLOR", "STR_VAL_BW", "STR_VAL_BW_HC", "STR_VAL_BW_RED"],
+        "STR_ITEM_SD_LUT": ["STR_VAL_OFF", "STR_VAL_NONE", "KODAK 2383 FILM"],
+        "STR_ITEM_LUT_STRENGTH": ["100%"],
         "STR_ITEM_DRIVE_MODE": ["STR_VAL_SINGLE", "STR_VAL_BURST", "STR_VAL_AEB_3F"],
         "STR_ITEM_SAVE_MODE": ["DNG+JPG"],
         "STR_ITEM_SHUTTER_DIAL": ["STR_VAL_DIAL_MARKED", "STR_VAL_DIAL_RELATIVE"],
@@ -315,6 +317,7 @@ def verify_layout(table, natives):
         "STR_ITEM_FW_UPDATE": [">"],
         "STR_ITEM_SWD_LINK": [">"],
         "STR_ITEM_SUB_HDR": ["H16x30 >", "16B 4F >", "OFF_ARROW"],
+        "STR_ITEM_SUB_COLOR": ["COLOR_ARROW", "KODAK 2383 FILM >"],
         "STR_ITEM_SUB_ISO": [">"],
         "STR_ITEM_SUB_LENS": [">"],
         "STR_ITEM_SUB_ASSIST": [">"],
@@ -329,6 +332,9 @@ def verify_layout(table, natives):
             for v in vlist:
                 if v == "OFF_ARROW":
                     vs = table["STR_VAL_OFF"][l] + " >"
+                elif v == "COLOR_ARROW":
+                    vs = max((table[k][l] + " >" for k in ("STR_VAL_COLOR", "STR_VAL_BW", "STR_VAL_BW_HC", "STR_VAL_BW_RED")),
+                             key=lambda s: text_px(s, 16))
                 else:
                     vs = table[v][l] if v in table else v
                 vw = text_px(vs, 16)

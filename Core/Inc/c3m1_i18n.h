@@ -14,15 +14,18 @@ typedef enum
     /* Page titles */
     STR_TITLE_MAIN = 0,
     STR_TITLE_HDR,
+    STR_TITLE_COLOR,
     STR_TITLE_ISO,
     STR_TITLE_LENS,
     STR_TITLE_ASSIST,
     STR_TITLE_CONTROL,
     STR_TITLE_CAMERA,
 
-    /* Menu item labels (45 items) */
+    /* Menu item labels (48 items) */
     STR_ITEM_EXP_MODE,
     STR_ITEM_COLOR_MODE,
+    STR_ITEM_SD_LUT,
+    STR_ITEM_LUT_STRENGTH,
     STR_ITEM_DRIVE_MODE,
     STR_ITEM_SAVE_MODE,
     STR_ITEM_SHUTTER_DIAL,
@@ -60,6 +63,7 @@ typedef enum
     STR_ITEM_FW_UPDATE,
     STR_ITEM_SWD_LINK,
     STR_ITEM_SUB_HDR,
+    STR_ITEM_SUB_COLOR,
     STR_ITEM_SUB_ISO,
     STR_ITEM_SUB_LENS,
     STR_ITEM_SUB_ASSIST,
@@ -72,6 +76,7 @@ typedef enum
     STR_VAL_ON,
     STR_VAL_AUTO,
     STR_VAL_CUSTOM,
+    STR_VAL_NONE,
     STR_VAL_BACK,
     STR_VAL_NO,
     STR_VAL_YES,

@@ -9,6 +9,7 @@
 #include <string.h>
 #include "c3m1_jpeg.h"
 #include "c3m1_clock.h"
+#include "c3m1_lut.h"
 #include "c3m1_srgb4065.h"
 
 #define JPEG_W          640U
@@ -3625,6 +3626,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
 }
 
 /* Dedicated zero-spill YCbCr 4:2:2 row converter using 4 KB Flash direct sRGB LUT (bit-exact with lin12_to_srgb8) */
+/* Active SD 3D LUT flags for current JPEG encode pass (set in jpeg_encode_bayer_vga_color) */
+static uint8_t s_jpeg_lut_en  = 0U;
+static uint8_t s_jpeg_lut_str = 0U;
+
 static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc_fast(
     const uint16_t r_row[16], const uint16_t g_row[16], const uint16_t b_row[16],
     const c3m1_ccm_q8_t *ccm,
@@ -3632,8 +3637,10 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc_fast
 {
     int16_t cb16[16];
     int16_t cr16[16];
-    const uint8_t *const lut = s_lin12_srgb_4065;
-    const int16_t *const m   = ccm->m;
+    const uint8_t *const lut    = s_lin12_srgb_4065;
+    const int16_t *const m      = ccm->m;
+    const uint8_t        lut_en = s_jpeg_lut_en;
+    const uint8_t        lut_st = s_jpeg_lut_str;
     for (uint8_t dx = 0U; dx < 16U; dx++)
     {
         int32_t rl   = (int32_t)r_row[dx];
@@ -3651,9 +3658,16 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc_fast
         int32_t c0 = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
         int32_t c1 = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
         int32_t c2 = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
-        int32_t sr = (int32_t)(__builtin_expect((uint32_t)c0 < 4064UL, 1) ? lut[c0] : ((c0 <= 0L) ? 0U : 255U));
-        int32_t sg = (int32_t)(__builtin_expect((uint32_t)c1 < 4064UL, 1) ? lut[c1] : ((c1 <= 0L) ? 0U : 255U));
-        int32_t sb = (int32_t)(__builtin_expect((uint32_t)c2 < 4064UL, 1) ? lut[c2] : ((c2 <= 0L) ? 0U : 255U));
+        uint8_t sr8 = (__builtin_expect((uint32_t)c0 < 4064UL, 1) ? lut[c0] : ((c0 <= 0L) ? 0U : 255U));
+        uint8_t sg8 = (__builtin_expect((uint32_t)c1 < 4064UL, 1) ? lut[c1] : ((c1 <= 0L) ? 0U : 255U));
+        uint8_t sb8 = (__builtin_expect((uint32_t)c2 < 4064UL, 1) ? lut[c2] : ((c2 <= 0L) ? 0U : 255U));
+        if (__builtin_expect(lut_en != 0U, 0))
+        {
+            c3m1_lut_apply_rgb8(&sr8, &sg8, &sb8, lut_st);
+        }
+        int32_t sr = (int32_t)sr8;
+        int32_t sg = (int32_t)sg8;
+        int32_t sb = (int32_t)sb8;
 
         dst_y[dx] = (int8_t)(((77L * sr + 150L * sg + 29L * sb + 128L) >> 8) - 128L);
         cb16[dx]  = (int16_t)(((sb << 7) - 43L * sr - 85L * sg + 128L) >> 8);
@@ -3675,10 +3689,16 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc(
 {
     int16_t cb16[16];
     int16_t cr16[16];
+    const uint8_t lut_en = s_jpeg_lut_en;
+    const uint8_t lut_st = s_jpeg_lut_str;
     for (uint8_t dx = 0U; dx < 16U; dx++)
     {
         uint8_t sr, sg, sb;
         color_cam12_to_srgb8_norm(r_row[dx], g_row[dx], b_row[dx], 256U, 256U, 256U, ccm, srgb, &sr, &sg, &sb);
+        if (__builtin_expect(lut_en != 0U, 0))
+        {
+            c3m1_lut_apply_rgb8(&sr, &sg, &sb, lut_st);
+        }
         int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
         int32_t cbv = (((int32_t)sb << 7) - 43 * (int32_t)sr -  85 * (int32_t)sg + 128) >> 8;
         int32_t crv = (((int32_t)sr << 7) - 107 * (int32_t)sg -  21 * (int32_t)sb + 128) >> 8;
@@ -4033,6 +4053,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
     int8_t                distort   = ctx->lens_distort;
     if (distort < -100) distort = -100;
     if (distort >  100) distort =  100;
+    s_jpeg_lut_en  = (ctx->lut_enable != 0U && c3m1_lut_is_active()) ? 1U : 0U;
+    s_jpeg_lut_str = ctx->lut_strength;
 
     uint16_t wbr_n, wbg_n, wbb_n;
     color_norm_wb_q8(wbr, wbb, &wbr_n, &wbg_n, &wbb_n);
@@ -4438,6 +4460,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
 
                     uint8_t sr, sg, sb;
                     color_cam12_to_srgb8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, &ccm, srgb, &sr, &sg, &sb);
+                    if (__builtin_expect(s_jpeg_lut_en != 0U, 0))
+                    {
+                        c3m1_lut_apply_rgb8(&sr, &sg, &sb, s_jpeg_lut_str);
+                    }
 
                     int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
                     int32_t cbv = ((-43 * (int32_t)sr -  85 * (int32_t)sg + 128 * (int32_t)sb + 128) >> 8);

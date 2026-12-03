@@ -107,7 +107,7 @@
 ## 菜单系统与配置（Menu & `CAYE_CFG`）
 
 ### 进入与交互
-- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入 **Leica M11 风格两级四语菜单**（支持 **`ENGLISH`** / **`简体中文`** / **`繁體中文`（香港繁體 `zh-HK`）** / **`日本語`**，可在 `CAMERA SETTINGS > LANGUAGE` 实时切换，内置 2-bit 抗锯齿 Noto Sans CJK SC/HK/JP 地区字形；一级 `15` 行：`EXPOSURE MODE (P/A/S/M)` + 7 项日常高频拍摄直控，其后汇集 `HDR SETTINGS` / `ISO SETTINGS` / `LENS PROFILES` / `CAPTURE ASSISTANTS` / `CUSTOMIZE CONTROL` / `CAMERA SETTINGS` 共 6 个子菜单；SD 正常挂载时显示 `READY`，卡未格式化/损坏时显示 `CARD ERR` 并支持进 `CAMERA SETTINGS > FORMAT SD` 救卡，无卡时显示 `NO SD` 仍可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 与 `UNSAVED` 临时调参；中途热拔卡立即安全退出并卸载文件系统）。
+- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入 **Leica M11 风格两级四语菜单**（支持 **`ENGLISH`** / **`简体中文`** / **`繁體中文`（香港繁體 `zh-HK`）** / **`日本語`**，可在 `CAMERA SETTINGS > LANGUAGE` 实时切换，内置 2-bit 抗锯齿 Noto Sans CJK SC/HK/JP 地区字形；一级 `15` 行：`EXPOSURE MODE (P/A/S/M)` + 7 项日常高频拍摄直控，其后汇集 `HDR SETTINGS` / `COLOR MODE` / `ISO SETTINGS` / `LENS PROFILES` / `CAPTURE ASSISTANTS` / `CUSTOMIZE CONTROL` / `CAMERA SETTINGS` 共 7 个子菜单；SD 正常挂载时显示 `READY`，卡未格式化/损坏时显示 `CARD ERR` 并支持进 `CAMERA SETTINGS > FORMAT SD` 救卡，无卡时显示 `NO SD` 仍可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 与 `UNSAVED` 临时调参；中途热拔卡立即安全退出并卸载文件系统）。
 - **操作映射**：
   - **旋转快门波轮**：上下选择菜单项（支持跨 `15↔0` 循环与滚动条翻页），在确认弹窗中切换 `NO / YES`；在光圈、畸变、暗角、光心等大跨度滑条中快速同向连续拧动自动触发 **5× 加速**（慢拧保留单格精度）。
   - **按 `KEYSHOT`（快门）**：循环切换当前设置项（即时保存至 SD 卡，弹窗未改动值确认时免写卡）、进入子菜单（`>`）或确认执行子操作。
@@ -116,7 +116,7 @@
 
 ### 两级菜单结构与条目一览（Leica M11 体系）
 - **一级主菜单（15 行）**：
-  - **日常拍摄直控**：`EXPOSURE MODE`（`P/A/S/M`）· `DRIVE MODE` · `HDR SETTINGS >` · `FILE FORMAT` · `COLOR MODE` · `WHITE BALANCE` · `EXPOSURE COMP` · `METERING MODE`
+  - **日常拍摄直控**：`EXPOSURE MODE`（`P/A/S/M`）· `DRIVE MODE` · `HDR SETTINGS >` · `FILE FORMAT` · `COLOR MODE >` · `WHITE BALANCE` · `EXPOSURE COMP` · `METERING MODE`
   - **子菜单与系统**：`ISO SETTINGS >` · `ANTI-ALIASING` · `LENS PROFILES >` · `CAPTURE ASSISTANTS >` · `CUSTOMIZE CONTROL >` · `CAMERA SETTINGS >` · `EXIT MENU`
 
 | 菜单路径 / 条目 | 可选值 / 操作 | 说明 |
@@ -128,7 +128,9 @@
 | **`HDR SETTINGS > HIDE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 回看跳过 HDR 包围单帧：开启后，若同一组 HDR 存在合成片 `_hdr`，回看自动跳过同组 `_0` / `_1` / `_2` / `_3` 直接浏览 `_hdr` |
 | **`HDR SETTINGS > DELETE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 删除 HDR 包围单帧：开启后，单次 `HDR MODE` 在 `_hdr` 合成完成后自动删除 `_0.._3`；`JSR BURST` + `HDR` 在整组亮帧与黑场**全部拍完并合成完毕后**统一删除所有 `_0.._3`，仅保留 `_hdr` 与 `_dark` |
 | **`FILE FORMAT`** | `DNG` / `DNG+JPG` / `JPG`（默认 `DNG`） | 存储格式：单 DNG（含嵌入预览图）、同帧 DNG+JPEG 双出、或单 VGA JPEG 直出 |
-| **`COLOR MODE`** | `COLOR` / `B&W` / `B&W HC` / `B&W RED`（默认 `COLOR`） | 色彩/黑白胶片模式（持久化写入 `c3m1.cfg`）：`COLOR` 标准彩色；`B&W` 经典中性黑白（跳过彩色 CCM，线性光正权重混色 + 温和胶片 S 曲线）；`B&W HC` 高反差街拍黑白；`B&W RED` `#25A` 红滤镜黑白（压暗蓝天突出云层与建筑反差）。取景采用严格中性 64 级 RGB565 查表（保留彩色对焦峰值与左上角 `BW/BW+/BWR` 角标）；直出单通道灰度 Baseline JPEG（`SOF0 Nf=1`）；DNG 保持 100% 无损彩色 RAW 并写入 IFD0 `0x010E` 标记与黑白缩略图 |
+| **`COLOR MODE > COLOR STYLE`** | `COLOR` / `B&W` / `B&W HC` / `B&W RED`（默认 `COLOR`） | 内置色彩/黑白胶片风格（一级 `COLOR MODE >` 行实时显示当前风格或已加载的 SD 滤镜名；切换任意 `B&W*` 时自动关闭 `SD LUT`）：`COLOR` 标准彩色；`B&W` 经典中性黑白（跳过彩色 CCM，线性光正权重混色 + 温和胶片 S 曲线）；`B&W HC` 高反差街拍黑白；`B&W RED` `#25A` 红滤镜黑白。取景采用严格中性 64 级 RGB565 查表（保留彩色对焦峰值与左上角 `BW/BW+/BWR` 角标）；直出单通道灰度 Baseline JPEG（`SOF0 Nf=1`）；DNG 保持 100% 无损彩色 RAW 并写入 IFD0 `0x010E` 标记与黑白缩略图 |
+| **`COLOR MODE > SD LUT`** | `OFF` / `/LUTS/*.c3f`（默认 `OFF`，**仅支持从 SD 卡导入**） | SD 卡外置 3D LUT 滤镜通用壳（0 字节内置 Flash 滤镜；进入子菜单自动扫描 `0:/LUTS/*.c3f`，最多 16 个，持久化写入 `c3m1.cfg` schema v24）。使用配套脚本 `python3 scripts/cube_to_c3f.py in.cube out.c3f` 可将任意达芬奇 / Lightroom / PS 标准 `.cube` 转为 `2,224 B` 的 `9×9×9` RGB8 `.c3f`（带 CRC-32 校验）：**直出 JPEG** 与 **DNG 嵌入 `160×120` 缩略图**执行全 3D 四面体插值调色（不触碰 DNG 无损 RAW 像素），取景实时叠加零掉帧 1D 影调/色偏预览并在左上角亮青色 **`LUT`** 角标 |
+| **`COLOR MODE > LUT STRENGTH`** | `100%` / `75%` / `50%` / `25%`（默认 `100%`） | 当前 SD 外置 3D LUT 滤镜的叠加混合强度（同步作用于直出 JPEG、DNG 缩略图与实时取景预览） |
 | **`WHITE BALANCE`** | `AUTO` / `3200K` / `5500K` / `6500K`（默认 `AUTO`） | 白平衡：自动白平衡、灯光卷（`3200K`）、普通胶片（`5500K`）、日光卷（`6500K`），同步作用于取景、DNG `AsShotNeutral` 与直出 JPEG |
 | **`EXPOSURE COMP`** | `-2.0EV` ~ `+2.0EV`（`1/3 EV` 步进，默认 `+0.0EV`） | 曝光补偿（±2 档微单标尺弹窗：波轮微调、`4X` 归零、快门保存、`ASA` 取消），实时作用于自动测光（补偿生效且合焦时底栏 EV 亮青字） |
 | **`METERING MODE`** | `STD` / `CENTER` / `HIGHLIGHT`（默认 `STD`） | 测光策略：全局 18% 灰（`STD`）、中央 50% 区域 3× 加权（`CENTER`，取景叠加四角测光框与中心十字）、或高光重点向右曝光（`HIGHLIGHT` / ETTR，保高光提暗部信噪比） |
@@ -162,8 +164,8 @@
 | **`EXIT MENU`** | `BACK` | 退出菜单返回实时取景 |
 
 ### 二进制配置文件（`0:CAYE_CFG/c3m1.cfg`）
-- 所有菜单项（除 `DRIVE MODE` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**菜单语言（`EN / zh-CN / zh-HK / ja`）、当前曝光模式（`P/A/S/M`）、各模式上次最后设定（分模式 `EV COMP`、`A`/`M` 各自 ISO、`A`/`S`/`M` 各自快门档位）与保存时间**统一以定长 **64 字节二进制格式**（schema v23，支持从旧版 40 字节 v10–v14、44 字节 v15–v16、48 字节 v17–v19、52 字节 v20–v21 与 60 字节 v22 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
-- 每次开机或热插卡挂载时依次执行 4 重校验：**文件大小（64 B 或旧版 60 B / 52 B / 48 B / 44 B / 40 B 兼容迁移）→ `C3M1` 魔数与 `schema_ver` 结构版本 → IEEE 802.3 CRC-32 → 字段范围**；只要结构版本支持迁移，跨版本升级固件**保留全部用户配置不重置**；开机状态下热插不带配置/配置损坏的卡，以及执行机内 **`FORMAT SD`** 格式化后，均保留并写入**当前机身运行配置**（冷开机直插空白卡时因内存为出厂默认配置，自动写入默认配置）。
+- 所有菜单项（除 `DRIVE MODE` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**菜单语言（`EN / zh-CN / zh-HK / ja`）、已选 SD 外置滤镜文件名与强度、当前曝光模式（`P/A/S/M`）、各模式上次最后设定（分模式 `EV COMP`、`A`/`M` 各自 ISO、`A`/`S`/`M` 各自快门档位）与保存时间**统一以定长 **80 字节二进制格式**（schema v24，支持从旧版 40 字节 v10–v14、44 字节 v15–v16、48 字节 v17–v19、52 字节 v20–v21、60 字节 v22 与 64 字节 v23 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
+- 每次开机或热插卡挂载时依次执行 4 重校验：**文件大小（80 B 或旧版 64 B / 60 B / 52 B / 48 B / 44 B / 40 B 兼容迁移）→ `C3M1` 魔数与 `schema_ver` 结构版本 → IEEE 802.3 CRC-32 → 字段范围**；只要结构版本支持迁移，跨版本升级固件**保留全部用户配置不重置**；开机状态下热插不带配置/配置损坏的卡，以及执行机内 **`FORMAT SD`** 格式化后，均保留并写入**当前机身运行配置**（冷开机直插空白卡时因内存为出厂默认配置，自动写入默认配置）。
 
 ### JSR 超分导入与 OV7725 满阱容量（Full Well Capacity, $`e^-`$）参考
 使用 [Jiangtherapee-Super-Resolution-World-Best (JSR)](https://github.com/y-g-jiang/Jiangtherapee-Super-Resolution-World-Best) 导入 `CDIxxxxx_7 / _14 / _30/` 目录中的亮帧与 `CDIyyyyy_dark.dng` 黑场时，需按**单张输入 DNG** 对应的等效满阱电子数填写（基于 C3M1 OV7725 实机 `ISO 100 ≈ 18,000 e⁻` 估算；JSR 内部会自动累计 `7 / 14 / 30` 帧统计，**切勿再乘以连拍张数**）：

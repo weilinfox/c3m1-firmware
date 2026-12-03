@@ -15,7 +15,7 @@
 #include "fw_version.h"
 #include "../../BSP/OV7725/ov7725.h"
 
-_Static_assert(sizeof(c3m1_cfg_t) == 64U, "c3m1_cfg_t must remain 64 bytes");
+_Static_assert(sizeof(c3m1_cfg_t) == 80U, "c3m1_cfg_t must remain 80 bytes");
 
 static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
     /* 0: CUSTOM (default: keeps current FOCAL/APERTURE/DIST/VIG unchanged, omits EXIF LensModel) */
@@ -125,6 +125,8 @@ void c3m1_cfg_set_defaults(c3m1_cfg_t *cfg)
         cfg->mode_ev_comp[m] = C3M1_EV_COMP_ZERO;   /* 0.0 EV default per mode */
     }
     cfg->language        = C3M1_LANG_EN;            /* Default English UI */
+    cfg->lut_strength    = C3M1_LUT_STRENGTH_100;   /* Default 100% SD LUT strength */
+    cfg->lut_file[0]     = '\0';                    /* Default SD LUT OFF */
     cfg_stamp_header_and_crc(cfg);
 }
 
@@ -183,6 +185,23 @@ static uint8_t cfg_sanitize_fields(c3m1_cfg_t *cfg)
         fixed = 1U;
     }
     if (cfg->language        >= C3M1_LANG_COUNT)         { cfg->language        = C3M1_LANG_EN;              fixed = 1U; }
+    if (cfg->lut_strength    >= C3M1_LUT_STRENGTH_COUNT) { cfg->lut_strength    = C3M1_LUT_STRENGTH_100;     fixed = 1U; }
+    cfg->lut_file[C3M1_LUT_FILE_MAX - 1U] = '\0';
+    for (uint8_t i = 0U; cfg->lut_file[i] != '\0'; i++)
+    {
+        unsigned char c = (unsigned char)cfg->lut_file[i];
+        if (c < 0x20U || c > 0x7EU || c == '/' || c == '\\' || c == ':')
+        {
+            cfg->lut_file[0] = '\0';
+            fixed = 1U;
+            break;
+        }
+    }
+    if (cfg->color_mode != C3M1_COLOR_COLOR && cfg->lut_file[0] != '\0')
+    {
+        cfg->lut_file[0] = '\0';
+        fixed = 1U;
+    }
     if (cfg->lens_profile    >= C3M1_LENS_PROFILE_COUNT) { cfg->lens_profile    = C3M1_LENS_PROFILE_UNKNOWN; fixed = 1U; }
     if (cfg->lens_profile != C3M1_LENS_PROFILE_UNKNOWN)
     {
@@ -267,7 +286,7 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     }
 
     FSIZE_t fsz = f_size(fp);
-    if (fsz != (FSIZE_t)sizeof(c3m1_cfg_t) && fsz != 60U && fsz != 52U && fsz != 48U && fsz != 44U && fsz != 40U)
+    if (fsz != (FSIZE_t)sizeof(c3m1_cfg_t) && fsz != 64U && fsz != 60U && fsz != 52U && fsz != 48U && fsz != 44U && fsz != 40U)
     {
         f_close(fp);
         cfg_keep_ram_or_default(cfg);
@@ -363,6 +382,20 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
         }
         calc_crc = crc32_ieee(raw, 56U);
     }
+    else if (fsz == 64U)
+    {
+        memcpy(&tmp, raw, 60U);
+        memcpy(&file_crc, &raw[60], 4U);
+        if (tmp.magic != C3M1_CFG_MAGIC ||
+            tmp.schema_ver != 23U ||
+            tmp.struct_size != 64U)
+        {
+            cfg_keep_ram_or_default(cfg);
+            C3M1_LOG("CFG: kept RAM (bad legacy64 magic/schema)\r\n");
+            return CFG_LOAD_BAD_MAGIC;
+        }
+        calc_crc = crc32_ieee(raw, 60U);
+    }
     else
     {
         memcpy(&tmp, raw, sizeof(tmp));
@@ -454,10 +487,14 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     }
     if (tmp.schema_ver <= 22U)
     {
-        tmp.language        = C3M1_LANG_EN;
-        tmp.reserved_v23[0] = 0U;
-        tmp.reserved_v23[1] = 0U;
-        tmp.reserved_v23[2] = 0U;
+        tmp.language = C3M1_LANG_EN;
+    }
+    if (tmp.schema_ver <= 23U)
+    {
+        tmp.lut_strength    = C3M1_LUT_STRENGTH_100;
+        tmp.reserved_v24[0] = 0U;
+        tmp.reserved_v24[1] = 0U;
+        memset(tmp.lut_file, 0, sizeof(tmp.lut_file));
     }
     if (migrated_old)
     {
