@@ -35,7 +35,7 @@ enum
     MITEM_COLOR_MODE = 0,
     MITEM_DRIVE_MODE,
     MITEM_SAVE_MODE,
-    MITEM_AUTO_SHT_LOCK,
+    MITEM_SHUTTER_DIAL,
     MITEM_HDR_MODE,
     MITEM_JSR_MODE,
     MITEM_WB_MODE,
@@ -70,6 +70,12 @@ enum
     MITEM_FW_UPDATE,
 #endif
     MITEM_SWD_LINK,
+    MITEM_SUB_HDR,
+    MITEM_SUB_ISO,
+    MITEM_SUB_LENS,
+    MITEM_SUB_ASSIST,
+    MITEM_SUB_CONTROL,
+    MITEM_SUB_CAMERA,
     MITEM_EXIT,
     MITEM_COUNT
 };
@@ -78,7 +84,7 @@ static const char *const s_item_labels[MITEM_COUNT] = {
     "COLOR MODE",
     "DRIVE MODE",
     "FILE FORMAT",
-    "AUTO DIAL LOCK",
+    "SHUTTER DIAL",
     "HDR MODE",
     "JSR BURST",
     "WHITE BALANCE",
@@ -113,12 +119,116 @@ static const char *const s_item_labels[MITEM_COUNT] = {
     "FIRMWARE UPDATE",
 #endif
     "SWD PC LINK",
+    "HDR",
+    "ISO SETTINGS",
+    "LENS PROFILES",
+    "CAPTURE ASSISTANTS",
+    "CUSTOMIZE CONTROL",
+    "CAMERA SETTINGS",
     "EXIT MENU",
+};
+
+enum
+{
+    MPAGE_MAIN = 0,
+    MPAGE_HDR,
+    MPAGE_ISO,
+    MPAGE_LENS,
+    MPAGE_ASSIST,
+    MPAGE_CONTROL,
+    MPAGE_CAMERA,
+    MPAGE_COUNT
+};
+
+typedef struct
+{
+    const char    *title;
+    const uint8_t *items;
+    uint8_t        count;
+} menu_page_t;
+
+static const uint8_t s_page_main_items[] = {
+    MITEM_DRIVE_MODE,
+    MITEM_SUB_HDR,
+    MITEM_SAVE_MODE,
+    MITEM_COLOR_MODE,
+    MITEM_WB_MODE,
+    MITEM_EV_COMP,
+    MITEM_METER_MODE,
+    MITEM_SUB_ISO,
+    MITEM_ANTI_ALIAS,
+    MITEM_SUB_LENS,
+    MITEM_SUB_ASSIST,
+    MITEM_SUB_CONTROL,
+    MITEM_SUB_CAMERA,
+    MITEM_EXIT,
+};
+
+static const uint8_t s_page_hdr_items[] = {
+    MITEM_HDR_MODE,
+    MITEM_JSR_MODE,
+    MITEM_PB_SKIP_BRK,
+    MITEM_DEL_HDR_BRK,
+};
+
+static const uint8_t s_page_iso_items[] = {
+    MITEM_MAX_ISO,
+    MITEM_MIN_SHT,
+    MITEM_HIGH_ISO_NR,
+};
+
+static const uint8_t s_page_lens_items[] = {
+    MITEM_LENS_PROFILE,
+    MITEM_LENS_FOCAL,
+    MITEM_LENS_APERTURE,
+    MITEM_LENS_DIST,
+    MITEM_LENS_VIG,
+    MITEM_LENS_CENTER,
+    MITEM_INCAM_DIST,
+};
+
+static const uint8_t s_page_assist_items[] = {
+    MITEM_PEAK_COLOR,
+    MITEM_HISTOGRAM,
+    MITEM_GRID,
+};
+
+static const uint8_t s_page_control_items[] = {
+    MITEM_SHUTTER_DIAL,
+    MITEM_FILM_LEVER,
+};
+
+static const uint8_t s_page_camera_items[] = {
+    MITEM_BAT_DISP,
+    MITEM_AUTO_SLEEP,
+    MITEM_BOOT_CLOCK,
+    MITEM_FLICKER,
+    MITEM_CNT_FORMAT,
+    MITEM_SWD_LINK,
+#if defined(C3M1_APP_BUILD)
+    MITEM_FW_UPDATE,
+#endif
+    MITEM_FORMAT_SD,
+    MITEM_SD_INFO,
+    MITEM_DEBUG_INFO,
+};
+
+#define MENU_ARR_LEN(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
+
+static const menu_page_t s_pages[MPAGE_COUNT] = {
+    { "C3M1 MENU",          s_page_main_items,    MENU_ARR_LEN(s_page_main_items)    },
+    { "HDR",                s_page_hdr_items,     MENU_ARR_LEN(s_page_hdr_items)     },
+    { "ISO SETTINGS",       s_page_iso_items,     MENU_ARR_LEN(s_page_iso_items)     },
+    { "LENS PROFILES",      s_page_lens_items,    MENU_ARR_LEN(s_page_lens_items)    },
+    { "CAPTURE ASSISTANTS", s_page_assist_items,  MENU_ARR_LEN(s_page_assist_items)  },
+    { "CUSTOMIZE CONTROL",  s_page_control_items, MENU_ARR_LEN(s_page_control_items) },
+    { "CAMERA SETTINGS",    s_page_camera_items,  MENU_ARR_LEN(s_page_camera_items)  },
 };
 
 static const char *const s_color_mode_vals[C3M1_COLOR_MODE_COUNT] = { "COLOR", "B&W", "B&W HC", "B&W RED" };
 static const char *const s_save_mode_vals[C3M1_SAVE_MODE_COUNT]   = { "DNG", "DNG+JPG", "JPG" };
 static const char *const s_drive_mode_vals[C3M1_DRIVE_MODE_COUNT] = { "SINGLE", "BURST", "AEB 3F" };
+static const char *const s_dial_mode_vals[C3M1_DIAL_MODE_COUNT]   = { "MARKED", "RELATIVE" };
 static const char *const s_hdr_mode_vals[C3M1_HDR_MODE_COUNT]     = { "OFF", "12B 2F", "14B 3F", "16B 4F" };
 static const char *const s_jsr_mode_vals[C3M1_JSR_MODE_COUNT]     = { "OFF", "7F", "14F", "30F" };
 static const char *const s_wb_mode_vals[C3M1_WB_MODE_COUNT]       = { "AUTO", "3200K", "5500K", "6500K" };
@@ -147,8 +257,14 @@ static void menu_draw_header(const char *title, const char *hint)
     lcd_fill(0, 0, 319, 23, MENU_COL_HEADER_BG);
     lcd_draw_hline(0, 24, 320, CYAN);
     g_back_color = MENU_COL_HEADER_BG;
-    lcd_show_string(8, 4, 130, 16, 16, title, WHITE);
-    lcd_show_string(136, 6, 180, 12, 12, hint, CYAN);
+    lcd_show_string(8, 4, 152, 16, 16, title, WHITE);
+    if (hint != NULL)
+    {
+        size_t hlen = strlen(hint);
+        uint16_t hw = (uint16_t)(hlen * 6U);
+        uint16_t hx = (hw < 164U) ? (uint16_t)(314U - hw) : 150U;
+        lcd_show_string(hx, 6, (uint16_t)(318U - hx), 12, 12, hint, CYAN);
+    }
 }
 
 static void menu_draw_footer(const char *status_msg, uint16_t status_col)
@@ -225,8 +341,8 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
             return s_color_mode_vals[c->color_mode % C3M1_COLOR_MODE_COUNT];
         case MITEM_SAVE_MODE:
             return s_save_mode_vals[c->save_mode % C3M1_SAVE_MODE_COUNT];
-        case MITEM_AUTO_SHT_LOCK:
-            return s_on_off_vals[(ctx->auto_sht_lock != NULL && *ctx->auto_sht_lock != 0U) ? 1U : 0U];
+        case MITEM_SHUTTER_DIAL:
+            return s_dial_mode_vals[c->shutter_dial % C3M1_DIAL_MODE_COUNT];
         case MITEM_DRIVE_MODE:
         {
             uint8_t dm = (ctx->drive_mode != NULL) ? (*ctx->drive_mode % C3M1_DRIVE_MODE_COUNT) : 0U;
@@ -327,6 +443,38 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
 #endif
         case MITEM_SWD_LINK:
             return ">";
+        case MITEM_SUB_HDR:
+        {
+            static char s_hdr_sub_buf[12];
+            static const uint8_t s_hdr_bits[C3M1_HDR_MODE_COUNT] = { 0U, 12U, 14U, 16U };
+            static const uint8_t s_jsr_cnt[C3M1_JSR_MODE_COUNT]  = { 0U, 7U, 14U, 30U };
+            uint8_t hm = (ctx->hdr_mode != NULL) ? (*ctx->hdr_mode % C3M1_HDR_MODE_COUNT) : 0U;
+            uint8_t jm = (ctx->jsr_mode != NULL) ? (*ctx->jsr_mode % C3M1_JSR_MODE_COUNT) : 0U;
+            if (hm != C3M1_HDR_OFF && jm != C3M1_JSR_OFF)
+            {
+                snprintf(s_hdr_sub_buf, sizeof(s_hdr_sub_buf), "H%ux%u >",
+                         (unsigned int)s_hdr_bits[hm], (unsigned int)s_jsr_cnt[jm]);
+                return s_hdr_sub_buf;
+            }
+            if (hm != C3M1_HDR_OFF)
+            {
+                snprintf(s_hdr_sub_buf, sizeof(s_hdr_sub_buf), "%s >", s_hdr_mode_vals[hm]);
+                return s_hdr_sub_buf;
+            }
+            if (jm != C3M1_JSR_OFF)
+            {
+                snprintf(s_hdr_sub_buf, sizeof(s_hdr_sub_buf), "JSR%u >",
+                         (unsigned int)s_jsr_cnt[jm]);
+                return s_hdr_sub_buf;
+            }
+            return "OFF >";
+        }
+        case MITEM_SUB_ISO:
+        case MITEM_SUB_LENS:
+        case MITEM_SUB_ASSIST:
+        case MITEM_SUB_CONTROL:
+        case MITEM_SUB_CAMERA:
+            return ">";
         case MITEM_EXIT:
             return "BACK";
         default:
@@ -365,36 +513,57 @@ static void menu_draw_row(const c3m1_menu_ctx_t *ctx, uint8_t vis_row, uint8_t i
     lcd_show_string(vx, (uint16_t)(y + 4U), (uint16_t)(304U - vx), 16, 16, val, vc);
 }
 
-static void menu_draw_scrollbar(uint8_t scroll_top)
+static void menu_draw_scrollbar(uint8_t total_items, uint8_t scroll_top)
 {
     const uint16_t x0 = 315U;
     const uint16_t y0 = MENU_ROW_Y0;
     const uint16_t track_h = (uint16_t)(MENU_VISIBLE_ROWS * MENU_ROW_STEP - 2U);
     lcd_fill(x0, y0, 318U, (uint16_t)(y0 + track_h), MENU_COL_DIVIDER);
 
-    uint16_t thumb_h = (uint16_t)((track_h * MENU_VISIBLE_ROWS) / MITEM_COUNT);
+    uint16_t thumb_h = (uint16_t)((track_h * MENU_VISIBLE_ROWS) / total_items);
     if (thumb_h < 24U) thumb_h = 24U;
-    uint16_t max_scroll = (uint16_t)(MITEM_COUNT - MENU_VISIBLE_ROWS);
+    uint16_t max_scroll = (uint16_t)(total_items - MENU_VISIBLE_ROWS);
     uint16_t thumb_y = (max_scroll > 0U)
                      ? (uint16_t)(y0 + ((track_h - thumb_h) * scroll_top) / max_scroll)
                      : y0;
     lcd_fill(x0, thumb_y, 318U, (uint16_t)(thumb_y + thumb_h), CYAN);
 }
 
-static void menu_draw_list(const c3m1_menu_ctx_t *ctx, uint8_t sel, uint8_t scroll_top)
+static void menu_draw_list(const c3m1_menu_ctx_t *ctx, const menu_page_t *pg, uint8_t sel, uint8_t scroll_top)
 {
     lcd_fill(0, 25, 319, 217, BLACK);
     for (uint8_t r = 0; r < MENU_VISIBLE_ROWS; r++)
     {
         uint8_t idx = (uint8_t)(scroll_top + r);
-        if (idx < MITEM_COUNT)
+        if (idx < pg->count)
         {
-            menu_draw_row(ctx, r, idx, (idx == sel) ? 1U : 0U);
+            menu_draw_row(ctx, r, pg->items[idx], (idx == sel) ? 1U : 0U);
         }
     }
-    if (MITEM_COUNT > MENU_VISIBLE_ROWS)
+    if (pg->count > MENU_VISIBLE_ROWS)
     {
-        menu_draw_scrollbar(scroll_top);
+        menu_draw_scrollbar(pg->count, scroll_top);
+    }
+}
+
+static void menu_draw_page(const c3m1_menu_ctx_t *ctx, uint8_t page_id, uint8_t sel, uint8_t scroll_top)
+{
+    const menu_page_t *pg = &s_pages[page_id];
+    menu_draw_header(pg->title, "DIAL:NAV SHOT:OK ASA:BACK");
+    menu_draw_list(ctx, pg, sel, scroll_top);
+}
+
+static uint8_t menu_item_target_page(uint8_t item_id)
+{
+    switch (item_id)
+    {
+        case MITEM_SUB_HDR:     return MPAGE_HDR;
+        case MITEM_SUB_ISO:     return MPAGE_ISO;
+        case MITEM_SUB_LENS:    return MPAGE_LENS;
+        case MITEM_SUB_ASSIST:  return MPAGE_ASSIST;
+        case MITEM_SUB_CONTROL: return MPAGE_CONTROL;
+        case MITEM_SUB_CAMERA:  return MPAGE_CAMERA;
+        default:                return MPAGE_COUNT;
     }
 }
 
@@ -1270,8 +1439,11 @@ static uint8_t menu_edit_lens_center(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint3
 
 void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 {
+    uint8_t  cur_page      = MPAGE_MAIN;
     uint8_t  sel           = 0U;
     uint8_t  scroll_top    = 0U;
+    uint8_t  main_sel      = 0U;
+    uint8_t  main_top      = 0U;
     uint8_t  last_dial     = key_read_shutter_dial();
     uint8_t  dirty         = 0U;
     uint8_t  had_sd        = ctx->is_sd_present_fn() ? 1U : 0U;
@@ -1280,8 +1452,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
     ctx->sd_removed_in_menu = 0U;
     ctx->woke_from_sleep    = 0U;
 
-    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-    menu_draw_list(ctx, sel, scroll_top);
+    menu_draw_page(ctx, cur_page, sel, scroll_top);
     menu_draw_idle_footer(ctx);
 
     while (1)
@@ -1291,6 +1462,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
             break;
         }
 
+        const menu_page_t *pg = &s_pages[cur_page];
         uint8_t evts = key_poll_events();
         uint8_t dial = key_read_shutter_dial();
 
@@ -1299,13 +1471,13 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
             int8_t d = dial_wrap_delta(last_dial, dial);
             last_dial = dial;
             last_act_tick = HAL_GetTick();
-            if (d != 0)
+            if (d != 0 && pg->count > 0U)
             {
                 uint8_t old_sel = sel;
                 uint8_t old_top = scroll_top;
                 int16_t next = (int16_t)sel + (int16_t)d;
-                while (next < 0) next += (int16_t)MITEM_COUNT;
-                while (next >= (int16_t)MITEM_COUNT) next -= (int16_t)MITEM_COUNT;
+                while (next < 0) next += (int16_t)pg->count;
+                while (next >= (int16_t)pg->count) next -= (int16_t)pg->count;
                 sel = (uint8_t)next;
 
                 if (sel < scroll_top)
@@ -1319,12 +1491,12 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 
                 if (scroll_top != old_top)
                 {
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_list(ctx, pg, sel, scroll_top);
                 }
                 else
                 {
-                    menu_draw_row(ctx, (uint8_t)(old_sel - scroll_top), old_sel, 0U);
-                    menu_draw_row(ctx, (uint8_t)(sel - scroll_top), sel, 1U);
+                    menu_draw_row(ctx, (uint8_t)(old_sel - scroll_top), pg->items[old_sel], 0U);
+                    menu_draw_row(ctx, (uint8_t)(sel - scroll_top), pg->items[sel], 1U);
                 }
             }
         }
@@ -1334,15 +1506,44 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
             last_act_tick = HAL_GetTick();
         }
 
-        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+        if (evts & BTN_EVT_ISO_LONG)
         {
-            break; /* Short or long press ASA -> exit menu */
+            break; /* Long press ASA -> exit menu directly from any level */
+        }
+        if (evts & BTN_EVT_ISO)
+        {
+            if (cur_page != MPAGE_MAIN)
+            {
+                cur_page   = MPAGE_MAIN;
+                sel        = main_sel;
+                scroll_top = main_top;
+                menu_draw_page(ctx, cur_page, sel, scroll_top);
+                menu_draw_idle_footer(ctx);
+                delay_ms(10);
+                continue;
+            }
+            break; /* Short press ASA at Main Menu -> exit menu */
         }
 
         if (evts & BTN_EVT_SHOT)
         {
+            uint8_t item_id = pg->items[sel];
+            uint8_t next_page = menu_item_target_page(item_id);
+            if (next_page < MPAGE_COUNT)
+            {
+                main_sel   = sel;
+                main_top   = scroll_top;
+                cur_page   = next_page;
+                sel        = 0U;
+                scroll_top = 0U;
+                menu_draw_page(ctx, cur_page, sel, scroll_top);
+                menu_draw_idle_footer(ctx);
+                delay_ms(10);
+                continue;
+            }
+
             uint8_t setting_changed = 0U;
-            switch (sel)
+            switch (item_id)
             {
                 case MITEM_COLOR_MODE:
                     ctx->cfg->color_mode = (uint8_t)((ctx->cfg->color_mode + 1U) % C3M1_COLOR_MODE_COUNT);
@@ -1362,23 +1563,23 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         {
                             if (ctx->hdr_mode != NULL) *ctx->hdr_mode = C3M1_HDR_OFF;
                             if (ctx->jsr_mode != NULL) *ctx->jsr_mode = C3M1_JSR_OFF;
-                            menu_draw_list(ctx, sel, scroll_top);
+                            menu_draw_list(ctx, pg, sel, scroll_top);
                         }
                         else
                         {
-                            menu_draw_row(ctx, (uint8_t)(sel - scroll_top), sel, 1U);
+                            menu_draw_row(ctx, (uint8_t)(sel - scroll_top), item_id, 1U);
                         }
                         menu_draw_footer("SESSION", CYAN);
                     }
                     break;
 
-                case MITEM_AUTO_SHT_LOCK:
-                    if (ctx->auto_sht_lock != NULL)
+                case MITEM_SHUTTER_DIAL:
+                    ctx->cfg->shutter_dial ^= 1U;
+                    if (ctx->cfg->shutter_dial == C3M1_DIAL_MODE_RELATIVE)
                     {
-                        *ctx->auto_sht_lock = (*ctx->auto_sht_lock != 0U) ? 0U : 1U;
-                        menu_draw_row(ctx, (uint8_t)(sel - scroll_top), sel, 1U);
-                        menu_draw_footer("SESSION", CYAN);
+                        ctx->cfg->rel_dial_pos = (ctx->cur_dial_pos <= 15U) ? ctx->cur_dial_pos : 15U;
                     }
+                    setting_changed = 1U;
                     break;
 
                 case MITEM_HDR_MODE:
@@ -1389,12 +1590,8 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                             *ctx->drive_mode != C3M1_DRIVE_SINGLE)
                         {
                             *ctx->drive_mode = C3M1_DRIVE_SINGLE;
-                            menu_draw_list(ctx, sel, scroll_top);
                         }
-                        else
-                        {
-                            menu_draw_row(ctx, (uint8_t)(sel - scroll_top), sel, 1U);
-                        }
+                        menu_draw_row(ctx, (uint8_t)(sel - scroll_top), item_id, 1U);
                         menu_draw_footer("SESSION", CYAN);
                     }
                     break;
@@ -1407,12 +1604,8 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                             *ctx->drive_mode != C3M1_DRIVE_SINGLE)
                         {
                             *ctx->drive_mode = C3M1_DRIVE_SINGLE;
-                            menu_draw_list(ctx, sel, scroll_top);
                         }
-                        else
-                        {
-                            menu_draw_row(ctx, (uint8_t)(sel - scroll_top), sel, 1U);
-                        }
+                        menu_draw_row(ctx, (uint8_t)(sel - scroll_top), item_id, 1U);
                         menu_draw_footer("SESSION", CYAN);
                     }
                     break;
@@ -1427,8 +1620,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     uint8_t saved = menu_edit_ev_comp(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     if (saved)
                     {
                         setting_changed = 1U;
@@ -1454,7 +1646,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                 {
                     uint8_t next_prof = (uint8_t)((ctx->cfg->lens_profile + 1U) % C3M1_LENS_PROFILE_COUNT);
                     c3m1_cfg_apply_lens_profile(ctx->cfg, next_prof);
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_list(ctx, pg, sel, scroll_top);
                     setting_changed = 1U;
                     break;
                 }
@@ -1469,8 +1661,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     uint8_t saved = menu_edit_lens_focal(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     if (saved)
                     {
                         setting_changed = 1U;
@@ -1487,8 +1678,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     uint8_t saved = menu_edit_lens_aperture(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     if (saved)
                     {
                         setting_changed = 1U;
@@ -1505,8 +1695,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     uint8_t saved = menu_edit_lens_dist(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     if (saved)
                     {
                         setting_changed = 1U;
@@ -1523,8 +1712,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     uint8_t saved = menu_edit_lens_vig(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     if (saved)
                     {
                         setting_changed = 1U;
@@ -1541,8 +1729,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     uint8_t saved = menu_edit_lens_center(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     if (saved)
                     {
                         setting_changed = 1U;
@@ -1627,8 +1814,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     if (fmt_res == 1U) dirty = 0U;
                     else if (fmt_res == 2U) dirty = 1U;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     menu_draw_idle_footer(ctx);
                     break;
                 }
@@ -1643,7 +1829,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         uint8_t next_mode = (ctx->get_cnt_mode_fn() == 0U) ? 1U : 0U;
                         if (ctx->set_cnt_mode_fn(next_mode))
                         {
-                            menu_draw_row(ctx, (uint8_t)(sel - scroll_top), sel, 1U);
+                            menu_draw_row(ctx, (uint8_t)(sel - scroll_top), item_id, 1U);
                             menu_draw_footer((next_mode != 0U) ? "WEAR-LVL" : "STOCK", YELLOW);
                         }
                         else
@@ -1662,8 +1848,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     menu_show_system_info(ctx, had_sd, &last_act_tick);
                     if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                     last_dial = key_read_shutter_dial();
-                    menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                    menu_draw_list(ctx, sel, scroll_top);
+                    menu_draw_page(ctx, cur_page, sel, scroll_top);
                     menu_draw_idle_footer(ctx);
                     break;
 
@@ -1674,8 +1859,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         ctx->run_fw_update_fn(ctx, had_sd, &last_act_tick);
                         if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                         last_dial = key_read_shutter_dial();
-                        menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                        menu_draw_list(ctx, sel, scroll_top);
+                        menu_draw_page(ctx, cur_page, sel, scroll_top);
                         menu_draw_idle_footer(ctx);
                     }
                     break;
@@ -1687,8 +1871,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         ctx->run_swd_link_fn(ctx, had_sd, &last_act_tick);
                         if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                         last_dial = key_read_shutter_dial();
-                        menu_draw_header("C3M1 MENU", "DIAL:NAV SHOT:OK ASA:BACK");
-                        menu_draw_list(ctx, sel, scroll_top);
+                        menu_draw_page(ctx, cur_page, sel, scroll_top);
                         menu_draw_idle_footer(ctx);
                     }
                     break;
@@ -1702,7 +1885,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 
             if (setting_changed)
             {
-                menu_draw_row(ctx, (uint8_t)(sel - scroll_top), sel, 1U);
+                menu_draw_row(ctx, (uint8_t)(sel - scroll_top), item_id, 1U);
                 if (!ctx->sd_ready)
                 {
                     menu_draw_footer("UNSAVED", ORANGE);

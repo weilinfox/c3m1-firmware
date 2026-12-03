@@ -82,10 +82,10 @@ static uint8_t  g_clock_valid          = 0U; /* 1 once seeded from user boot-clo
 #define DIAL_POS_AUTO           15U /* OV7725_DIAL_IS_AUTO(pos): pos >= 15U */
 
 static uint8_t  g_dial_pos             = 0;
+static uint8_t  g_phys_dial_last       = 0;
 static uint8_t  g_iso_idx              = 0;
 static uint8_t  g_zoom_4x              = 0;
 static uint8_t  g_drive_mode           = C3M1_DRIVE_SINGLE; /* Volatile runtime-only drive mode */
-static uint8_t  g_auto_sht_lock        = 0U;                /* Volatile runtime-only: lock shutter to AUTO */
 static uint8_t  g_hdr_mode             = C3M1_HDR_OFF;      /* Volatile runtime-only HDR merge mode */
 static uint8_t  g_jsr_mode             = C3M1_JSR_OFF;      /* Volatile runtime-only JSR burst mode */
 static uint8_t  g_shutter_cocked       = 1;
@@ -301,10 +301,49 @@ static int8_t meter_eff_q4_to_ev_x10(uint32_t eff_q4)
     return (int8_t)ev_x10;
 }
 
-static uint8_t camera_effective_dial_pos(void)
+static int8_t main_dial_wrap_delta(uint8_t prev, uint8_t now)
+{
+    int8_t d = (int8_t)((now - prev) & 0x0FU);
+    if (d > 8)
+    {
+        d -= 16;
+    }
+    return d;
+}
+
+static uint8_t camera_sync_dial_on_resume(void)
 {
     uint8_t phys = key_read_shutter_dial();
-    return g_auto_sht_lock ? DIAL_POS_AUTO : phys;
+    g_phys_dial_last = phys;
+    if (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
+    {
+        return (g_cfg.rel_dial_pos <= 15U) ? g_cfg.rel_dial_pos : DIAL_POS_AUTO;
+    }
+    return phys;
+}
+
+static uint8_t camera_poll_dial_pos(uint32_t now)
+{
+    uint8_t phys = key_read_shutter_dial();
+    if (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
+    {
+        int8_t dd = main_dial_wrap_delta(g_phys_dial_last, phys);
+        g_phys_dial_last = phys;
+        if (dd != 0)
+        {
+            uint8_t next = (uint8_t)(((int16_t)g_dial_pos + (int16_t)dd) & 0x0FU);
+            g_cfg.rel_dial_pos = next;
+            if (g_sd_ready)
+            {
+                g_cfg_save_due = now + CFG_SAVE_DEBOUNCE_MS;
+                if (g_cfg_save_due == 0U) g_cfg_save_due = 1U;
+            }
+            return next;
+        }
+        return g_dial_pos;
+    }
+    g_phys_dial_last = phys;
+    return phys;
 }
 
 static void cfg_apply_to_runtime(void)
@@ -748,7 +787,7 @@ static void osd_rebuild_bar_buf(const char *status_override, uint16_t status_col
     snprintf(line, sizeof(line), "%s%-7s",
              ov7725_is_auto_shutter(g_dial_pos) ? "SA:" : "S:",
              shutter_str);
-    osd_bar_put_str(2U, 60U, line, g_auto_sht_lock ? OSD_COL_CYAN : OSD_COL_WHITE);
+    osd_bar_put_str(2U, 60U, line, (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE) ? OSD_COL_CYAN : OSD_COL_WHITE);
 
     snprintf(line, sizeof(line), "%s%-4s",
              (g_iso_idx == 0U) ? "IA:" : "I:",
@@ -7088,7 +7127,7 @@ static void camera_take_photo(void)
     }
 
     /* Sync any just-changed shutter dial or pending AE update BEFORE capture so sensor == EXIF/BlackLevel */
-    uint8_t dial_now = camera_effective_dial_pos();
+    uint8_t dial_now = camera_poll_dial_pos(HAL_GetTick());
     if (dial_now != g_dial_pos)
     {
         uint8_t prev_dial = g_dial_pos;
@@ -7209,9 +7248,9 @@ static void camera_open_menu(void)
     c3m1_menu_ctx_t mctx = {
         .cfg                = &g_cfg,
         .drive_mode         = &g_drive_mode,
-        .auto_sht_lock      = &g_auto_sht_lock,
         .hdr_mode           = &g_hdr_mode,
         .jsr_mode           = &g_jsr_mode,
+        .cur_dial_pos       = g_dial_pos,
         .fs                 = &fs,
         .work_buf           = s_sd_io_buf,
         .work_buf_size      = (uint16_t)sizeof(s_sd_io_buf),
@@ -7251,7 +7290,7 @@ static void camera_open_menu(void)
 
     uint8_t prev_dial = g_dial_pos;
     cfg_apply_to_runtime();
-    g_dial_pos = camera_effective_dial_pos();
+    g_dial_pos = camera_sync_dial_on_resume();
     ae_seed_on_mode_transition(prev_dial, g_iso_idx);
     g_pending_ae_apply = 0U;
     raw_apply_preview_exposure(1U);
@@ -7316,7 +7355,7 @@ static void camera_open_playback(void)
     }
 
     uint8_t prev_dial = g_dial_pos;
-    g_dial_pos = camera_effective_dial_pos();
+    g_dial_pos = camera_sync_dial_on_resume();
     ae_seed_on_mode_transition(prev_dial, g_iso_idx);
     g_pending_ae_apply = 0U;
     raw_apply_preview_exposure(1U);
@@ -8212,7 +8251,7 @@ static void camera_enter_sleep_ex(uint8_t already_asleep_lp, uint8_t early_boot)
 
         uint8_t prev_dial = g_dial_pos;
         key_init_state(); /* long_fired = pressed -> swallows current ASA press cleanly */
-        g_dial_pos = camera_effective_dial_pos();
+        g_dial_pos = camera_sync_dial_on_resume();
         ae_seed_on_mode_transition(prev_dial, g_iso_idx);
         g_last_auto_s_label[0] = '\0';
         g_last_auto_i_label[0] = '\0';
@@ -9100,7 +9139,7 @@ int main(void)
     uint8_t sd_ok = sd_try_mount();
 
     key_init_state();
-    g_dial_pos = camera_effective_dial_pos();
+    g_dial_pos = camera_sync_dial_on_resume();
 
     /* Probe OV7725 once, then stay permanently in 644x480 GRBG RAW mode (zero mode switches) */
     if (ov7725_init() == 0)
@@ -9148,7 +9187,7 @@ int main(void)
             {
                 c3m1_cfg_save(&g_cfg);
             }
-            g_dial_pos = camera_effective_dial_pos();
+            g_dial_pos = camera_sync_dial_on_resume();
             raw_apply_preview_exposure(1U);
         }
         else
@@ -9245,8 +9284,8 @@ int main(void)
             g_last_activity_tick = HAL_GetTick();
         }
 
-        /* 2. Poll 16-position BCD shutter speed dial (locked to AUTO when g_auto_sht_lock is set) */
-        uint8_t dial_now = camera_effective_dial_pos();
+        /* 2. Poll 16-position BCD shutter speed dial (MARKED silkscreen or RELATIVE +/-1 command dial) */
+        uint8_t dial_now = camera_poll_dial_pos(now);
         if (dial_now != g_dial_pos)
         {
             g_last_activity_tick = now;
@@ -9303,6 +9342,9 @@ int main(void)
 
                         if (mounted)
                         {
+                            uint8_t prev_dial = g_dial_pos;
+                            g_dial_pos = camera_sync_dial_on_resume();
+                            ae_seed_on_mode_transition(prev_dial, g_iso_idx);
                             raw_apply_preview_exposure(1U);
                             osd_show_toast("SD CARD READY", GREEN, 800);
                         }

@@ -35,9 +35,9 @@ typedef struct c3m1_menu_ctx
 {
     c3m1_cfg_t *cfg;
     uint8_t    *drive_mode;         /* Volatile runtime drive mode (NULL if unused) */
-    uint8_t    *auto_sht_lock;      /* Volatile runtime auto-shutter lock: 0=OFF, 1=LOCK AUTO (NULL if unused) */
     uint8_t    *hdr_mode;           /* Volatile runtime HDR mode (NULL if unused) */
     uint8_t    *jsr_mode;           /* Volatile runtime JSR burst mode (NULL if unused) */
+    uint8_t     cur_dial_pos;       /* Active shutter dial pos on menu entry (seeds RELATIVE mode) */
     FATFS      *fs;
     uint8_t    *work_buf;           /* Shared 4096-byte buffer for f_mkfs() */
     uint16_t    work_buf_size;

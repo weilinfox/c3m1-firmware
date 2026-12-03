@@ -107,56 +107,60 @@
 ## 菜单系统与配置（Menu & `CAYE_CFG`）
 
 ### 进入与交互
-- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入纯英文菜单（SD 正常挂载时显示 `READY`；已插卡但未格式化/文件系统损坏时显示 `CARD ERR`，可直接执行 `FORMAT SD` 救卡；未插卡时显示 `NO SD`，可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 及 `UNSAVED` 临时调参；若入菜单时已插卡而中途热拔，将立即安全退出并卸载文件系统）。
+- **进入条件**：在取景界面**长按 `KEY4X (4X)` ≥ 600 ms** 即可进入 **Leica M11 风格两级英文菜单**（一级 `14` 行 = 整 2 屏：第 1 屏为 7 项日常高频拍摄直控，第 2 屏汇集 `ISO SETTINGS` / `LENS PROFILES` / `CAPTURE ASSISTANTS` / `CUSTOMIZE CONTROL` / `CAMERA SETTINGS` 等 6 个子菜单；SD 正常挂载时显示 `READY`，卡未格式化/损坏时显示 `CARD ERR` 并支持进 `CAMERA SETTINGS > FORMAT SD` 救卡，无卡时显示 `NO SD` 仍可查看 `CAMERA INFO`、切换 `COUNTER FORMAT` 与 `UNSAVED` 临时调参；中途热拔卡立即安全退出并卸载文件系统）。
 - **操作映射**：
-  - **旋转快门波轮**：上下选择菜单项（支持跨 `15↔0` 循环与滚动条翻页），在确认弹窗中切换 `NO / YES`；在光圈、畸变、暗角等大跨度滑条中快速同向连续拧动自动触发 **5× 加速**（慢拧保留单格精度）。
-  - **按 `KEYSHOT`（快门）**：循环切换当前设置项（即时保存至 SD 卡，弹窗未改动值确认时免写卡）或确认执行子操作。
-  - **短按或长按 `KEYISO (ASA)`**：返回上一级或退出菜单（退出时自动等待按键松开防误拍，并同步波轮当前物理快门刻度）。
+  - **旋转快门波轮**：上下选择菜单项（支持跨 `15↔0` 循环与滚动条翻页），在确认弹窗中切换 `NO / YES`；在光圈、畸变、暗角、光心等大跨度滑条中快速同向连续拧动自动触发 **5× 加速**（慢拧保留单格精度）。
+  - **按 `KEYSHOT`（快门）**：循环切换当前设置项（即时保存至 SD 卡，弹窗未改动值确认时免写卡）、进入子菜单（`>`）或确认执行子操作。
+  - **短按 `KEYISO (ASA)`**：在二级子菜单中返回一级主菜单（保留原光标行），在一级主菜单中退出菜单回取景；**长按 `KEYISO (ASA)` ≥ 600 ms**：从任意层级直接一步退回实时取景（退出前等待按键松开防误拍，并按当前 `SHUTTER DIAL` 模式同步或重锚物理快门波轮）。
 - **版本与哈希底栏**：菜单最底部常驻显示当前固件版本号与 Git 短哈希（工作区未提交修改时自动带 `-dirty`，例如 `v0.2.2 (17975b4)`）以及配置状态（`READY` / `SAVED` / `SESSION` / `UNSAVED` / `CARD ERR` / `NO SD` / `LOW BAT`）。
 
-### 菜单项一览
-| 菜单项 | 可选值 / 操作 | 说明 |
+### 两级菜单结构与条目一览（Leica M11 体系）
+- **一级主菜单（14 行 = 整 2 屏 × 7 行）**：
+  - **第 1 屏（日常拍摄直控）**：`DRIVE MODE` · `HDR >` · `FILE FORMAT` · `COLOR MODE` · `WHITE BALANCE` · `EXPOSURE COMP` · `METERING MODE`
+  - **第 2 屏（子菜单与系统）**：`ISO SETTINGS >` · `ANTI-ALIASING` · `LENS PROFILES >` · `CAPTURE ASSISTANTS >` · `CUSTOMIZE CONTROL >` · `CAMERA SETTINGS >` · `EXIT MENU`
+
+| 菜单路径 / 条目 | 可选值 / 操作 | 说明 |
 | :--- | :--- | :--- |
-| **`COLOR MODE`** | `COLOR` / `B&W` / `B&W HC` / `B&W RED`（默认 `COLOR`） | 色彩/黑白胶片模式（持久化写入 `c3m1.cfg` schema v19）：`COLOR` 标准彩色；`B&W` 经典中性黑白（跳过彩色 CCM，线性光正权重混色 + 温和胶片 S 曲线）；`B&W HC` 高反差街拍黑白（深沉暗部与明快高光）；`B&W RED` `#25A` 红滤镜黑白（高权重红通道压暗蓝天突出云层与建筑反差）。取景采用严格中性 64 级 RGB565 查表（保留彩色对焦峰值，左上角显示 `BW/BW+/BWR`）；直出标准单通道灰度 Baseline JPEG（`SOF0 Nf=1`）；DNG 保持 100% 无损彩色 RAW 并写入 IFD0 `0x010E` 标记与黑白缩略图，回看自动按单文件还原影调 |
-| **`DRIVE MODE`** | `SINGLE` / `BURST` / `AEB 3F`（默认 `SINGLE`，**不写配置**） | 拍照驱动模式（仅运行态生效、关机自动复位 `SINGLE`，不改 `c3m1.cfg`，与 `HDR MODE` / `JSR BURST` 自动互斥）：`SINGLE` 单张拍摄；`BURST` 按住快门持续连拍直至松手（实时刷新每张锁存预览并显示 `B001..`，遵循当前 `FILE FORMAT`，连拍结束后一次性提交快门计数）；`AEB 3F` 无倒计时自动包围曝光 3 张（`0EV / -2EV / +2EV`，锁当前 ISO 与白平衡，按与 HDR 相同的 `CDIxxxxx_0/_1/_2.{dng,jpg}` 命名保存独立成片、不做 HDR 合成且不受 `DELETE HDR SOURCE` 删除影响，回看自动全部可见） |
+| **`DRIVE MODE`** | `SINGLE` / `BURST` / `AEB 3F`（默认 `SINGLE`，**不写配置**） | 拍照驱动模式（仅运行态生效、关机自动复位 `SINGLE`，与 `HDR` 下模式自动互斥）：`SINGLE` 单张拍摄；`BURST` 按住快门持续连拍直至松手（实时刷新每张锁存预览并显示 `B001..`，遵循当前 `FILE FORMAT`，连拍结束后一次性提交快门计数）；`AEB 3F` 无倒计时自动包围曝光 3 张（`0EV / -2EV / +2EV`，锁当前 ISO 与白平衡，保存 `CDIxxxxx_0/_1/_2.{dng,jpg}`，不做 HDR 合成且不受 `DELETE HDR SOURCE` 影响） |
+| **`HDR > HDR MODE`** | `OFF` / `12B 2F` / `14B 3F` / `16B 4F`（默认 `OFF`，**不写配置**） | 脚架机内多帧流式 HDR 合成（一级 `HDR` 行实时显示当前组合状态 `OFF >` / `16B 4F >` / `JSR14 >` / `H16x14 >`；仅运行态生效、关机自动复位 `OFF`）：全程**锁定当前 ISO、仅调节快门时间**（即使 `ISO 3200` 也可靠延长快门完成包围），拍摄 `2` 帧（`-1/+1 EV` → 真 **12-bit** DNG）、`3` 帧（`-2/0/+2 EV` → 真 **14-bit** DNG）或 `4` 帧（`-3/-1/+1/+3 EV` → 真 **16-bit** DNG，约 `676 KB`），输出 `CDIxxxxx_0.._3.dng` 与 `CDIxxxxx_hdr.dng`，左上角显示青色 `H12`/`H14`/`H16`。**画质建议**：上脚架时建议手动将 ISO 设为 `100` 或 `200` |
+| **`HDR > JSR BURST`** | `OFF` / `7F` / `14F` / `30F`（默认 `OFF`，**不写配置**） | **JSR（Jiangtherapee Super-Resolution）三脚架超分连拍**（仅运行态生效、关机自动复位 `OFF`，可与 `HDR MODE` 正交组合输出 10/12/14/16-bit 序列）：3 秒脚架倒计时后锁定曝光/ISO/白平衡并创建 `/CAYE_CAM/YYYYMMDD/CDIxxxxx_7`（`_14` / `_30`）；拍完亮帧后弹窗 **`JSR DARK FRAME / COVER LENS COMPLETELY`** 提示遮挡镜头拍摄匹配黑场 `CDIyyyyy_dark.dng`（按 `ASA` 可跳过）；左上角显示 `JSR7/14/30` 或 `H16x14`，详见下方 JSR 满阱容量表 |
+| **`HDR > HIDE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 回看跳过 HDR 包围单帧：开启后，若同一组 HDR 存在合成片 `_hdr`，回看自动跳过同组 `_0` / `_1` / `_2` / `_3` 直接浏览 `_hdr` |
+| **`HDR > DELETE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 删除 HDR 包围单帧：开启后，单次 `HDR MODE` 在 `_hdr` 合成完成后自动删除 `_0.._3`；`JSR BURST` + `HDR` 在整组亮帧与黑场**全部拍完并合成完毕后**统一删除所有 `_0.._3`，仅保留 `_hdr` 与 `_dark` |
 | **`FILE FORMAT`** | `DNG` / `DNG+JPG` / `JPG`（默认 `DNG`） | 存储格式：单 DNG（含嵌入预览图）、同帧 DNG+JPEG 双出、或单 VGA JPEG 直出 |
-| **`AUTO DIAL LOCK`** | `OFF` / `ON`（默认 `OFF`，**不写配置**） | 快门速度自动锁定开关（仅运行态生效、关机自动复位 `OFF`，不改 `c3m1.cfg`）：开启后将拍摄快门永久锁定为 **`AUTO`**（底栏 `SA:` 亮青色提示），物理快门旋钮不再改写快门速度，仅保留用于菜单与回看翻页导航，避免退出菜单/回看或休眠唤醒后需要手动把旋钮归位到 `AUTO` |
-| **`HDR MODE`** | `OFF` / `12B 2F` / `14B 3F` / `16B 4F`（默认 `OFF`，**不写配置**） | 脚架机内多帧流式 HDR 合成（仅运行态生效、关机自动复位 `OFF`，不改 `c3m1.cfg`）：全程**锁定当前 ISO、仅调节快门时间**（即使 EV 0 为 `ISO 3200` 也可正常靠延长快门完成包围，不撞增益上限，仅受 `1/23000s`–`2.0s` 硬件快门范围限制），完全沿用当前测光与曝光补偿，拍摄 `2` 帧（`-1/+1 EV` → 真 **12-bit** DNG）、`3` 帧（`-2/0/+2 EV` → 真 **14-bit** DNG）或 `4` 帧（`-3/-1/+1/+3 EV` → 真 **16-bit** DNG，约 `676 KB`）；同组文件以首帧编号命名（`CDIxxxxx_0/_1[/_2[/_3]].dng` 及 `CDIxxxxx_hdr.dng`，含 `BaselineExposure` 与色调映射 `160×120` 预览图），快门计数按实际曝光帧数累计（`2F` +2、`3F` +3、`4F` +4），开启时左上角模式显示青色 `H12`/`H14`/`H16`。**画质建议**：因暗场 `AUTO ISO` 默认按手持防抖曲线优先拉高 ISO，上三脚架拍 HDR 时建议手动将 ISO 设为 `100` 或 `200` 以换取更低底噪与更高有效动态范围 |
-| **`JSR BURST`** | `OFF` / `7F` / `14F` / `30F`（默认 `OFF`，**不写配置**） | **JSR（Jiangtherapee Super-Resolution）三脚架超分连拍**（仅运行态生效、关机自动复位 `OFF`，可与 `HDR MODE` 正交组合输出 10/12/14/16-bit 序列）：3 秒脚架倒计时后锁定曝光/ISO/白平衡，按首帧编号创建子目录 `/CAYE_CAM/YYYYMMDD/CDIxxxxx_7`（或 `_14` / `_30`），目录内亮帧与普通/HDR 完全一致命名（10-bit 为 `CDIxxxxx.dng`，HDR 为 `CDIxxxxx_0.._3.dng` + `CDIxxxxx_hdr.dng`；快门计数按实际物理曝光次数每张 +1 累计，组合 HDR 时锁定首帧 `WhiteLevel`）；拍完亮帧后屏幕居中弹窗 **`JSR DARK FRAME / COVER LENS COMPLETELY`** 提醒完全遮挡镜头，按 `SHOT` 拍摄同参数匹配黑场 `CDIyyyyy_dark.dng`（按 `ASA` 可跳过）；若 `DELETE HDR SOURCE` 为 `ON`，全部拍完并合成完毕后自动删除所有 `_0.._3` 包围单帧；左上角显示 `JSR7/14/30` 或 `H16x14` 等组合标识，详见下方 JSR 满阱容量表 |
+| **`COLOR MODE`** | `COLOR` / `B&W` / `B&W HC` / `B&W RED`（默认 `COLOR`） | 色彩/黑白胶片模式（持久化写入 `c3m1.cfg`）：`COLOR` 标准彩色；`B&W` 经典中性黑白（跳过彩色 CCM，线性光正权重混色 + 温和胶片 S 曲线）；`B&W HC` 高反差街拍黑白；`B&W RED` `#25A` 红滤镜黑白（压暗蓝天突出云层与建筑反差）。取景采用严格中性 64 级 RGB565 查表（保留彩色对焦峰值与左上角 `BW/BW+/BWR` 角标）；直出单通道灰度 Baseline JPEG（`SOF0 Nf=1`）；DNG 保持 100% 无损彩色 RAW 并写入 IFD0 `0x010E` 标记与黑白缩略图 |
 | **`WHITE BALANCE`** | `AUTO` / `3200K` / `5500K` / `6500K`（默认 `AUTO`） | 白平衡：自动白平衡、灯光卷（`3200K`）、普通胶片（`5500K`）、日光卷（`6500K`），同步作用于取景、DNG `AsShotNeutral` 与直出 JPEG |
-| **`EXPOSURE COMP`** | `-2.0EV` ~ `+2.0EV`（`1/3 EV` 步进，默认 `+0.0EV`） | 曝光补偿（±2 档微单标尺弹窗：波轮左右微调、`4X` 一键归零、快门保存、`ASA` 取消），实时作用于自动测光（补偿生效且合焦时底栏 EV 亮青字） |
+| **`EXPOSURE COMP`** | `-2.0EV` ~ `+2.0EV`（`1/3 EV` 步进，默认 `+0.0EV`） | 曝光补偿（±2 档微单标尺弹窗：波轮微调、`4X` 归零、快门保存、`ASA` 取消），实时作用于自动测光（补偿生效且合焦时底栏 EV 亮青字） |
 | **`METERING MODE`** | `STD` / `CENTER` / `HIGHLIGHT`（默认 `STD`） | 测光策略：全局 18% 灰（`STD`）、中央 50% 区域 3× 加权（`CENTER`，取景叠加四角测光框与中心十字）、或高光重点向右曝光（`HIGHLIGHT` / ETTR，保高光提暗部信噪比） |
-| **`MAX AUTO ISO`** | `400` / `800` / `1600` / `3200`（默认 `1600`） | `AUTO` 自动 ISO 上限（`3200` 对应 OV7725 硬件最高 `31×` 增益；手动 ISO 保持最高 `1600`） |
-| **`MIN AUTO SHUTTER`** | `1/100` / `1/50` / `1/25` / `1/15` / `1/8`（默认 `1/50`） | `AUTO` 快门最慢下限；慢于 `1/50` 时取景仍保持高速预览，拍照自动走单帧原子慢门 |
-| **`LENS PROFILE`** | `UNKNOWN`（默认）/ `C3M1 6mm F1.6` / `C3M1 4mm F2.1` | 镜头预设列表（位于 `FOCAL LENGTH` 正上方，持久化写入 `c3m1.cfg`）：选择已知镜头预设（`C3M1 6mm F1.6` 等效 54mm，自动填充 `6mm / F1.6 / -0.072 / +1.15`；`C3M1 4mm F2.1` 等效 36mm，自动填充 `4mm / F2.1 / 0 / 0`，畸变与暗角待后续实测标定；之后均支持单独微调）时自动填充下方 **`FOCAL LENGTH` / `LENS APERTURE` / `DISTORTION COMP` / `VIGNETTE COMP`**，并将镜头名称写入 DNG 与直出 JPEG 的标准 EXIF `LensModel (0xA434)`；选择 **`UNKNOWN`** 时保持当前四项配置不变，且 EXIF `LensModel` 留空（不写入） |
-| **`FOCAL LENGTH`** | `OFF`、`4mm` ~ `500mm`（39 档常见镜头原始标称，默认 **`6mm`**） | 镜头原始标称焦距（标尺弹窗同步显示官方 `9×` 等效焦距，如 `6mm (EQ 54mm)`、`4mm (EQ 36mm)`，`4X` 一键复位 `6mm`）：配置结构体直接存储原始焦距毫米值；非 `OFF` 时在 DNG 与直出 JPEG 同步写入标准 EXIF `FocalLength (0x920A)` 与 `FocalLengthIn35mmFilm (0xA405)`（按 `9×` 换算），回看 `INFO` 页同时显示原始焦距与等效焦距 |
-| **`LENS APERTURE`** | `F0`、`F0.1` ~ `F32.0`（步进 `0.1`，默认 **`F0`**） | 镜头光圈值（标尺弹窗：波轮 `0.1` 步进微调、`4X` 归零 `F0`）：配置结构体直接存储原始 `F × 10`；在 DNG 与直出 JPEG 同步写入标准 EXIF `FNumber (0x829D)`（`F0` 按常见相机惯例写入 `0/1`），并在回看 `INFO` 页展示 |
-| **`DISTORTION COMP`** | `-0.200` ~ `+0.200`（步进 `0.002`，默认 **`0`**） | 镜头几何畸变矫正（标尺弹窗：波轮微调、`4X` 归零、快门保存、`ASA` 取消）：非零时在 DNG 1.4 写入标准 `OpcodeList3 (0xC74E)` 单平面 `WarpRectilinear`（$`r_{\text{src}} = r(k_{r0} + k_{r1} r^2)`$，自带最大内接无黑边 `maxfov` 视野缩放；负值修桶形、正值修枕形；C3M1 原装镜头实测甜点约 `-0.072`），保留无损 Bayer RAW 供 ACR / Lightroom / Darktable 自动生效；是否同步在机内实时取景与直出 JPEG 应用畸变由下方 `IN-CAM DISTORT` 独立控制 |
-| **`VIGNETTE COMP`** | `0` ~ `+2.50`（步进 `0.05`，默认 **`0`**） | 镜头径向暗角补偿（标尺弹窗：波轮微调、`4X` 归零、快门保存、`ASA` 取消）：以固定基准半径 $`m_0 = 400\text{ px}`$ 定义 $`g(r) = 1 + k_0 r^2`$（与 `OPTICAL CENTER` 彻底解耦；C3M1 原装 6mm F1.6 实测甜点 `+1.15`），非零时同步写入 DNG 1.4 `OpcodeList3` `FixVignetteRadial`（自动按最远角半径 $`m^2 / 400^2`$ 换算，先于畸变在原始镜头坐标执行），并在机内直出 JPEG、DNG / HDR 嵌入预览图（12-bit 线性域）与 1X 实时取景监看（64 级融合暗角，不掉帧）中实时补偿（JSR 黑场自动跳过） |
-| **`OPTICAL CENTER`** | `CENTER X / Y` `-64` ~ `+64 px`（步进 `2 px`，默认 **`0,0`**） | 机身光心偏移校准（VGA 像素，`cx = 320 + X`、`cy = 240 + Y`；单弹窗双轴标尺：波轮调当前轴并支持 `5×` 快拧加速、`4X` 当前轴归零、`SHOT` 依次步进 `CENTER X → CENTER Y → 保存`、`ASA` 返回上一轴或取消；切换 `LENS PROFILE` 时保留机身光心不覆盖）：用于补偿 M12 镜座/传感器机械装配偏心，同步作用于 DNG 1.4 `OpcodeList3`（`FixVignetteRadial` + `WarpRectilinear` 归一化 `(cx, cy)` 与无黑边 `maxfov` `kr0`）、直出 VGA JPEG、DNG/HDR 缩略图、1X 实时取景与 DNG 回看，同时保持 `DISTORTION COMP` 与 `VIGNETTE COMP` 按固定 $`m_0 = 400\text{ px}`$ 与机身偏心彻底解耦 |
-| **`IN-CAM DISTORT`** | `OFF` / `ON`（默认 **`OFF`**） | 机内畸变矫正开关：**`OFF`** 时仅向 DNG 写入 `OpcodeList3 (0xC74E)` 元数据（取景、直出 JPEG 与 DNG 嵌入缩略图均不做几何重采样，1X 保持最低监看延迟与最高帧率，且 JPEG 出图最快）；**`ON`** 时在 **1X 实时取景**、**直出 VGA JPEG**（50 行环形 Bayer 双线性）与 **DNG / HDR 嵌入 `160×120` 缩略图**同步应用同源 `maxfov` 畸变矫正（注：1X 开启时因底层采用 120 纵向行对最近邻重采样，边缘直线处可见 2 px 高水平阶梯“错位边界”，开启 `ANTI-ALIASING` 后可柔化；不影响双线性 JPEG 与无损 DNG 成片；`4X` 放大始终保持 1:1 原生像素以保对焦锐度） |
-| **`HIGH ISO NR`** | `ON` / `OFF`（默认 **`ON`**） | ISO 自适应高感降噪总开关（不改动磁盘 DNG RAW）：`ISO ≤ 200` 或关闭时 100% 旁路；开启后对**直出 JPEG**（`ISO 250–320` 轻度色度双边、`ISO 400–640` 保留 Malvar 5×5 + 热像素剔除 + 色度/亮度联合双边 + DCT 柔缩、`ISO 800–3200` 渐进增强；黑白模式在 S 曲线前执行保颗粒柔和亮度 NR）与 **DNG 1X / 4X 机内回看**同步生效 |
-| **`ANTI-ALIASING`** | `ON` / `OFF`（默认 **`ON`**） | 统一抗锯齿总开关：开启后在 **1X 实时取景与快门定格预览**启用 U1 行间 50/50 混色（同时兼容 `IN-CAM DISTORT` 开/关，稳跑 `9–10 fps`），在 **DNG 嵌入 `160×120` 缩略图**启用 4×4 全区域线性光盒式下采样，并在 **直出 VGA JPEG** 启用 Malvar-He-Cutler 5×5 梯度修正解马赛克 |
-| **`ANTI-FLICKER`** | `50HZ` / `60HZ` / `OFF`（默认 `50HZ`） | 室内工频抗频闪折点（`50HZ: 1/100↔1/50`，`60HZ: 1/120↔1/60`，`OFF` 无阶梯） |
-| **`PEAKING COLOR`** | `RED` / `YELLOW` / `WHITE` / `BLUE`（默认 `RED`） | 索尼微单风格**常驻 2D 峰值对焦**高亮颜色（永远开启，自动随 ISO 调整抗噪阈值，`1X` 与 `4X` 放大均生效） |
-| **`HISTOGRAM`** | `ON` / `OFF`（默认 `ON`） | 右下角 64 档实时迷你亮度直方图（`64×24 px`，高光截断 >2% 时右侧亮红线警示） |
-| **`GRID LINE`** | `OFF` / `ON`（默认 `OFF`） | `1X` 取景半透明三分构图线（`4X` 放大对焦时自动隐藏） |
-| **`BATTERY DISPLAY`** | `VOLTAGE` / `PERCENT`（默认 `VOLTAGE`） | 底栏电量显示格式：`3.xxV` 实时带载电压 或 10 段带载锂电百分比 `xx%`（工作态 `3.25–4.00V` / 休眠轻载速览 `3.30–4.05V`） |
-| **`FILM LEVER`** | `ON` / `OFF`（默认 `ON`） | 是否要求每次拍照前拨动过片扳手上弦 |
-| **`AUTO SLEEP`** | `5 MIN` / `10 MIN` / `15 MIN` / `20 MIN` / `25 MIN` / `OFF`（默认 `10 MIN`） | 无操作自动息屏低功耗休眠（`LED1` 呼吸灯提示，短按 `ASA` 唤醒；因硬件无软开关，长时不用仍需拨断物理开关） |
-| **`BOOT DATE/TIME`** | `ON` / `OFF`（默认 `ON`） | 开机时间设定开关：开启后每次开机分两页设定年月日与时分秒（波轮调数、快门确认下一项、`4X` 返回上一项，自动持久化至 SD 卡并同步写入照片 EXIF 与文件系统时间）；关闭时以固件构建时间为基准运行 |
-| **`HIDE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 回看跳过 HDR 包围单帧：开启后，若同一组 HDR 存在合成片 `_hdr`，回看自动跳过同组 `_0` / `_1` / `_2` / `_3` 直接浏览 `_hdr`（若 `_hdr` 缺失仍保留单帧可见） |
-| **`DELETE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 删除 HDR 包围单帧：开启后，单次 `HDR MODE` 在 `_hdr` 合成完成后自动删除 `_0.._3`；`JSR BURST` + `HDR` 在整组亮帧与黑场**全部拍完并合成完毕后**统一删除所有 `_0.._3` 包围单帧，仅保留 `_hdr` 与 `_dark` |
-| **`FORMAT SD`** | `>`（`NO / YES` 二次确认） | 机内格式化 SD 卡（自动按容量选 FAT32/exFAT，`<3.25V` 低电禁格，完成后自动重建 `/CAYE_CAM` 与配置文件） |
-| **`COUNTER FORMAT`** | `STOCK` / `WEAR-LVL`（自动识别当前 Flash 格式） | 内部 Flash `0x08070000` 快门计数页存储格式切换（直接作用于片内 Flash，不写 SD 配置，`<3.25V` 低电保护）：**`STOCK`** 为原厂单槽格式（每拍擦 1 次页，100% 兼容原厂固件读数）；**`WEAR-LVL`** 为 1,022 槽顺序追加磨损均衡（每 1,022 张才擦 1 次页，寿命 > 1,000 万次，从 `STOCK` 升级时零擦除原地写入 `"C3WL"` 魔数；如需退回原厂固件，切换回 `STOCK` 即可将最新快门数无损写回单槽原厂格式） |
-| **`DEBUG INFO`** | `OFF` / `ON`（默认 `OFF`） | 调试信息开关：开启后在直方图正上方内联显示实时取景帧率与 1 秒平均单帧渲染耗时（`xxF  xxxms`）及快门计数（`SHT: xxxxx`），关闭时隐藏 |
-| **`CAMERA INFO`** | `>` | 查看文件系统类型、当前 SD 总线速率与回退状态（`SD BUS`）、SD 总容量/剩余容量、当前快门计数及存储格式/已用槽位（`STOCK` / `WL N`）、电池电压与百分比、配置路径、App 固件版本哈希及 Bootloader 版本/ABI |
-| **`FIRMWARE UPDATE`** | `>` | **SD 卡免拆机固件升级**（将 `.c3fw` 升级包放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw`）：App 先校验电池（`>= 3.45V`）与 `C3FW` 包头并展示版本确认框，按 `SHOT` 后软复位交由 Bootloader 执行“整包预检 CRC-32 → 逐页擦写回读校验 → 整区复核 → 自动重命名 `.c3fw.done`”并自动重启（绝不触碰 `0x08070000` 快门数；另支持**开机按住 `4X`** 进入物理救砖模式恢复） |
-| **`SWD PC LINK`** | `>` | 进入独立 **ST-Link SWD RTT 电脑直连界面**（按 **`ASA`** 随时退出；开机联机务必**仅接 3 线 `SWDIO/SWCLK/GND`、断开 `3.3V` 红线**）：自动锁停取景器以 1 ms 延迟响应 `scripts/c3m1_swd.py` 命令（实时状态、一键同步电脑时间、目录列举、单张/批量拉取 DNG/JPEG 并逐文件 IEEE CRC-32 校验，屏幕同步显示传输进度条）；ST-Link V2（`1800 kHz`）实测单张 `360 KB` DNG 约 **`75.9 KB/s`（~4.7 s）**、10 文件 `2.2 MB` 批量拉取均速 **`74.1 KB/s`**（详见 [BUILD.md §5](./BUILD_cn.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)） |
+| **`ISO SETTINGS > MAX AUTO ISO`** | `400` / `800` / `1600` / `3200`（默认 `1600`） | `AUTO` 自动 ISO 上限（`3200` 对应 OV7725 硬件最高 `31×` 增益；手动 ISO 保持最高 `1600`） |
+| **`ISO SETTINGS > MIN AUTO SHUTTER`** | `1/100` / `1/50` / `1/25` / `1/15` / `1/8`（默认 `1/50`） | `AUTO` 快门最慢下限；慢于 `1/50` 时取景仍保持高速预览，拍照自动走单帧原子慢门 |
+| **`ISO SETTINGS > HIGH ISO NR`** | `ON` / `OFF`（默认 **`ON`**） | ISO 自适应高感降噪总开关（不改动磁盘 DNG RAW）：`ISO ≤ 200` 或关闭时 100% 旁路；开启后对**直出 JPEG**（`ISO 250–320` 轻度色度双边、`ISO 400–640` 保留 Malvar 5×5 + 热像素剔除 + 色度/亮度联合双边 + DCT 柔缩、`ISO 800–3200` 渐进增强；黑白模式在 S 曲线前执行柔和亮度 NR）与 **DNG 1X / 4X 机内回看**同步生效 |
+| **`ANTI-ALIASING`** | `ON` / `OFF`（默认 **`ON`**） | 统一抗锯齿总开关：开启后在 **1X 实时取景与快门定格预览**启用 U1 行间 50/50 混色（稳跑 `9–10 fps`），在 **DNG 嵌入 `160×120` 缩略图**启用 4×4 线性光盒式下采样，并在 **直出 VGA JPEG** 启用 Malvar-He-Cutler 5×5 梯度修正解马赛克 |
+| **`LENS PROFILES > LENS PROFILE`** | `CUSTOM`（默认）/ `C3M1 6mm F1.6` / `C3M1 4mm F2.1` | 镜头预设列表（持久化写入 `c3m1.cfg`）：选择已知镜头预设（`C3M1 6mm F1.6` 等效 54mm，自动填充 `6mm / F1.6 / -0.072 / +1.15`；`C3M1 4mm F2.1` 等效 36mm，自动填充 `4mm / F2.1 / 0 / 0`，畸变与暗角待后续实测标定；之后均支持单独微调）时自动填充下方 **`FOCAL LENGTH` / `LENS APERTURE` / `DISTORTION COMP` / `VIGNETTE COMP`** 并写入标准 EXIF `LensModel (0xA434)`；选择 **`CUSTOM`** 时保持当前四项配置不变，且 EXIF `LensModel` 留空 |
+| **`LENS PROFILES > FOCAL LENGTH`** | `OFF`、`4mm` ~ `500mm`（39 档，默认 **`6mm`**） | 镜头原始标称焦距（标尺弹窗同步显示 `9×` 等效焦距，如 `6mm (EQ 54mm)`，`4X` 复位 `6mm`）：非 `OFF` 时写入标准 EXIF `FocalLength (0x920A)` 与 `FocalLengthIn35mmFilm (0xA405)` |
+| **`LENS PROFILES > LENS APERTURE`** | `F0`、`F0.1` ~ `F32.0`（步进 `0.1`，默认 **`F0`**） | 镜头光圈值（标尺弹窗：`0.1` 步进、`4X` 归零 `F0`）：写入标准 EXIF `FNumber (0x829D)`（`F0` 写入 `0/1`）并在回看 `INFO` 页展示 |
+| **`LENS PROFILES > DISTORTION COMP`** | `-0.200` ~ `+0.200`（步进 `0.002`，默认 **`0`**） | 镜头几何畸变矫正：非零时在 DNG 1.4 写入标准 `OpcodeList3 (0xC74E)` 单平面 `WarpRectilinear`（$`r_{\text{src}} = r(k_{r0} + k_{r1} r^2)`$，自带无黑边 `maxfov` 缩放；原装镜头甜点约 `-0.072`）；机内实时取景与 JPEG 是否应用畸变由 `IN-CAM DISTORT` 独立控制 |
+| **`LENS PROFILES > VIGNETTE COMP`** | `0` ~ `+2.50`（步进 `0.05`，默认 **`0`**） | 镜头径向暗角补偿：以固定基准半径 $`m_0 = 400\text{ px}`$ 定义 $`g(r) = 1 + k_0 r^2`$（与 `OPTICAL CENTER` 彻底解耦；原装 6mm F1.6 甜点 `+1.15`），同步写入 DNG `OpcodeList3` `FixVignetteRadial` 并实时补偿 JPEG、DNG/HDR 缩略图与 1X 取景（64 级融合暗角不掉帧，JSR 黑场自动跳过） |
+| **`LENS PROFILES > OPTICAL CENTER`** | `CENTER X / Y` `-64` ~ `+64 px`（步进 `2 px`，默认 **`0,0`**） | 机身光心偏移校准（VGA 像素，`cx = 320 + X`、`cy = 240 + Y`；单弹窗双轴标尺支持 `5×` 快拧加速、`4X` 归零、`SHOT` 步进 `CENTER X → CENTER Y → 保存`；切换 `LENS PROFILE` 时保留不覆盖）：补偿 M12 镜座/传感器机械偏心，同步作用于 DNG `OpcodeList3`、直出 JPEG、缩略图、1X 取景与回看 |
+| **`LENS PROFILES > IN-CAM DISTORT`** | `OFF` / `ON`（默认 **`OFF`**） | 机内畸变矫正开关：**`OFF`** 仅向 DNG 写入 `OpcodeList3` 元数据（1X 保持最低延迟与最快 JPEG 出图）；**`ON`** 在 **1X 实时取景**、**直出 VGA JPEG** 与 **DNG / HDR 嵌入缩略图**同步应用同源 `maxfov` 畸变矫正（`4X` 放大始终保持 1:1 原生像素） |
+| **`CAPTURE ASSISTANTS > PEAKING COLOR`** | `RED` / `YELLOW` / `WHITE` / `BLUE`（默认 `RED`） | 索尼微单风格**常驻 2D 峰值对焦**高亮颜色（随 ISO 自动调整抗噪阈值，`1X` 与 `4X` 均生效） |
+| **`CAPTURE ASSISTANTS > HISTOGRAM`** | `ON` / `OFF`（默认 `ON`） | 右下角 64 档实时迷你亮度直方图（`64×24 px`，高光截断 >2% 时右侧亮红线警示） |
+| **`CAPTURE ASSISTANTS > GRID LINE`** | `OFF` / `ON`（默认 `OFF`） | `1X` 取景半透明三分构图线（`4X` 放大对焦时自动隐藏） |
+| **`CUSTOMIZE CONTROL > SHUTTER DIAL`** | `MARKED` / `RELATIVE`（默认 `MARKED`，**持久化**） | 快门波轮工作模式（持久化写入 `c3m1.cfg` schema v21）：**`MARKED`** 遵循顶板丝印 1:1 绝对映射（`0..15`）；**`RELATIVE`** 忽略顶板丝印，将波轮作为 `±1` 相对命令拨盘（底栏 `S:`/`SA:` 亮青色提示）——取景态拧波轮仍可逐档切 `1/8000 ↔ ... ↔ 2s ↔ AUTO`，而**进出菜单、回看、开机设时与休眠唤醒后快门保持原档位不跳变**，并沿用与 ISO 相同的防抖保存逻辑在 `c3m1.cfg` 记忆上次所选快门档位 |
+| **`CUSTOMIZE CONTROL > FILM LEVER`** | `ON` / `OFF`（默认 `ON`） | 是否要求每次拍照前拨动过片扳手上弦 |
+| **`CAMERA SETTINGS > BATTERY DISPLAY`** | `VOLTAGE` / `PERCENT`（默认 `VOLTAGE`） | 底栏电量显示格式：`3.xxV` 实时带载电压 或 10 段带载锂电百分比 `xx%` |
+| **`CAMERA SETTINGS > AUTO SLEEP`** | `5 MIN` / `10 MIN` / `15 MIN` / `20 MIN` / `25 MIN` / `OFF`（默认 `10 MIN`） | 无操作自动息屏低功耗休眠（`LED1` 呼吸灯提示，短按 `ASA` 唤醒；长时不用仍需拨断物理开关 `SW4`） |
+| **`CAMERA SETTINGS > BOOT DATE/TIME`** | `ON` / `OFF`（默认 `ON`） | 开机时间设定开关：开启后每次开机分两页设定年月日与时分秒；关闭时以固件构建时间为基准运行 |
+| **`CAMERA SETTINGS > ANTI-FLICKER`** | `50HZ` / `60HZ` / `OFF`（默认 `50HZ`） | 地区工频抗频闪折点（`50HZ: 1/100↔1/50`，`60HZ: 1/120↔1/60`，`OFF` 无阶梯） |
+| **`CAMERA SETTINGS > COUNTER FORMAT`** | `STOCK` / `WEAR-LVL`（自动识别 Flash 格式） | 内部 Flash `0x08070000` 快门计数页存储格式切换（`<3.25V` 保护）：**`STOCK`** 原厂单槽格式（100% 兼容原厂固件）；**`WEAR-LVL`** 1,022 槽顺序追加磨损均衡（寿命 > 1,000 万次，随时可无损切回 `STOCK`） |
+| **`CAMERA SETTINGS > SWD PC LINK`** | `>` | 进入独立 **ST-Link SWD RTT 电脑直连界面**（按 **`ASA`** 随时退出；开机联机务必**仅接 3 线 `SWDIO/SWCLK/GND`、断开 `3.3V` 红线**）：以 1 ms 延迟响应 `scripts/c3m1_swd.py`（实测 DNG 拉取约 `75.9 KB/s`，详见 [BUILD.md §5](./BUILD_cn.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)） |
+| **`CAMERA SETTINGS > FIRMWARE UPDATE`** | `>` | **SD 卡免拆机固件升级**（`/CAYE_FW/c3m1_app.c3fw`）：校验电池（`>= 3.45V`）与 `C3FW` 包头后软复位交由 Bootloader 完成校验刷写（绝不触碰 `0x08070000` 快门数；开机按住 `4X` 可进物理救砖模式） |
+| **`CAMERA SETTINGS > FORMAT SD`** | `>`（`NO / YES` 二次确认） | 机内格式化 SD 卡（自动按容量选 FAT32/exFAT，`<3.25V` 禁格，完成后自动重建 `/CAYE_CAM` 与配置） |
+| **`CAMERA SETTINGS > CAMERA INFO`** | `>` | 查看文件系统类型、`SD BUS` 速率与回退状态、SD 总容量/剩余容量、快门计数及格式（`STOCK` / `WL N`）、电池电压/百分比、配置路径、App 固件版本哈希及 Bootloader 版本/ABI |
+| **`CAMERA SETTINGS > DEBUG INFO`** | `OFF` / `ON`（默认 `OFF`） | 调试信息开关：在直方图正上方内联显示实时取景帧率、1 秒平均单帧耗时（`xxF  xxxms`）及快门计数（`SHT: xxxxx`） |
 | **`EXIT MENU`** | `BACK` | 退出菜单返回实时取景 |
 
 ### 二进制配置文件（`0:CAYE_CFG/c3m1.cfg`）
-- 所有菜单项（除 `DRIVE MODE` / `AUTO DIAL LOCK` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**关机前最后一次 ISO 模式与保存时间**统一以定长 **52 字节二进制格式**（schema v20，支持从旧版 40 字节 v10–v14、44 字节 v15–v16 与 48 字节 v17–v19 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
+- 所有菜单项（除 `DRIVE MODE` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**关机前最后一次 ISO 模式、`RELATIVE` 记忆快门档位与保存时间**统一以定长 **52 字节二进制格式**（schema v21，支持从旧版 40 字节 v10–v14、44 字节 v15–v16、48 字节 v17–v19 与 52 字节 v20 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
 - 每次开机或热插卡挂载时依次执行 5 重校验：**文件大小（52 B 或旧版 48 B / 44 B / 40 B 兼容迁移）→ `C3M1` 魔数与 `schema_ver` 结构版本 → IEEE 802.3 CRC-32 → 字段范围**；只要结构版本支持迁移，跨版本升级固件**保留全部用户配置不重置**；开机状态下热插不带配置/配置损坏的卡，以及执行机内 **`FORMAT SD`** 格式化后，均保留并写入**当前机身运行配置**（冷开机直插空白卡时因内存为出厂默认配置，自动写入默认配置）。
 
 ### JSR 超分导入与 OV7725 满阱容量（Full Well Capacity, $`e^-`$）参考

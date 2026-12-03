@@ -18,9 +18,9 @@
 _Static_assert(sizeof(c3m1_cfg_t) == 52U, "c3m1_cfg_t must remain 52 bytes");
 
 static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
-    /* 0: UNKNOWN (default: keeps current FOCAL/APERTURE/DIST/VIG unchanged, omits EXIF LensModel) */
+    /* 0: CUSTOM (default: keeps current FOCAL/APERTURE/DIST/VIG unchanged, omits EXIF LensModel) */
     {
-        .menu_label = "UNKNOWN",
+        .menu_label = "CUSTOM",
         .exif_name  = NULL,
         .focal_mm   = 0U,
         .fnum_x10   = 0U,
@@ -114,8 +114,8 @@ void c3m1_cfg_set_defaults(c3m1_cfg_t *cfg)
     cfg->color_mode      = C3M1_COLOR_COLOR;        /* Default full color */
     cfg->lens_cx_off     = 0;                       /* Default centered optical X (320) */
     cfg->lens_cy_off     = 0;                       /* Default centered optical Y (240) */
-    cfg->reserved_v20[0] = 0U;
-    cfg->reserved_v20[1] = 0U;
+    cfg->shutter_dial    = C3M1_DIAL_MODE_MARKED;   /* Default follow physical silkscreen markings */
+    cfg->rel_dial_pos    = 15U;                     /* Default AUTO when switched to RELATIVE */
     cfg_stamp_header_and_crc(cfg);
 }
 
@@ -153,12 +153,8 @@ static uint8_t cfg_sanitize_fields(c3m1_cfg_t *cfg)
         cfg->lens_cx_off     > C3M1_LENS_CTR_MAX)        { cfg->lens_cx_off     = 0;                         fixed = 1U; }
     if (cfg->lens_cy_off     < C3M1_LENS_CTR_MIN ||
         cfg->lens_cy_off     > C3M1_LENS_CTR_MAX)        { cfg->lens_cy_off     = 0;                         fixed = 1U; }
-    if (cfg->reserved_v20[0] != 0U || cfg->reserved_v20[1] != 0U)
-    {
-        cfg->reserved_v20[0] = 0U;
-        cfg->reserved_v20[1] = 0U;
-        fixed = 1U;
-    }
+    if (cfg->shutter_dial    >= C3M1_DIAL_MODE_COUNT)    { cfg->shutter_dial    = C3M1_DIAL_MODE_MARKED;     fixed = 1U; }
+    if (cfg->rel_dial_pos    > 15U)                      { cfg->rel_dial_pos    = 15U;                       fixed = 1U; }
     if (cfg->lens_profile    >= C3M1_LENS_PROFILE_COUNT) { cfg->lens_profile    = C3M1_LENS_PROFILE_UNKNOWN; fixed = 1U; }
     if (cfg->lens_profile != C3M1_LENS_PROFILE_UNKNOWN)
     {
@@ -378,10 +374,13 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     }
     if (tmp.schema_ver <= 19U)
     {
-        tmp.lens_cx_off     = 0;
-        tmp.lens_cy_off     = 0;
-        tmp.reserved_v20[0] = 0U;
-        tmp.reserved_v20[1] = 0U;
+        tmp.lens_cx_off = 0;
+        tmp.lens_cy_off = 0;
+    }
+    if (tmp.schema_ver <= 20U)
+    {
+        tmp.shutter_dial = C3M1_DIAL_MODE_MARKED;
+        tmp.rel_dial_pos = 15U;
     }
     if (migrated_old)
     {

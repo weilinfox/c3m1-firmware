@@ -12,7 +12,7 @@
 #define C3M1_CFG_DIR            "0:CAYE_CFG"
 #define C3M1_CFG_PATH           "0:CAYE_CFG/c3m1.cfg"
 #define C3M1_CFG_MAGIC          0x314D3343UL    /* "C3M1" little-endian */
-#define C3M1_CFG_SCHEMA         20U
+#define C3M1_CFG_SCHEMA         21U
 
 /* Color / Film mode enum */
 #define C3M1_COLOR_COLOR        0U  /* Default full color */
@@ -71,6 +71,9 @@
 #define C3M1_LENS_DIST_INCAM_CNT 2U    /* 0:OFF (DNG metadata only, def), 1:ON (VF+JPEG+thumb warp) */
 #define C3M1_HIGH_ISO_NR_COUNT   2U    /* 0:OFF, 1:ON (def, reserved for JPEG high-ISO NR) */
 #define C3M1_ANTI_ALIAS_COUNT    2U    /* 0:OFF, 1:ON (def, VF U1 + DNG 4x4 thumb + JPEG Malvar) */
+#define C3M1_DIAL_MODE_MARKED    0U    /* Follow physical shutter dial silkscreen markings (0..15) */
+#define C3M1_DIAL_MODE_RELATIVE  1U    /* Ignore silkscreen markings; relative +/-1 command dial */
+#define C3M1_DIAL_MODE_COUNT     2U
 
 /* Lens profile list (selecting a preset auto-fills FOCAL, APERTURE, DIST, VIG and writes EXIF LensModel) */
 #define C3M1_LENS_PROFILE_UNKNOWN   0U /* Unknown lens (default) */
@@ -141,7 +144,8 @@ typedef struct
     uint8_t  color_mode;        /* 0:COLOR (def), 1:B&W, 2:B&W HI, 3:B&W RED */
     int8_t   lens_cx_off;       /* -64..+64 (VGA px, def 0) -> optical center X = 320 + cx_off */
     int8_t   lens_cy_off;       /* -64..+64 (VGA px, def 0) -> optical center Y = 240 + cy_off */
-    uint8_t  reserved_v20[2];   /* 0 (padding to 52 B) */
+    uint8_t  shutter_dial;      /* 0:MARKED (def, follow silkscreen), 1:RELATIVE (+/-1 command dial) */
+    uint8_t  rel_dial_pos;      /* 0..15 (def 15=AUTO): remembered shutter speed in RELATIVE mode */
 
     uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 48 bytes */
 } c3m1_cfg_t;
