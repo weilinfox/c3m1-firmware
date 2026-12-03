@@ -21,7 +21,7 @@
 #ifndef __STMFLASH_H
 #define __STMFLASH_H
 
-#include "../../SYSTEM/sys/sys.h"
+#include "main.h"
 
 /* STM32F103ZET6 internal Flash geometry */
 #define STM32_FLASH_SIZE        0x80000UL       /* 512 KB total Flash */

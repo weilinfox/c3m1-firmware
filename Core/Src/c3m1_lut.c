@@ -325,11 +325,6 @@ uint8_t c3m1_lut_get_mono_params(uint8_t strength_idx,
     return 1U;
 }
 
-uint32_t c3m1_lut_generation(void)
-{
-    return s_lut.gen;
-}
-
 const char *c3m1_lut_display_name(void)
 {
     return s_lut.loaded ? s_lut.name : "";

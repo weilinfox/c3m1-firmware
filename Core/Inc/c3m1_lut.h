@@ -53,7 +53,6 @@ void        c3m1_lut_unload(void);
 uint8_t     c3m1_lut_load_file(const char *filename);
 uint8_t     c3m1_lut_is_active(void);
 uint8_t     c3m1_lut_is_mono_dedic(void);
-uint32_t    c3m1_lut_generation(void);
 const char *c3m1_lut_display_name(void);
 const char *c3m1_lut_active_file(void);
 

@@ -1,205 +1,87 @@
 /**
  ****************************************************************************************************
  * @file        delay.c
- * @author      ÕýµãÔ­×ÓÍÅ¶Ó(ALIENTEK)
+ * @author      æ­£ç‚¹åŽŸå­å›¢é˜Ÿ(ALIENTEK)
  * @version     V1.1
  * @date        2023-02-25
- * @brief       Ê¹ÓÃSysTickµÄÆÕÍ¨¼ÆÊýÄ£Ê½¶ÔÑÓ³Ù½øÐÐ¹ÜÀí(Ö§³Öucosii)
- *              Ìá¹©delay_init³õÊ¼»¯º¯Êý£¬ delay_usºÍdelay_msµÈÑÓÊ±º¯Êý
- * @license     Copyright (c) 2022-2032, ¹ãÖÝÊÐÐÇÒíµç×Ó¿Æ¼¼ÓÐÏÞ¹«Ë¾
+ * @brief       ä½¿ç”¨SysTickçš„æ™®é€šè®¡æ•°æ¨¡å¼å¯¹å»¶è¿Ÿè¿›è¡Œç®¡ç†(æ”¯æŒucosii)
+ *              æä¾›delay_initåˆå§‹åŒ–å‡½æ•°ï¼Œ delay_uså’Œdelay_msç­‰å»¶æ—¶å‡½æ•°
+ * @license     Copyright (c) 2022-2032, å¹¿å·žå¸‚æ˜Ÿç¿¼ç”µå­ç§‘æŠ€æœ‰é™å…¬å¸
  ****************************************************************************************************
  * @attention
  *
- * ÊµÑéÆ½Ì¨:ÕýµãÔ­×Ó STM32F103¿ª·¢°å
- * ÔÚÏßÊÓÆµ:www.yuanzige.com
- * ¼¼ÊõÂÛÌ³:www.openedv.com
- * ¹«Ë¾ÍøÖ·:www.alientek.com
- * ¹ºÂòµØÖ·:openedv.taobao.com
+ * å®žéªŒå¹³å°:æ­£ç‚¹åŽŸå­ STM32F103å¼€å‘æ¿
+ * åœ¨çº¿è§†é¢‘:www.yuanzige.com
+ * æŠ€æœ¯è®ºå›:www.openedv.com
+ * å…¬å¸ç½‘å€:www.alientek.com
+ * è´­ä¹°åœ°å€:openedv.taobao.com
  *
- * ÐÞ¸ÄËµÃ÷
+ * ä¿®æ”¹è¯´æ˜Ž
  * V1.0 20230206
- * µÚÒ»´Î·¢²¼
+ * ç¬¬ä¸€æ¬¡å‘å¸ƒ
  * V1.1 20230225
- * ÐÞ¸ÄSYS_SUPPORT_OS²¿·Ö´úÂë, Ä¬ÈÏ½öÖ§³ÖUCOSII 2.93.01°æ±¾, ÆäËûOSÇë²Î¿¼ÊµÏÖ
- * ÐÞ¸Ädelay_init²»ÔÙÊ¹ÓÃ8·ÖÆµ,È«²¿Í³Ò»Ê¹ÓÃMCUÊ±ÖÓ
- * ÐÞ¸Ädelay_usÊ¹ÓÃÊ±ÖÓÕªÈ¡·¨ÑÓÊ±, ¼æÈÝOS
- * ÐÞ¸Ädelay_msÖ±½ÓÊ¹ÓÃdelay_usÑÓÊ±ÊµÏÖ.
+ * ä¿®æ”¹SYS_SUPPORT_OSéƒ¨åˆ†ä»£ç , é»˜è®¤ä»…æ”¯æŒUCOSII 2.93.01ç‰ˆæœ¬, å…¶ä»–OSè¯·å‚è€ƒå®žçŽ°
+ * ä¿®æ”¹delay_initä¸å†ä½¿ç”¨8åˆ†é¢‘,å…¨éƒ¨ç»Ÿä¸€ä½¿ç”¨MCUæ—¶é’Ÿ
+ * ä¿®æ”¹delay_usä½¿ç”¨æ—¶é’Ÿæ‘˜å–æ³•å»¶æ—¶, å…¼å®¹OS
+ * ä¿®æ”¹delay_msç›´æŽ¥ä½¿ç”¨delay_uså»¶æ—¶å®žçŽ°.
  *
  ****************************************************************************************************
  */
 
-#include "../sys/sys.h"
+#include "main.h"
 #include "delay.h"
 
+static uint32_t g_fac_us = 72UL;
 
-static uint32_t g_fac_us = 0;       /* usÑÓÊ±±¶³ËÊý */
-
-/* Èç¹ûSYS_SUPPORT_OS¶¨ÒåÁË,ËµÃ÷ÒªÖ§³ÖOSÁË(²»ÏÞÓÚUCOS) */
-#if SYS_SUPPORT_OS
-
-/* Ìí¼Ó¹«¹²Í·ÎÄ¼þ ( ucosÐèÒªÓÃµ½) */
-#include "os.h"
-
-/* ¶¨Òåg_fac_ms±äÁ¿, ±íÊ¾msÑÓÊ±µÄ±¶³ËÊý, ´ú±íÃ¿¸ö½ÚÅÄµÄmsÊý, (½öÔÚÊ¹ÄÜosµÄÊ±ºò,ÐèÒªÓÃµ½) */
-static uint16_t g_fac_ms = 0;
-
-/*
- *  µ±delay_us/delay_msÐèÒªÖ§³ÖOSµÄÊ±ºòÐèÒªÈý¸öÓëOSÏà¹ØµÄºê¶¨ÒåºÍº¯ÊýÀ´Ö§³Ö
- *  Ê×ÏÈÊÇ3¸öºê¶¨Òå:
- *      delay_osrunning    :ÓÃÓÚ±íÊ¾OSµ±Ç°ÊÇ·ñÕýÔÚÔËÐÐ,ÒÔ¾ö¶¨ÊÇ·ñ¿ÉÒÔÊ¹ÓÃÏà¹Øº¯Êý
- *      delay_ostickspersec:ÓÃÓÚ±íÊ¾OSÉè¶¨µÄÊ±ÖÓ½ÚÅÄ,delay_init½«¸ù¾ÝÕâ¸ö²ÎÊýÀ´³õÊ¼»¯systick
- *      delay_osintnesting :ÓÃÓÚ±íÊ¾OSÖÐ¶ÏÇ¶Ì×¼¶±ð,ÒòÎªÖÐ¶ÏÀïÃæ²»¿ÉÒÔµ÷¶È,delay_msÊ¹ÓÃ¸Ã²ÎÊýÀ´¾ö¶¨ÈçºÎÔËÐÐ
- *  È»ºóÊÇ3¸öº¯Êý:
- *      delay_osschedlock  :ÓÃÓÚËø¶¨OSÈÎÎñµ÷¶È,½ûÖ¹µ÷¶È
- *      delay_osschedunlock:ÓÃÓÚ½âËøOSÈÎÎñµ÷¶È,ÖØÐÂ¿ªÆôµ÷¶È
- *      delay_ostimedly    :ÓÃÓÚOSÑÓÊ±,¿ÉÒÔÒýÆðÈÎÎñµ÷¶È.
- *
- *  ±¾Àý³Ì½ö×÷UCOSIIµÄÖ§³Ö,ÆäËûOS,Çë×ÔÐÐ²Î¿¼×ÅÒÆÖ²
- */
-
-/* Ö§³ÖUCOSII */
-#define delay_osrunning     OSRunning           /* OSÊÇ·ñÔËÐÐ±ê¼Ç,0,²»ÔËÐÐ;1,ÔÚÔËÐÐ */
-#define delay_ostickspersec OS_TICKS_PER_SEC    /* OSÊ±ÖÓ½ÚÅÄ,¼´Ã¿Ãëµ÷¶È´ÎÊý */
-#define delay_osintnesting  OSIntNesting        /* ÖÐ¶ÏÇ¶Ì×¼¶±ð,¼´ÖÐ¶ÏÇ¶Ì×´ÎÊý */
-
-
-/**
- * @brief     us¼¶ÑÓÊ±Ê±,¹Ø±ÕÈÎÎñµ÷¶È(·ÀÖ¹´ò¶Ïus¼¶ÑÓ³Ù)
- * @param     ÎÞ
- * @retval    ÎÞ
- */
-void delay_osschedlock(void)
-{
-    OSSchedLock();                      /* UCOSIIµÄ·½Ê½,½ûÖ¹µ÷¶È£¬·ÀÖ¹´ò¶ÏusÑÓÊ± */
-}
-
-/**
- * @brief     us¼¶ÑÓÊ±Ê±,»Ö¸´ÈÎÎñµ÷¶È
- * @param     ÎÞ
- * @retval    ÎÞ
- */
-void delay_osschedunlock(void)
-{
-    OSSchedUnlock();                    /* UCOSIIµÄ·½Ê½,»Ö¸´µ÷¶È */
-}
-
-/**
- * @brief     us¼¶ÑÓÊ±Ê±,»Ö¸´ÈÎÎñµ÷¶È
- * @param     ticks: ÑÓÊ±µÄ½ÚÅÄÊý
- * @retval    ÎÞ
- */
-void delay_ostimedly(uint32_t ticks)
-{
-    OSTimeDly(ticks);                               /* UCOSIIÑÓÊ± */
-}
-
-/**
- * @brief     systickÖÐ¶Ï·þÎñº¯Êý,Ê¹ÓÃOSÊ±ÓÃµ½
- * @param     ticks : ÑÓÊ±µÄ½ÚÅÄÊý
- * @retval    ÎÞ
- */  
-void SysTick_Handler(void)
-{
-    /* OS ¿ªÊ¼ÅÜÁË,²ÅÖ´ÐÐÕý³£µÄµ÷¶È´¦Àí */
-    if (delay_osrunning == OS_TRUE)
-    {
-        /* µ÷ÓÃ uC/OS-II µÄ SysTick ÖÐ¶Ï·þÎñº¯Êý */
-        OS_CPU_SysTickHandler();
-    }
-    HAL_IncTick();
-}
-#endif
-
-/**
- * @brief     ³õÊ¼»¯ÑÓ³Ùº¯Êý
- * @param     sysclk: ÏµÍ³Ê±ÖÓÆµÂÊ, ¼´CPUÆµÂÊ(rcc_c_ck), 168MHz
- * @retval    ÎÞ
- */  
 void delay_init(uint16_t sysclk)
 {
-#if SYS_SUPPORT_OS                                      /* Èç¹ûÐèÒªÖ§³ÖOS */
-    uint32_t reload;
-#endif
-    g_fac_us = sysclk;                                  /* ÓÉÓÚÔÚHAL_InitÖÐÒÑ¶Ôsystick×öÁËÅäÖÃ£¬ËùÒÔÕâÀïÎÞÐèÖØÐÂÅäÖÃ */
-#if SYS_SUPPORT_OS                                      /* Èç¹ûÐèÒªÖ§³ÖOS. */
-    reload = sysclk;                                    /* Ã¿ÃëÖÓµÄ¼ÆÊý´ÎÊý µ¥Î»ÎªM */
-    reload *= 1000000 / delay_ostickspersec;            /* ¸ù¾Ýdelay_ostickspersecÉè¶¨Òç³öÊ±¼ä,reloadÎª24Î»
-                                                         * ¼Ä´æÆ÷,×î´óÖµ:16777216,ÔÚ168MÏÂ,Ô¼ºÏ0.09986s×óÓÒ
-                                                         */
-    g_fac_ms = 1000 / delay_ostickspersec;              /* ´ú±íOS¿ÉÒÔÑÓÊ±µÄ×îÉÙµ¥Î» */
-    SysTick->CTRL |= 1 << 1;                            /* ¿ªÆôSYSTICKÖÐ¶Ï */
-    SysTick->LOAD = reload;                             /* Ã¿1/delay_ostickspersecÃëÖÐ¶ÏÒ»´Î */
-    SysTick->CTRL |= 1 << 0;                            /* ¿ªÆôSYSTICK */
-#endif 
+    g_fac_us = (sysclk > 0U) ? (uint32_t)sysclk : 1UL;
 }
 
-/**
- * @brief     ÑÓÊ±nus
- * @note      ÎÞÂÛÊÇ·ñÊ¹ÓÃOS, ¶¼ÊÇÓÃÊ±ÖÓÕªÈ¡·¨À´×öusÑÓÊ±
- * @param     nus: ÒªÑÓÊ±µÄusÊý
- * @note      nusÈ¡Öµ·¶Î§: 0 ~ (2^32 / fac_us) (fac_usÒ»°ãµÈÓÚÏµÍ³Ö÷Æµ, ×ÔÐÐÌ×Èë¼ÆËã)
- * @retval    ÎÞ
- */
 void delay_us(uint32_t nus)
 {
-    uint32_t ticks;
-    uint32_t told, tnow, tcnt = 0;
-    uint32_t reload = SysTick->LOAD;        /* LOADµÄÖµ */
-    ticks = nus * g_fac_us;                 /* ÐèÒªµÄ½ÚÅÄÊý */
-    
-#if SYS_SUPPORT_OS                          /* Èç¹ûÐèÒªÖ§³ÖOS */
-    delay_osschedlock();                    /* Ëø¶¨ OS µÄÈÎÎñµ÷¶ÈÆ÷ */
-#endif
+    uint32_t fac = (g_fac_us > 0UL) ? g_fac_us : 1UL;
 
-    told = SysTick->VAL;                    /* ¸Õ½øÈëÊ±µÄ¼ÆÊýÆ÷Öµ */
-    while (1)
+    /* Safe busy-loop fallback if SysTick is disabled (e.g. deep sleep / HSI mode) */
+    if ((SysTick->CTRL & SysTick_CTRL_ENABLE_Msk) == 0UL || SysTick->LOAD == 0UL)
     {
-        tnow = SysTick->VAL;
-        if (tnow != told)
+        uint32_t loops = (nus * fac + 3UL) >> 2;
+        while (loops--)
         {
-            if (tnow < told)
-            {
-                tcnt += told - tnow;        /* ÕâÀï×¢ÒâÒ»ÏÂSYSTICKÊÇÒ»¸öµÝ¼õµÄ¼ÆÊýÆ÷¾Í¿ÉÒÔÁË */
-            }
-            else
-            {
-                tcnt += reload - tnow + told;
-            }
-            told = tnow;
-            if (tcnt >= ticks) 
-            {
-                break;                      /* Ê±¼ä³¬¹ý/µÈÓÚÒªÑÓ³ÙµÄÊ±¼ä,ÔòÍË³ö */
-            }
+            __NOP();
         }
+        return;
     }
 
-#if SYS_SUPPORT_OS                          /* Èç¹ûÐèÒªÖ§³ÖOS */
-    delay_osschedunlock();                  /* »Ö¸´ OS µÄÈÎÎñµ÷¶ÈÆ÷ */
-#endif 
-
+    /* Chunk to <= 10,000 us per iteration so (chunk * fac) never overflows uint32_t */
+    uint32_t reload = SysTick->LOAD + 1UL;
+    while (nus > 0UL)
+    {
+        uint32_t chunk = (nus > 10000UL) ? 10000UL : nus;
+        uint32_t ticks = chunk * fac;
+        uint32_t told  = SysTick->VAL;
+        uint32_t tcnt  = 0UL;
+        while (tcnt < ticks)
+        {
+            uint32_t tnow = SysTick->VAL;
+            if (tnow != told)
+            {
+                tcnt += (tnow < told) ? (told - tnow) : (reload - tnow + told);
+                told = tnow;
+            }
+        }
+        nus -= chunk;
+    }
 }
 
-/**
- * @brief     ÑÓÊ±nms
- * @param     nms: ÒªÑÓÊ±µÄmsÊý (0< nms <= (2^32 / fac_us / 1000))(fac_usÒ»°ãµÈÓÚÏµÍ³Ö÷Æµ, ×ÔÐÐÌ×Èë¼ÆËã)
- * @retval    ÎÞ
- */
-void delay_ms(uint16_t nms)
+void delay_ms(uint32_t nms)
 {
-    
-#if SYS_SUPPORT_OS  /* Èç¹ûÐèÒªÖ§³ÖOS, Ôò¸ù¾ÝÇé¿öµ÷ÓÃosÑÓÊ±ÒÔÊÍ·ÅCPU */
-    if (delay_osrunning && delay_osintnesting == 0)     /* Èç¹ûOSÒÑ¾­ÔÚÅÜÁË,²¢ÇÒ²»ÊÇÔÚÖÐ¶ÏÀïÃæ(ÖÐ¶ÏÀïÃæ²»ÄÜÈÎÎñµ÷¶È) */
+    while (nms > 0UL)
     {
-        if (nms >= g_fac_ms)                            /* ÑÓÊ±µÄÊ±¼ä´óÓÚOSµÄ×îÉÙÊ±¼äÖÜÆÚ */
-        {
-            delay_ostimedly(nms / g_fac_ms);            /* OSÑÓÊ± */
-        }
-
-        nms %= g_fac_ms;                                /* OSÒÑ¾­ÎÞ·¨Ìá¹©ÕâÃ´Ð¡µÄÑÓÊ±ÁË,²ÉÓÃÆÕÍ¨·½Ê½ÑÓÊ± */
+        uint32_t chunk = (nms > 1000UL) ? 1000UL : nms;
+        delay_us(chunk * 1000UL);
+        nms -= chunk;
     }
-#endif
-
-    delay_us((uint32_t)(nms * 1000));                   /* ÆÕÍ¨·½Ê½ÑÓÊ± */
 }
 
 

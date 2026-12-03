@@ -1,23 +1,23 @@
 /**
  ****************************************************************************************************
  * @file        sccb.h
- * @author      ’˝µ„‘≠◊”Õ≈∂”(ALIENTEK)
+ * @author      Ê≠£ÁÇπÂéüÂ≠êÂõ¢Èòü(ALIENTEK)
  * @version     V1.0
  * @date        2020-04-26
- * @brief       SCCB «˝∂Ø¥˙¬Î
- * @license     Copyright (c) 2020-2032, π„÷› ––«“ÌµÁ◊”ø∆ºº”–œﬁπ´Àæ
+ * @brief       SCCB È©±Âä®‰ª£Á†Å
+ * @license     Copyright (c) 2020-2032, ÂπøÂ∑ûÂ∏ÇÊòüÁøºÁîµÂ≠êÁßëÊäÄÊúâÈôêÂÖ¨Âè∏
  ****************************************************************************************************
  * @attention
  *
- *  µ—È∆ΩÃ®:’˝µ„‘≠◊” STM32F103ø™∑¢∞Â
- * ‘⁄œﬂ ”∆µ:www.yuanzige.com
- * ºº ı¬€Ã≥:www.openedv.com
- * π´ÀæÕ¯÷∑:www.alientek.com
- * π∫¬Úµÿ÷∑:openedv.taobao.com
+ * ÂÆûÈ™åÂπ≥Âè∞:Ê≠£ÁÇπÂéüÂ≠ê STM32F103ÂºÄÂèëÊùø
+ * Âú®Á∫øËßÜÈ¢ë:www.yuanzige.com
+ * ÊäÄÊúØËÆ∫Âùõ:www.openedv.com
+ * ÂÖ¨Âè∏ÁΩëÂùÄ:www.alientek.com
+ * Ë¥≠‰π∞Âú∞ÂùÄ:openedv.taobao.com
  *
- * –ﬁ∏ƒÀµ√˜
+ * ‰øÆÊîπËØ¥Êòé
  * V1.0 20200426
- * µ⁄“ª¥Œ∑¢≤º
+ * Á¨¨‰∏ÄÊ¨°ÂèëÂ∏É
  *
  ****************************************************************************************************
  */
@@ -25,17 +25,17 @@
 #ifndef __SCCB_H
 #define __SCCB_H
 
-#include "../../SYSTEM/sys/sys.h"
+#include "main.h"
 
 /******************************************************************************************/
-#define OV_SCCB_TYPE_NOD     0        /* »Áπ˚”√≤ª”√ø™¬©ƒ£ ΩªÚSCCB…œŒﬁ…œ¿≠µÁ◊Ë£¨Œ“√«–Ë“™Õ∆ÕÏ∫Õ ‰»Î«–ªªµƒ∑Ω Ω */
+#define OV_SCCB_TYPE_NOD     0        /* Â¶ÇÊûúÁî®‰∏çÁî®ÂºÄÊºèÊ®°ÂºèÊàñSCCB‰∏äÊó†‰∏äÊãâÁîµÈòªÔºåÊàë‰ª¨ÈúÄË¶ÅÊé®ÊåΩÂíåËæìÂÖ•ÂàáÊç¢ÁöÑÊñπÂºè */
 #if OV_SCCB_TYPE_NOD
     #define SCCB_SDA_IN()  {GPIOG->CRH&=0XFF0FFFFF;GPIOG->CRH|=0X00800000;}
     #define SCCB_SDA_OUT() {GPIOG->CRH&=0XFF0FFFFF;GPIOG->CRH|=0X00300000;}
 #endif
 /******************************************************************************************/
 
-/* IO≤Ÿ◊˜∫Ø ˝ */
+/* IOÊìç‰ΩúÂáΩÊï∞ */
 #define SCCB_SCL(x)   do{ x ? \
                           HAL_GPIO_WritePin(SCCB_SCL_GPIO_Port, SCCB_SCL_Pin, GPIO_PIN_SET) : \
                           HAL_GPIO_WritePin(SCCB_SCL_GPIO_Port, SCCB_SCL_Pin, GPIO_PIN_RESET); \
@@ -47,10 +47,10 @@
                       }while(0)  /* SDA */
 
                       
-#define SCCB_READ_SDA       HAL_GPIO_ReadPin(SCCB_SDA_GPIO_Port, SCCB_SDA_Pin)     /* ∂¡»°SDA */
+#define SCCB_READ_SDA       HAL_GPIO_ReadPin(SCCB_SDA_GPIO_Port, SCCB_SDA_Pin)     /* ËØªÂèñSDA */
 
 
-/* ∂‘Õ‚Ω”ø⁄∫Ø ˝ */
+/* ÂØπÂ§ñÊé•Âè£ÂáΩÊï∞ */
 void sccb_init(void);
 void sccb_stop(void);
 void sccb_start(void);

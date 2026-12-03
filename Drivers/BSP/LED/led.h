@@ -6,7 +6,7 @@
 #ifndef LED_H_
 #define LED_H_
 
-#include "../../SYSTEM/sys/sys.h"
+#include "main.h"
 
 /* LED1 (PD9): 0 = ON, 1 = OFF */
 #define LED1(x)   do{ (x) ? \

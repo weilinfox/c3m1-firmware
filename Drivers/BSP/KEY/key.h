@@ -6,7 +6,7 @@
 #ifndef KEY_KEY_H_
 #define KEY_KEY_H_
 
-#include "../../SYSTEM/sys/sys.h"
+#include "main.h"
 
 /* Button event bitmask returned by key_poll_events() */
 #define BTN_EVT_NONE        0x00U

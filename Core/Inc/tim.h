@@ -32,8 +32,6 @@ extern "C" {
 
 /* USER CODE END Includes */
 
-extern TIM_HandleTypeDef htim5;
-
 extern TIM_HandleTypeDef htim6;
 extern volatile uint8_t g_tim6_sleep_tick;
 
@@ -41,7 +39,6 @@ extern volatile uint8_t g_tim6_sleep_tick;
 
 /* USER CODE END Private defines */
 
-void MX_TIM5_Init(void);
 void MX_TIM6_Init(void);
 
 /* USER CODE BEGIN Prototypes */

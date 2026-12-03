@@ -7,7 +7,7 @@
 #define __LCD_H
 
 #include "stdlib.h"
-#include "../../SYSTEM/sys/sys.h"
+#include "main.h"
 
 /* FSMC Bank1 NE1 (CS tied to GND on top board), A10 = LCD_DC (RS), 8-bit bus */
 #define LCD_FSMC_NEX            1

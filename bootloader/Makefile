@@ -68,7 +68,6 @@ C_SOURCES := \
 	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_ll_fsmc.c \
 	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_ll_sdmmc.c \
 	Drivers/SYSTEM/delay/delay.c \
-	Drivers/SYSTEM/sys/sys.c \
 	FATFS/Target/bsp_driver_sd.c \
 	Middlewares/Third_Party/FatFs/src/diskio.c \
 	Middlewares/Third_Party/FatFs/src/ff.c \

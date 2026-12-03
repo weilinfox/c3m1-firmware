@@ -68,13 +68,11 @@ void __attribute__((noreturn)) c3m1_app_reboot_to_sd_update(void);
 #define C3M1_CAPTURE_CANCELLED      0xFEU
 
 /* ======================== Global State ======================== */
-volatile uint8_t  RAW_shot     = 0;
 volatile uint16_t ShutterCount = 0;
 
 FRESULT res;
 FATFS   fs;
 FIL     file;
-UINT    bw;
 
 static uint8_t  g_sd_ready             = 0;
 static uint8_t  g_sd_last_pin          = 0;
@@ -4813,8 +4811,7 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
 /* ======================== RAW DNG Capture ======================== */
 static void wait_skip_frames(uint8_t count)
 {
-    RAW_shot = 0;
-    while (RAW_shot < count)
+    for (uint8_t skipped = 0U; skipped < count; skipped++)
     {
         if (!wait_vsync_state(2U, 250UL))
         {
@@ -4822,7 +4819,6 @@ static void wait_skip_frames(uint8_t count)
             break;
         }
         vsync_reset_idle();
-        RAW_shot++;
     }
 }
 

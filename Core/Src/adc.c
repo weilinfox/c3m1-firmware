@@ -76,11 +76,6 @@ static uint16_t adc_read_channel_avg(uint8_t ch, uint8_t samples)
     return (uint16_t)(sum / samples);
 }
 
-uint16_t adc_battery_read_raw(void)
-{
-    return adc_read_channel_avg(1U, 8U);
-}
-
 uint16_t adc_battery_get_mv(void)
 {
     uint32_t raw_bat  = adc_read_channel_avg(1U, 8U);

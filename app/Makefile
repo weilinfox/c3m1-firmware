@@ -22,8 +22,7 @@ C_DEFS    := \
 	-DC3M1_APP_BUILD=1 \
 	-DC3M1_DEBUG_LOG=$(DEBUG_LOG) \
 	-DUSE_HAL_DRIVER \
-	-DSTM32F103xE \
-	-DFOR_TEST
+	-DSTM32F103xE
 
 C_INCLUDES := \
 	-I$(ROOT)/build \
@@ -66,7 +65,6 @@ C_SOURCES := \
 	Core/Src/usart.c \
 	Drivers/BSP/EXTI/exti.c \
 	Drivers/BSP/KEY/key.c \
-	Drivers/BSP/LED/led.c \
 	Drivers/BSP/OV7725/ov7725.c \
 	Drivers/BSP/OV7725/sccb.c \
 	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal.c \
@@ -83,8 +81,7 @@ C_SOURCES := \
 	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_tim_ex.c \
 	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_uart.c \
 	Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_ll_fsmc.c \
-	Drivers/SYSTEM/delay/delay.c \
-	Drivers/SYSTEM/sys/sys.c
+	Drivers/SYSTEM/delay/delay.c
 
 ASM_SOURCES := \
 	Core/Startup/startup_stm32f103zetx.s

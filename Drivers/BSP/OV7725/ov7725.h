@@ -25,7 +25,7 @@
 #ifndef _OV7725_H
 #define _OV7725_H
 
-#include "../../SYSTEM/sys/sys.h"
+#include "main.h"
 
 
 /******************************************************************************************/
@@ -81,21 +81,10 @@
 #define OV7725_ADDR             0X42
 
 
-//void ov7725_init(void);                             /* OV7725初始化 */
-uint8_t ov7725_init(void);
+uint8_t ov7725_RAW_init(void);                      /* OV7725 GRBG RAW initialization + MID/PID probe */
 
-uint8_t ov7725_RAW_init(void);                      /* OV7725RAW初始化测试 */
-
-uint8_t ov7725_read_reg(uint16_t reg);              /* OV7725 读寄存器 */
-uint8_t ov7725_write_reg(uint8_t reg, uint8_t data);/* OV7725写寄存器 */
-
-void ov7725_light_mode(uint8_t mode);       /* OV7725 灯光模式设置 */
-void ov7725_color_saturation(uint8_t sat);  /* OV7725 色彩饱和度设置 */
-void ov7725_brightness(uint8_t bright);     /* OV7725 亮度设置 */
-void ov7725_contrast(uint8_t contrast);     /* OV7725 对比度设置 */
-void ov7725_special_effects(uint8_t eft);   /* OV7725 特效设置 */
-
-void ov7725_window_set(uint16_t width, uint16_t height);  /* OV7725 输出窗口设置 */
+uint8_t ov7725_read_reg(uint16_t reg);              /* OV7725 read register */
+uint8_t ov7725_write_reg(uint8_t reg, uint8_t data);/* OV7725 write register */
 
 /* C3M1 手动快门 (16档)、ISO 增益与常驻 RAW 取景曝光控制 */
 #define OV7725_ISO_COUNT            6U      /* 0:AUTO, 1:100, 2:200, 3:400, 4:800, 5:1600 */
@@ -123,11 +112,6 @@ uint8_t  ov7725_get_active_gain_x(void);
 uint16_t ov7725_get_active_aec_fast(void);
 uint16_t ov7725_get_active_gain_q4(void);
 void     ov7725_set_sleep(uint8_t enable);
-
-/* Legacy preview helpers kept for reference */
-void ov7725_set_preview_mode(uint8_t zoom_4x);
-void ov7725_apply_exposure(uint8_t dial_pos, uint8_t iso_idx, uint8_t is_raw_mode);
-void ov7725_snapshot_auto_exposure(uint16_t *aec_lines, uint8_t *gain_reg);
 
 #endif
 

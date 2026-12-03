@@ -26,7 +26,7 @@
  ****************************************************************************************************
  */
 
-#include "../../SYSTEM/sys/sys.h"
+#include "main.h"
 #include "../../SYSTEM/delay/delay.h"
 #include "exti.h"
 #include "../../BSP/OV7725/ov7725.h"

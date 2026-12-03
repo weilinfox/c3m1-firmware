@@ -79,11 +79,6 @@ static inline uint32_t c3m1_lens_vig_scale_q16_ex(uint8_t vig_steps, int8_t cx_o
     return (vig_steps > 0U) ? (((uint32_t)vig_steps * 16384UL + 1562UL) / 3125UL) : 0UL;
 }
 
-static inline uint32_t c3m1_lens_vig_scale_q16(uint8_t vig_steps)
-{
-    return c3m1_lens_vig_scale_q16_ex(vig_steps, 0, 0);
-}
-
 static inline __attribute__((always_inline)) uint32_t c3m1_lens_vig_gain_q8_ex(
     uint16_t x, uint16_t y, int16_t cx, int16_t cy, uint32_t scale_q16)
 {
@@ -91,11 +86,6 @@ static inline __attribute__((always_inline)) uint32_t c3m1_lens_vig_gain_q8_ex(
     int32_t  dy = (int32_t)y - (int32_t)cy;
     uint32_t d2 = (uint32_t)(dx * dx + dy * dy);
     return 256UL + ((d2 * scale_q16 + 32768UL) >> 16);
-}
-
-static inline __attribute__((always_inline)) uint32_t c3m1_lens_vig_gain_q8(uint16_t x, uint16_t y, uint32_t scale_q16)
-{
-    return c3m1_lens_vig_gain_q8_ex(x, y, 320, 240, scale_q16);
 }
 
 /*
@@ -248,15 +238,6 @@ uint8_t c3m1_color_bw_cam12_to_y8_w(uint16_t r12, uint16_t g12, uint16_t b12,
                                     uint16_t wr, uint16_t wg, uint16_t wb,
                                     const uint8_t srgb_lut[256]);
 
-/**
- * @brief  Convert 12-bit linear camera RGB (post-BlackLevel) directly to pre-tone sRGB luma (0..255),
- *         skipping color CCM to avoid ~1.55x matrix noise amplification.
- */
-uint8_t c3m1_color_bw_cam12_to_y8(uint16_t r12, uint16_t g12, uint16_t b12,
-                                  uint16_t wb_r_q8, uint16_t wb_b_q8,
-                                  uint8_t color_mode,
-                                  const uint8_t srgb_lut[256]);
-
 /* Map calibrated OV7725 AWB Q8 gains (wb_r, wb_b) to nearest 100 K CCT (2500..9900 K) */
 uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8);
 
@@ -274,8 +255,6 @@ uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8);
 #define C3M1_OV7725_QMID_B          3600U
 #define C3M1_OV7725_QMID_SHARED     4000U
 
-uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den);
-uint16_t c3m1_ov7725_gain_q4_from_iso(uint16_t iso);
 uint16_t c3m1_ov7725_unstep_12(uint16_t y_meas, uint16_t aec_fast, uint16_t gain_q4, uint16_t q_mid);
 void     c3m1_ov7725_build_lin_dng(uint16_t dst[256], const uint16_t src[256], const uint16_t bl4[4],
                                    uint32_t exp_num, uint32_t exp_den, uint16_t iso);

@@ -1473,16 +1473,6 @@ uint8_t c3m1_color_bw_cam12_to_y8_w(uint16_t r12, uint16_t g12, uint16_t b12,
     return color_bw_cam12_to_y8_norm_w(r12, g12, b12, wbr_n, wbg_n, wbb_n, wr, wg, wb, srgb_lut);
 }
 
-uint8_t c3m1_color_bw_cam12_to_y8(uint16_t r12, uint16_t g12, uint16_t b12,
-                                  uint16_t wb_r_q8, uint16_t wb_b_q8,
-                                  uint8_t color_mode,
-                                  const uint8_t srgb_lut[256])
-{
-    uint16_t wr, wg, wb;
-    c3m1_color_bw_weights(color_mode, &wr, &wg, &wb);
-    return c3m1_color_bw_cam12_to_y8_w(r12, g12, b12, wb_r_q8, wb_b_q8, wr, wg, wb, srgb_lut);
-}
-
 uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8)
 {
     /* Calibrated from SpyderCheckr 24 + Sony A7R5 (3200K/5200K G2) dual-illuminant CM1/CM2:
@@ -1580,7 +1570,7 @@ static const uint16_t s_ov7725_sig_q10[33] = {
      902U,  933U,  957U,  975U,  989U,  998U, 1006U, 1011U, 1014U, 1017U, 1024U,
 };
 
-uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den)
+static uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den)
 {
     if (exp_num == 0UL || exp_den == 0UL)
     {
@@ -1606,7 +1596,7 @@ uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den)
     return (uint16_t)aec;
 }
 
-uint16_t c3m1_ov7725_gain_q4_from_iso(uint16_t iso)
+static uint16_t c3m1_ov7725_gain_q4_from_iso(uint16_t iso)
 {
     if (iso == 0U)
     {
