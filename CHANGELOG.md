@@ -6,6 +6,19 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **SD-card external 3D LUT (`.c3f`) engine & two-level `COLOR MODE` submenu (`Core/Inc/c3m1_lut.h`, `Core/Src/c3m1_lut.c`, `Core/Src/menu.c`, `scripts/cube_to_c3f.py`)**:
+  - Upgraded `COLOR MODE` into a two-level submenu (`COLOR STYLE`, `SD LUT`, `LUT STRENGTH`: `100% / 75% / 50% / 25%`), dynamically scanning up to 16 `.c3f` files in alphabetical order from `0:/LUTS/` with zero built-in Flash LUTs;
+  - Defined fixed `2,224 B` `.c3f` v1 binary format (`32 B` `"C3F1"` header + `9×9×9×3` RGB8 LUT + `4 B` IEEE CRC-32) with `scripts/cube_to_c3f.py` converter and bundled sample pastel LUT `luts/candy.c3f` / `luts/candy.cube` (`scripts/gen_candy_lut.py`);
+  - Applied full 3D grading to SOOC JPEG (warped & unwarped) and DNG/HDR embedded `160×120` thumbnails while keeping DNG Bayer RAW lossless and untouched.
+- **Toggleable zero-SRAM-cost `16×32×16` real-time 3D live-view LUT & `CAPTURE ASSISTANTS > LUT PREVIEW` (`Core/Src/c3m1_lut.c`, `Core/Src/main.c`, `Core/Src/menu.c`, `Core/Src/c3m1_i18n.c`, `Core/Inc/c3m1_cjk_font.h`)**:
+  - Lazily pre-bakes a `16(R)×32(G)×16(B)` LE RGB565 3D LUT (`16,384 B`, fusing `1.75×` live-view chroma boost + `9×9×9` tetrahedral LUT + strength) into the idle tail of `s_bayer_strip` (`C3M1_VF_LUT3D_OFFSET = 11,840 B`, `0 B` extra `.bss`, auto-invalidated on any non-VF scratch borrow or JPEG encode), running single-`LDRH` lookup with `2×2` Bayer ordered dithering across all 6 viewfinder demosaic paths (`1X raw/AA/warp/vig`, `4X`) and `camera_show_latched_preview()`;
+  - Added 4-language `CAPTURE ASSISTANTS > LUT PREVIEW` (`ON` / `OFF`, persisted as `lut_vf_mode` in `c3m1.cfg` schema `v24`, `80 B`, lossless migration from `v10–v23`) and color-coded top-left `LUT` HUD badge (cyan when live preview is `ON`, white when `OFF`).
+
+### Changed
+- **Optimized `9×9×9` tetrahedral 3D LUT interpolation (`Core/Src/c3m1_lut.c`, `Core/Src/c3m1_jpeg.c`)**:
+  - Replaced convex sum with bit-exact differential Sakamoto (`9 MULs/px`, zero `clamp`), shift-only cell indexing (`v >> 5`), `512 B` Flash `k_lut_frac[256]`, and 16-pixel planar row batching (`c3m1_lut_apply_rgb8_planar()`) with hoisted strength selection; hardened 8-byte `FIL` alignment in `s_bayer_strip` scratch staging.
+
 ## [v0.2.3] - 2026-12-03
 
 See [docs/releases/v0.2.3.md](./docs/releases/v0.2.3.md) for detailed release notes.

@@ -129,8 +129,8 @@
 | **`HDR SETTINGS > DELETE HDR SOURCE`** | `OFF` / `ON`（默认 `OFF`） | 删除 HDR 包围单帧：开启后，单次 `HDR MODE` 在 `_hdr` 合成完成后自动删除 `_0.._3`；`JSR BURST` + `HDR` 在整组亮帧与黑场**全部拍完并合成完毕后**统一删除所有 `_0.._3`，仅保留 `_hdr` 与 `_dark` |
 | **`FILE FORMAT`** | `DNG` / `DNG+JPG` / `JPG`（默认 `DNG`） | 存储格式：单 DNG（含嵌入预览图）、同帧 DNG+JPEG 双出、或单 VGA JPEG 直出 |
 | **`COLOR MODE > COLOR STYLE`** | `COLOR` / `B&W` / `B&W HC` / `B&W RED`（默认 `COLOR`） | 内置色彩/黑白胶片风格（一级 `COLOR MODE >` 行实时显示当前风格或已加载的 SD 滤镜名；切换任意 `B&W*` 时自动关闭 `SD LUT`）：`COLOR` 标准彩色；`B&W` 经典中性黑白（跳过彩色 CCM，线性光正权重混色 + 温和胶片 S 曲线）；`B&W HC` 高反差街拍黑白；`B&W RED` `#25A` 红滤镜黑白。取景采用严格中性 64 级 RGB565 查表（保留彩色对焦峰值与左上角 `BW/BW+/BWR` 角标）；直出单通道灰度 Baseline JPEG（`SOF0 Nf=1`）；DNG 保持 100% 无损彩色 RAW 并写入 IFD0 `0x010E` 标记与黑白缩略图 |
-| **`COLOR MODE > SD LUT`** | `OFF` / `/LUTS/*.c3f`（默认 `OFF`，**仅支持从 SD 卡导入**） | SD 卡外置 3D LUT 滤镜通用壳（0 字节内置 Flash 滤镜；进入子菜单自动扫描 `0:/LUTS/*.c3f`，最多 16 个，持久化写入 `c3m1.cfg` schema v24）。使用配套脚本 `python3 scripts/cube_to_c3f.py in.cube out.c3f` 可将任意达芬奇 / Lightroom / PS 标准 `.cube` 转为 `2,224 B` 的 `9×9×9` RGB8 `.c3f`（带 CRC-32 校验）：**直出 JPEG** 与 **DNG 嵌入 `160×120` 缩略图**执行全 3D 四面体插值调色（不触碰 DNG 无损 RAW 像素），取景实时叠加零掉帧 1D 影调/色偏预览并在左上角亮青色 **`LUT`** 角标 |
-| **`COLOR MODE > LUT STRENGTH`** | `100%` / `75%` / `50%` / `25%`（默认 `100%`） | 当前 SD 外置 3D LUT 滤镜的叠加混合强度（同步作用于直出 JPEG、DNG 缩略图与实时取景预览） |
+| **`COLOR MODE > SD LUT`** | `OFF` / `/LUTS/*.c3f`（默认 `OFF`，**仅支持从 SD 卡导入**） | SD 卡外置 3D LUT 滤镜通用壳（0 字节内置 Flash 滤镜；进入子菜单按字母序扫描 `0:/LUTS/*.c3f`，最多 16 个，持久化写入 `c3m1.cfg` schema v24）。使用配套脚本 `python3 scripts/cube_to_c3f.py in.cube out.c3f` 可将任意达芬奇 / Lightroom / PS 标准 `.cube` 转为 `2,224 B` 的 `9×9×9` RGB8 `.c3f`（带 CRC-32 校验；仓库附带示例 `luts/candy.c3f` / `luts/candy.cube` 与生成脚本 `scripts/gen_candy_lut.py`）：**直出 JPEG** 与 **DNG 嵌入 `160×120` 缩略图**执行全 3D 差分四面体插值调色（不触碰 DNG 无损 RAW 像素），取景启用**零掉帧 `16×32×16` 真 3D 实时监看**（带 `2×2` 有序抖动，与 `IN-CAM DISTORT` / `ANTI-ALIASING` / `4X` 放大及冻结预览完全共存，可在 `拍摄辅助 > LUT 预览` 随时开关），左上角显示 **`LUT`** 角标（实时预览开时为青色，关闭时为白色） |
+| **`COLOR MODE > LUT STRENGTH`** | `100%` / `75%` / `50%` / `25%`（默认 `100%`） | 当前 SD 外置 3D LUT 滤镜的叠加混合强度（同步作用于直出 JPEG、DNG 缩略图与实时 3D 取景监看） |
 | **`WHITE BALANCE`** | `AUTO` / `3200K` / `5500K` / `6500K`（默认 `AUTO`） | 白平衡：自动白平衡、灯光卷（`3200K`）、普通胶片（`5500K`）、日光卷（`6500K`），同步作用于取景、DNG `AsShotNeutral` 与直出 JPEG |
 | **`EXPOSURE COMP`** | `-2.0EV` ~ `+2.0EV`（`1/3 EV` 步进，默认 `+0.0EV`） | 曝光补偿（±2 档微单标尺弹窗：波轮微调、`4X` 归零、快门保存、`ASA` 取消），实时作用于自动测光（补偿生效且合焦时底栏 EV 亮青字） |
 | **`METERING MODE`** | `STD` / `CENTER` / `HIGHLIGHT`（默认 `STD`） | 测光策略：全局 18% 灰（`STD`）、中央 50% 区域 3× 加权（`CENTER`，取景叠加四角测光框与中心十字）、或高光重点向右曝光（`HIGHLIGHT` / ETTR，保高光提暗部信噪比） |
@@ -148,6 +148,7 @@
 | **`CAPTURE ASSISTANTS > PEAKING COLOR`** | `RED` / `YELLOW` / `WHITE` / `BLUE`（默认 `RED`） | 索尼微单风格**常驻 2D 峰值对焦**高亮颜色（随 ISO 自动调整抗噪阈值，`1X` 与 `4X` 均生效） |
 | **`CAPTURE ASSISTANTS > HISTOGRAM`** | `ON` / `OFF`（默认 `ON`） | 右下角 64 档实时迷你亮度直方图（`64×24 px`，高光截断 >2% 时右侧亮红线警示） |
 | **`CAPTURE ASSISTANTS > GRID LINE`** | `OFF` / `ON`（默认 `OFF`） | `1X` 取景半透明三分构图线（`4X` 放大对焦时自动隐藏） |
+| **`CAPTURE ASSISTANTS > LUT PREVIEW`** | `ON` / `OFF`（默认 **`ON`**，**持久化**） | 实时取景 `16×32×16` 3D LUT 监看开关（`ON` 在 1X / 4X / 冻结预览实时监看当前 SD LUT，左上角 `LUT` 角标为青色；`OFF` 仅关闭取景预览、显示原始彩色画面且 `LUT` 角标转为白色，拍照直出 JPEG 与 DNG 缩略图仍正常应用 LUT） |
 | **`CUSTOMIZE CONTROL > SHUTTER DIAL`** | `MARKED` / `RELATIVE`（默认 `MARKED`，**持久化**） | `A` / `S` / `M` 模式下快门波轮工作模式（持久化写入 `c3m1.cfg`；`P` 模式下拧波轮直接按 `±1/3 EV` 调节曝光补偿）：**`MARKED`** 遵循顶板丝印（`A` 档全量 `0..15`；`S`/`M` 档 `0..14`，拨到丝印 `AUTO` 时保持上一手动快门不跳出）；**`RELATIVE`** 忽略顶板丝印，按 `±1` 相对命令拨盘循环步进（`A` 档 `0..15`，`S`/`M` 档 `0..14`；底栏 `S:`/`SA:` 亮青色），进出菜单、回看、开机设时与休眠唤醒后保持并记忆上次快门档位 |
 | **`CUSTOMIZE CONTROL > FILM LEVER`** | `ON` / `OFF`（默认 `ON`） | 是否要求每次拍照前拨动过片扳手上弦 |
 | **`CAMERA SETTINGS > LANGUAGE`** | `ENGLISH` / `简体中文` / `繁體中文` / `日本語`（默认 **`ENGLISH`**，**持久化**） | 四语菜单与开机日期/时间界面切换（涵盖简体中文、香港繁體 `zh-HK` 与日本語，逐条溯源 Leica M11/Q3/SL3、Sony 中/港/日官方手册及 Pentax K-3 术语；采用 App 内嵌 2-bit 抗锯齿 `16×16` / `12×12` Noto Sans CJK SC/HK/JP 分区字库，无需改动 Bootloader；选项值始终使用母语自称便于任意语言下快速切回） |
@@ -164,7 +165,7 @@
 | **`EXIT MENU`** | `BACK` | 退出菜单返回实时取景 |
 
 ### 二进制配置文件（`0:CAYE_CFG/c3m1.cfg`）
-- 所有菜单项（除 `DRIVE MODE` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**菜单语言（`EN / zh-CN / zh-HK / ja`）、已选 SD 外置滤镜文件名与强度、当前曝光模式（`P/A/S/M`）、各模式上次最后设定（分模式 `EV COMP`、`A`/`M` 各自 ISO、`A`/`S`/`M` 各自快门档位）与保存时间**统一以定长 **80 字节二进制格式**（schema v24，支持从旧版 40 字节 v10–v14、44 字节 v15–v16、48 字节 v17–v19、52 字节 v20–v21、60 字节 v22 与 64 字节 v23 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
+- 所有菜单项（除 `DRIVE MODE` / `HDR MODE` / `JSR BURST` 运行态项与存片内 Flash 的 `COUNTER FORMAT`）以及**菜单语言（`EN / zh-CN / zh-HK / ja`）、已选 SD 外置滤镜文件名、强度与 `LUT 预览` 开关、当前曝光模式（`P/A/S/M`）、各模式上次最后设定（分模式 `EV COMP`、`A`/`M` 各自 ISO、`A`/`S`/`M` 各自快门档位）与保存时间**统一以定长 **80 字节二进制格式**（schema v24，支持从旧版 40 字节 v10–v14、44 字节 v15–v16、48 字节 v17–v19、52 字节 v20–v21、60 字节 v22 与 64 字节 v23 无损迁移）固化在 SD 卡 `CAYE_CFG/c3m1.cfg` 中（不消耗 STM32 内部 Flash 擦写寿命）。
 - 每次开机或热插卡挂载时依次执行 4 重校验：**文件大小（80 B 或旧版 64 B / 60 B / 52 B / 48 B / 44 B / 40 B 兼容迁移）→ `C3M1` 魔数与 `schema_ver` 结构版本 → IEEE 802.3 CRC-32 → 字段范围**；只要结构版本支持迁移，跨版本升级固件**保留全部用户配置不重置**；开机状态下热插不带配置/配置损坏的卡，以及执行机内 **`FORMAT SD`** 格式化后，均保留并写入**当前机身运行配置**（冷开机直插空白卡时因内存为出厂默认配置，自动写入默认配置）。
 
 ### JSR 超分导入与 OV7725 满阱容量（Full Well Capacity, $`e^-`$）参考

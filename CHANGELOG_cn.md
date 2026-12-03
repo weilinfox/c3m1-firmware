@@ -6,6 +6,19 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **SD 卡外置 3D LUT（`.c3f`）引擎与二级 `COLOR MODE` 色彩子菜单（`Core/Inc/c3m1_lut.h`、`Core/Src/c3m1_lut.c`、`Core/Src/menu.c`、`scripts/cube_to_c3f.py`）**：
+  - 将 `COLOR MODE` 升级为二级子菜单（`COLOR STYLE`、`SD LUT`、`LUT STRENGTH`：`100% / 75% / 50% / 25%`），进入子菜单按字母序动态扫描 `0:/LUTS/` 下最多 16 个 `.c3f` 文件，0 字节内置 Flash 滤镜；
+  - 定义定长 `2,224 B` `.c3f` v1 二进制格式（`32 B` `"C3F1"` 包头 + `9×9×9×3` RGB8 3D LUT + `4 B` IEEE CRC-32），提供 `.cube` 转换脚本 `scripts/cube_to_c3f.py` 与示例糖果色滤镜 `luts/candy.c3f` / `luts/candy.cube`（`scripts/gen_candy_lut.py`）；
+  - 直出 JPEG（畸变/非畸变全路径）与 DNG / HDR 嵌入 `160×120` 缩略图完整套用全 3D 调色，DNG 原始 Bayer RAW 保持 100% 无损不受影响。
+- **可开关、零额外 SRAM 的 `16×32×16` 真 3D 实时取景 LUT 与 `拍摄辅助 > LUT 预览`（`Core/Src/c3m1_lut.c`、`Core/Src/main.c`、`Core/Src/menu.c`、`Core/Src/c3m1_i18n.c`、`Core/Inc/c3m1_cjk_font.h`）**：
+  - 在 `s_bayer_strip` 空闲尾部（`C3M1_VF_LUT3D_OFFSET = 11,840 B`，`0 B` 额外 `.bss`，任意非取景借用或 JPEG 编码自动失效）惰性预烘焙 `16(R)×32(G)×16(B)` 小端 RGB565 3D 表（`16,384 B`，融合 `1.75×` 取景饱和度补偿 + `9×9×9` 四面体 LUT + 强度），在全部 6 条取景解拜耳路径（`1X raw/AA/warp/vig`、`4X`）及 `camera_show_latched_preview()` 中执行 `2×2` Bayer 有序抖动 + 单 `LDRH` 直查；
+  - 在 `CAPTURE ASSISTANTS`（拍摄辅助）新增四语 `LUT PREVIEW`（`ON` / `OFF`，持久化写入 `c3m1.cfg` schema `v24` `80 B` 的 `lut_vf_mode`，兼容 `v10–v23` 无损迁移），左上角 `LUT` 角标按预览开关区分青色（实时预览开）与白色（仅拍照应用）。
+
+### Changed
+- **`9×9×9` 四面体 3D LUT 查表提速与内存加固（`Core/Src/c3m1_lut.c`、`Core/Src/c3m1_jpeg.c`）**：
+  - 改为比特精确的差分 Sakamoto 插值（每像素 9 次乘法、零 `clamp`）、纯移位格点索引（`v >> 5`）、`512 B` Flash 小数表 `k_lut_frac[256]` 以及 16 像素 MCU 行批量接口 `c3m1_lut_apply_rgb8_planar()`（将强度分支提到循环外）；加固 `s_bayer_strip` 中 FatFs `FIL` 的 8 字节对齐。
+
 ## [v0.2.3] - 2026-12-03
 
 详细发布说明见 [docs/releases/v0.2.3_cn.md](./docs/releases/v0.2.3_cn.md)。
