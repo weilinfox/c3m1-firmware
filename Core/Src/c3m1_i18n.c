@@ -56,6 +56,7 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     [STR_ITEM_PEAK_COLOR]     = { "PEAKING COLOR",      "峰值颜色",       "峰值顏色",        "ピーキング色" },               /* Sony CN/HK/JP */
     [STR_ITEM_HISTOGRAM]      = { "HISTOGRAM",          "直方图",         "直方圖",          "ヒストグラム" },               /* Leica M11, Sony */
     [STR_ITEM_GRID]           = { "GRID LINE",          "网格线",         "網格線",          "グリッドライン" },             /* Leica M11, Sony CN/HK/JP */
+    [STR_ITEM_LUT_PREVIEW]    = { "LUT PREVIEW",        "LUT 预览",       "LUT 預覽",        "LUT プレビュー" },             /* Panasonic/Sony LUT Assist */
     [STR_ITEM_LANGUAGE]       = { "LANGUAGE",           "语言",           "語言",            "言語" },                       /* Leica M11, Sony */
     [STR_ITEM_BAT_DISP]       = { "BATTERY DISPLAY",    "电量显示",       "電量顯示",        "バッテリー表示" },             /* Sony/C3M1 */
     [STR_ITEM_FILM_LEVER]     = { "FILM LEVER",         "过片扳手",       "過片桿",          "巻上げレバー" },               /* Leica M / C3M1 */

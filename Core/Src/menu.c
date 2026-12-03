@@ -62,6 +62,7 @@ enum
     MITEM_PEAK_COLOR,
     MITEM_HISTOGRAM,
     MITEM_GRID,
+    MITEM_LUT_PREVIEW,
     MITEM_LANGUAGE,
     MITEM_BAT_DISP,
     MITEM_FILM_LEVER,
@@ -118,6 +119,7 @@ static const uint8_t s_item_str_ids[MITEM_COUNT] = {
     STR_ITEM_PEAK_COLOR,
     STR_ITEM_HISTOGRAM,
     STR_ITEM_GRID,
+    STR_ITEM_LUT_PREVIEW,
     STR_ITEM_LANGUAGE,
     STR_ITEM_BAT_DISP,
     STR_ITEM_FILM_LEVER,
@@ -214,6 +216,7 @@ static const uint8_t s_page_assist_items[] = {
     MITEM_PEAK_COLOR,
     MITEM_HISTOGRAM,
     MITEM_GRID,
+    MITEM_LUT_PREVIEW,
 };
 
 static const uint8_t s_page_control_items[] = {
@@ -497,6 +500,8 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, uint8_t idx)
             return c3m1_tr(lang, (c3m1_str_id_t)s_on_off_ids[c->hist_en & 1U]);
         case MITEM_GRID:
             return c3m1_tr(lang, (c3m1_str_id_t)s_on_off_ids[c->grid_en & 1U]);
+        case MITEM_LUT_PREVIEW:
+            return c3m1_tr(lang, (c->lut_vf_mode == C3M1_LUT_VF_ON) ? STR_VAL_ON : STR_VAL_OFF);
         case MITEM_LANGUAGE:
             return c3m1_lang_native_name(lang);
         case MITEM_BAT_DISP:
@@ -2008,6 +2013,12 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 
                 case MITEM_GRID:
                     ctx->cfg->grid_en = (uint8_t)((ctx->cfg->grid_en + 1U) % C3M1_GRID_COUNT);
+                    setting_changed = 1U;
+                    break;
+
+                case MITEM_LUT_PREVIEW:
+                    ctx->cfg->lut_vf_mode = (ctx->cfg->lut_vf_mode == C3M1_LUT_VF_ON)
+                                            ? C3M1_LUT_VF_OFF : C3M1_LUT_VF_ON;
                     setting_changed = 1U;
                     break;
 
