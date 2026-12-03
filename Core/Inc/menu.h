@@ -38,6 +38,7 @@ typedef struct c3m1_menu_ctx
     uint8_t    *hdr_mode;           /* Volatile runtime HDR mode (NULL if unused) */
     uint8_t    *jsr_mode;           /* Volatile runtime JSR burst mode (NULL if unused) */
     uint8_t     cur_dial_pos;       /* Active shutter dial pos on menu entry (seeds RELATIVE mode) */
+    uint8_t     cur_exp_mode;       /* Active exposure mode on menu entry (guards RELATIVE seeding) */
     FATFS      *fs;
     uint8_t    *work_buf;           /* Shared 4096-byte buffer for f_mkfs() */
     uint16_t    work_buf_size;

@@ -1171,7 +1171,7 @@ static uint8_t menu_edit_lens_dist(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_
     char vbuf[10];
 
     c3m1_cfg_format_lens_dist((int8_t)val, vbuf, sizeof(vbuf));
-    menu_draw_lens_popup("DISTORTION COMP.", vbuf, "-0.20", "0", "+0.20",
+    menu_draw_lens_popup("DISTORTION COMP", vbuf, "-0.20", "0", "+0.20",
                          val, C3M1_LENS_DIST_MIN, C3M1_LENS_DIST_MAX,
                          0, "DIAL:ADJ 4X:0 SHOT:OK ASA:BACK");
 
@@ -1196,7 +1196,7 @@ static uint8_t menu_edit_lens_dist(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_
             {
                 val = nv;
                 c3m1_cfg_format_lens_dist((int8_t)val, vbuf, sizeof(vbuf));
-                menu_draw_lens_popup("DISTORTION COMP.", vbuf, "-0.20", "0", "+0.20",
+                menu_draw_lens_popup("DISTORTION COMP", vbuf, "-0.20", "0", "+0.20",
                                      val, C3M1_LENS_DIST_MIN, C3M1_LENS_DIST_MAX,
                                      0, "DIAL:ADJ 4X:0 SHOT:OK ASA:BACK");
             }
@@ -1213,7 +1213,7 @@ static uint8_t menu_edit_lens_dist(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_
             {
                 val = 0;
                 c3m1_cfg_format_lens_dist(0, vbuf, sizeof(vbuf));
-                menu_draw_lens_popup("DISTORTION COMP.", vbuf, "-0.20", "0", "+0.20",
+                menu_draw_lens_popup("DISTORTION COMP", vbuf, "-0.20", "0", "+0.20",
                                      val, C3M1_LENS_DIST_MIN, C3M1_LENS_DIST_MAX,
                                      0, "DIAL:ADJ 4X:0 SHOT:OK ASA:BACK");
             }
@@ -1242,7 +1242,7 @@ static uint8_t menu_edit_lens_vig(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
     char vbuf[10];
 
     c3m1_cfg_format_lens_vig((uint8_t)val, vbuf, sizeof(vbuf));
-    menu_draw_lens_popup("VIGNETTE COMP.", vbuf, "0", "+1.25", "+2.50",
+    menu_draw_lens_popup("VIGNETTE COMP", vbuf, "0", "+1.25", "+2.50",
                          val, 0, (int16_t)C3M1_LENS_VIG_MAX,
                          0, "DIAL:ADJ 4X:0 SHOT:OK ASA:BACK");
 
@@ -1267,7 +1267,7 @@ static uint8_t menu_edit_lens_vig(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
             {
                 val = nv;
                 c3m1_cfg_format_lens_vig((uint8_t)val, vbuf, sizeof(vbuf));
-                menu_draw_lens_popup("VIGNETTE COMP.", vbuf, "0", "+1.25", "+2.50",
+                menu_draw_lens_popup("VIGNETTE COMP", vbuf, "0", "+1.25", "+2.50",
                                      val, 0, (int16_t)C3M1_LENS_VIG_MAX,
                                      0, "DIAL:ADJ 4X:0 SHOT:OK ASA:BACK");
             }
@@ -1284,7 +1284,7 @@ static uint8_t menu_edit_lens_vig(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
             {
                 val = 0;
                 c3m1_cfg_format_lens_vig(0U, vbuf, sizeof(vbuf));
-                menu_draw_lens_popup("VIGNETTE COMP.", vbuf, "0", "+1.25", "+2.50",
+                menu_draw_lens_popup("VIGNETTE COMP", vbuf, "0", "+1.25", "+2.50",
                                      val, 0, (int16_t)C3M1_LENS_VIG_MAX,
                                      0, "DIAL:ADJ 4X:0 SHOT:OK ASA:BACK");
             }
@@ -1592,7 +1592,8 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 
                 case MITEM_SHUTTER_DIAL:
                     ctx->cfg->shutter_dial ^= 1U;
-                    if (ctx->cfg->shutter_dial == C3M1_DIAL_MODE_RELATIVE)
+                    if (ctx->cfg->shutter_dial == C3M1_DIAL_MODE_RELATIVE &&
+                        ctx->cfg->exp_mode == ctx->cur_exp_mode)
                     {
                         if (ctx->cfg->exp_mode == C3M1_EXP_A)
                         {

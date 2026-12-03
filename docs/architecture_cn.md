@@ -234,7 +234,7 @@
 ### 4.1 为什么将配置固化在 SD 卡而非内部 Flash？以及快门计数页磨损均衡
 - 避免频繁切换 ISO / 调整菜单反复擦写 STM32F103 单 Bank 内部 Flash（页擦除会阻塞中断 20~40 ms 且存在擦写寿命限制），内部 Flash 仅保留位于最后 64 KB 保留区起点的 `0x08070000` 快门计数页（链接脚本 `STM32F103ZETX_FLASH.ld` 硬锁固件上限 `448 KB = 0x08000000..0x0806FFFF` 防止越界覆写）。
 - **快门计数页自动识别与 1,022 槽磨损均衡（`Drivers/BSP/STMFLASH/stmflash.{h,c}`）**：
-  - 单页 `2 KB`（1,024 半字）支持 **`STOCK`**（原厂单槽：`slot[0]` 存计数值、`slot[1..1023] = 0xFFFF`）与 **`WEAR-LVL`**（`slot[0..1021]` 顺序追加写 + 页尾 `slot[1022..1023] = 0x574C / 0x4333` `"C3WL"` 魔数，写满 1,022 次才擦 1 次页，寿命 > 1,000 万次）两种格式；开机与写盘自动通过页尾魔数判别，并通过菜单 `FORMAT SD` 下方的 **`COUNTER FORMAT`** 开关热切换（低电 `<3.25V` 拦截）。
+  - 单页 `2 KB`（1,024 半字）支持 **`STOCK`**（原厂单槽：`slot[0]` 存计数值、`slot[1..1023] = 0xFFFF`）与 **`WEAR-LVL`**（`slot[0..1021]` 顺序追加写 + 页尾 `slot[1022..1023] = 0x574C / 0x4333` `"C3WL"` 魔数，写满 1,022 次才擦 1 次页，寿命 > 1,000 万次）两种格式；开机与写盘自动通过页尾魔数判别，并通过 **`CAMERA SETTINGS > COUNTER FORMAT`** 开关热切换（低电 `<3.25V` 拦截）。
   - **`STOCK → WEAR-LVL` 零擦除原地升级**：检测到 `slot[1..1023]` 全 `0xFFFF` 时直接补写页尾 `"C3WL"` 魔数（0 擦除、无断电窗口）；**`WEAR-LVL → STOCK` 降级**：擦页后仅写 `slot[0] = 最新计数`，与原厂格式 100% 字节一致。
   - **翻页防掉电顺序与 2 KB `.bss` 回收**：满槽擦除后严格先写 `slot[0]`、最后写 `magic_lo / magic_hi`（写魔数前掉电仍可按 `STOCK` 无损读回 `slot[0]`）；全路径校验 `HAL_FLASH_*` 返回值并立即回读比对，保留 `0xFFFF` 作空槽哨兵（`shutter_count_add()` 将有效计数回绕至 `1..65534`）；彻底移除原厂 `g_flashbuf[1024]`，永久回收 **`2,048 B` `.bss`**。
 - **坏卡/无卡分级菜单访问**：插卡但未格式化或文件系统损坏时仍允许进菜单（底栏提示 `CARD ERR`）并执行 `FORMAT SD` 救卡；无 SD 卡时亦允许进菜单查看 `CAMERA INFO`、切换片内 Flash `COUNTER FORMAT` 及临时调节参数（底栏提示 `NO SD`、确认时显示 `UNSAVED` 不触碰 FatFs）；若在菜单打开期间热拔已插入的 SD 卡，菜单会立即检测到 `SDOK` 变化并安全退出、卸载文件系统。
@@ -244,8 +244,8 @@
 - 头部校验字段：`magic (0x314D3343 = "C3M1")`、`schema_ver (22)`、`struct_size (60)`、`fw_major / fw_minor / fw_patch`（由 `Makefile` 自动从最新 Git tag 解析注入 `build/fw_version.h`，仅作记录不再因小版本升级而重置用户配置）。
 - 业务设置字段：覆盖 `iso_idx`（`A` 档 ISO `0:AUTO..5:1600`）、`max_auto_iso`、`min_auto_sht`、`flicker_mode`、`bat_disp`、`film_lever`、`hist_en`、`peak_color`、`grid_en`、`save_mode`、`wb_mode`、`debug_info`、`ev_comp`、`meter_mode`、`auto_sleep`、`boot_clock`、`saved_epoch`、`pb_skip_brk`、`del_hdr_brk`、`lens_focal_mm`、`lens_fnum_x10`、`lens_distort`、`lens_vignette`、`lens_dist_incam`、`lens_profile`、`high_iso_nr`（v18）、`anti_alias`（v18）、`color_mode`（v19）、`lens_cx_off / lens_cy_off`（v20，`-64..+64` VGA 像素光心偏移）、`shutter_dial / rel_dial_pos`（v21，`0=MARKED` / `1=RELATIVE` 快门波轮模式与 `A` 档记忆快门档位）以及 `exp_mode / man_iso_idx / s_dial_pos / m_dial_pos / mode_ev_comp[4]`（v22，`0=P / 1=A（默认，原生波轮+ASA）/ 2=S / 3=M` 与各模式独立记忆的 ISO、手动快门及曝光补偿）。
 - 尾部校验字段：IEEE 802.3 `crc32`（覆盖前 56 字节）。
-- **加载与无损迁移策略**：开机及热插卡挂载时依次验证 `文件大小`（60 B，或兼容旧版 40 B v10–v14 / 44 B v15–v16 / 48 B v17–v19 / 52 B v20–v21）→ `magic/schema/struct_size` → `crc32` → 各字段枚举范围；遇到 v10–v21 旧配置时直接无损迁移至 `exp_mode = A`（100% 保持原快门波轮、ISO 与 EV 补偿习惯）并原地重签落盘，实现跨版本升级零配置丢失。
-- **取景态 ISO / EV / 相对波轮防抖落盘**：在 `A/M` 短按 `KEYISO` 切换 ISO、在 `P` 拧动波轮调节 `EV COMP` 或在 `A/S/M` `RELATIVE` 模式下拧动快门波轮均触发 `1200 ms` 延迟保存定时器（并在拍照、进菜单/回看或休眠前强制立即刷盘），避免连续操作时反复触发 SD 卡写操作。
+- **加载与无损迁移策略**：开机及热插卡挂载时依次验证 `文件大小`（60 B，或兼容旧版 40 B v10–v14 / 44 B v15–v16 / 48 B v17–v19 / 52 B v20–v21）→ `magic/schema/struct_size` → `crc32` → 各字段枚举范围；遇到 v10–v21 旧配置时直接无损迁移至 `exp_mode = A`（100% 保持原快门波轮、ISO 与 EV 补偿习惯）并在内存重签（下次保存时落盘为 60 B），实现跨版本升级零配置丢失。
+- **取景态 ISO / EV / 波轮防抖落盘**：在 `A/M` 短按 `KEYISO` 切换 ISO、在 `P` 拧动波轮调节 `EV COMP`、在 `A/S/M` `RELATIVE` 模式下拧动波轮或在 `S/M` `MARKED` 模式下切换手动快门（`0..14`）均触发 `1200 ms` 延迟保存定时器（并在拍照、进菜单/回看或休眠前强制立即刷盘），避免连续操作时反复触发 SD 卡写操作。
 
 ### 4.3 菜单交互、机内格式化与版本哈希注入
 - **按键解耦**：`KEY4X (PF3)` 采用“松手触发短按（切换 1X/4X 放大）、按住 ≥ 600 ms 触发长按（进入菜单）”；`KEYISO (PF1)` 采用“松手触发短按（切换 ISO / 菜单返回 / 休眠唤醒）、按住 ≥ 600 ms 触发长按（手动休眠并保存时间）”；退出菜单时等待顶板按键全部释放再调用 `key_init_state()`，防止按 `SHOT` 选 `EXIT MENU` 后误触发快门。
@@ -297,7 +297,7 @@
 - **底层传输与共享文件引擎（`Core/Src/c3m1_rtt.c`、`bootloader/Src/bl_rtt.c`、`C3BL ABI 2.0`）**：
   - 全局唯一 72 字节 `_SEGGER_RTT` 控制块（`_Static_assert` 锁定 ABI）、`Up[0] = 2,048 B`（`NO_BLOCK_SKIP`）与 `Down[0] = 1,024 B`（支持 512 B 分块流控上传）常驻 `BL_RAM`（`0x20000000..0x200015DF`），总计 `3,144 B` `.bss`，经 `C3BL` 跳转表（`rtt_init/read/write/cmd_ls/cmd_get/cmd_put`）供 Bootloader 与 App 复用。
   - `c3m1_rtt_init()` 在 Bootloader → App 跳转时幂等保留已激活控制块，并分字节写入 `"SEGGER RTT"` 魔数加 `__DMB()` 内存屏障，保证 Flash `.rodata/.data` 中不存在重复魔数字符串，OpenOCD 扫描 `0x20000000..0x20010000` 唯一精准命中 `_SEGGER_RTT`。
-  - Bootloader 救砖模式（开机按住 `4X` / `APP CRC INVALID`）与 App 菜单 `SWD PC LINK` 共享同一套零 stdio `ls` / `get` / `put` 引擎，即使 App 损坏或无读卡器也可通过 `push-fw --flash`、`flash`、`boot` 一键救砖。
+  - Bootloader 救砖模式（开机按住 `4X` / `APP CRC INVALID`）与 App **`CAMERA SETTINGS > SWD PC LINK`** 共享同一套零 stdio `ls` / `get` / `put` 引擎，即使 App 损坏或无读卡器也可通过 `push-fw --flash`、`flash`、`boot` 一键救砖。
 - **独立菜单项与专有联机界面（`menu.c` + `main.c`：`MITEM_SWD_LINK` / `swd_link_run_modal()`）**：
   - 位于 `CAMERA SETTINGS > SWD PC LINK`（`FIRMWARE UPDATE` 正上方）；按 `SHOT` 进入独立全屏联机界面，按 **`ASA`** 随时中断传输并安全退出返回子菜单（退出前等待按键松手并重置按键状态，避免连带退出主菜单）。
   - **彻底隔离取景器与 1 ms 低延迟响应**：进入菜单时 AL422B FIFO 已锁停（`WEN=0`），取景主循环零额外代码且与 SDIO/RTT 完全解耦；联机界面以 `1 ms` 周期轮询 RTT 并实时在屏幕渲染 3 线安全提示、连接状态、最近命令、SD 容量、1 Hz 实时时钟/电量与文件传输进度条；同步支持 SD 卡热拔检测、活跃传输期间防自动休眠与低电保护。
@@ -325,7 +325,7 @@
 - **零取景器性能回退**：App 独占 `OV7725`、AL422B FIFO、FSMC `DMA1_Channel2` 像素流、所有取景/解马赛克/畸变/峰值/JPEG/DNG 热循环，全部直连硬件寄存器并常驻 Flash ICode 总线，实测与单镜像版 `1X 76 ms / 4X 94 ms` 完全一致。
 
 ### 6.3 两种 SD 卡升级入口与防变砖机制
-1. **菜单一键升级（常规路径）**：将发行包 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` → 菜单进入 `FIRMWARE UPDATE` → App 预检电池（`>= 3.45 V`，SWD 供电 `< 2.0 V` 自动放行）与 64 B `C3FW` 包头校验和并显示版本确认框 → 按 `SHOT` 写信箱并软复位交由 Bootloader 执行升级。
+1. **菜单一键升级（常规路径）**：将发行包 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` → 进入 **`CAMERA SETTINGS > FIRMWARE UPDATE`** → App 预检电池（`>= 3.45 V`，SWD 供电 `< 2.0 V` 自动放行）与 64 B `C3FW` 包头校验和并显示版本确认框 → 按 `SHOT` 写信箱并软复位交由 Bootloader 执行升级。
 2. **开机按住 `4X`（`PF3`）物理与 SWD RTT 救砖模式**：即使 App 意外损坏（或开机 CRC-32 校验失败），Bootloader 自动进入可视化救砖界面并同步开启 SEGGER RTT（支持 `ping/help/status/ls/get/put/flash/boot`）——既可插卡按 `SHOT` 刷写，也可通过 ST-Link SWD 直接运行 `python3 scripts/c3m1_swd.py push-fw build/c3m1_app.c3fw --flash` 一键推送并刷写 `/CAYE_FW/c3m1_app.c3fw`（有效 App 状态下按 `ASA` 或执行 `c3m1_swd.py boot` 即可正常启动）。
 3. **两遍先验后擦流程**：Bootloader 先整包流式校验 `C3FW` 的 `payload_crc32` 与内嵌 `C3AP` 的 `image_crc32`，确认 100% 完整且电池安全后才逐 2 KB 页擦写与逐半字回读校验，写完后重算整区 Flash CRC-32，成功则重命名为 `/CAYE_FW/c3m1_app.c3fw.done` 并自动跳转新固件。
 

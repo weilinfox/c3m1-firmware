@@ -30,7 +30,7 @@ make -j
 Build outputs are placed in `build/` (from `v0.2.0` onward, using a dual-partition Bootloader + App layout):
 - `build/c3m1_full.hex` (**recommended for first-time full SWD flashing**; contains `0x08000000` Bootloader + `0x08010000` App and strictly leaves the `0x08070000` shutter-counter page untouched)
 - `build/c3m1_full.bin` (combined raw binary)
-- `build/c3m1_app.c3fw` (**tool-free SD card update package**; place at `/CAYE_FW/c3m1_app.c3fw` on the SD card and flash via the `FIRMWARE UPDATE` menu or by holding `4X` at power-on)
+- `build/c3m1_app.c3fw` (**tool-free SD card update package**; place at `/CAYE_FW/c3m1_app.c3fw` on the SD card and flash via `CAMERA SETTINGS > FIRMWARE UPDATE` or by holding `4X` at power-on)
 - `build/c3m1_app.hex` / `build/c3m1_bootloader.hex` (individual partition images; during development, use `make flash-app-stlink` to rapidly reflash only the App)
 - `build/bootloader/c3m1_bootloader.{elf,map}` and `build/app/c3m1_app.{elf,map}` (with debug symbols and memory maps)
 - `build/fw_version.h` (auto-generated)
@@ -106,7 +106,7 @@ If you do not want to compile locally, download the release files (and `SHA256SU
   openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
     -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program c3m1_full_vX.Y.Z.hex verify reset exit"
   ```
-- **Subsequent routine upgrades (cable-free SD card update)**: Download `c3m1_app_vX.Y.Z.c3fw`, rename it to `c3m1_app.c3fw`, place it at `/CAYE_FW/c3m1_app.c3fw` on the SD card, and run **`FIRMWARE UPDATE`** in the camera menu (or hold **`4X`** at power-on to enter the Bootloader rescue screen and press `SHOT`).
+- **Subsequent routine upgrades (cable-free SD card update)**: Download `c3m1_app_vX.Y.Z.c3fw`, rename it to `c3m1_app.c3fw`, place it at `/CAYE_FW/c3m1_app.c3fw` on the SD card, and run **`CAMERA SETTINGS > FIRMWARE UPDATE`** in the camera menu (or hold **`4X`** at power-on to enter the Bootloader rescue screen and press `SHOT`).
 - **STM32CubeProgrammer / J-Flash**: Choose **SWD** interface and **Software system reset**, then program `c3m1_full_vX.Y.Z.hex` (or `c3m1_full_vX.Y.Z.bin` at start address `0x08000000`).
 
 ### Flashing with ST-Link V2 (Recommended After Building from Source)
@@ -182,6 +182,6 @@ python3 scripts/c3m1_swd.py shell
 ---
 
 ## 6. UART Debug Logging (Bodge-Wired Only, Disabled by Default)
-- **Note**: The stock C3M1 PCB does not break out `USART1` (`PA9/PA10` are unconnected). For routine debugging and live telemetry, use **ST-Link SWD RTT** from Section 5 or the `DEBUG INFO` menu overlay.
+- **Note**: The stock C3M1 PCB does not break out `USART1` (`PA9/PA10` are unconnected). For routine debugging and live telemetry, use **ST-Link SWD RTT** from Section 5 or `CAMERA SETTINGS > DEBUG INFO`.
 - Production builds default to `DEBUG_LOG=0` (macro `C3M1_DEBUG_LOG=0`), completely stripping `USART1` initialization and `printf` calls (saving Flash and avoiding runtime blocking overhead).
 - Only if you have soldered bodge wires to `PA9=TX` and `PA10=RX` (`115200 8N1`), build with `make clean && make DEBUG_LOG=1 -j` to enable UART logging.

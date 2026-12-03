@@ -30,7 +30,7 @@ make -j
 构建产物输出至 `build/` 目录（`v0.2.0` 起采用 Bootloader + App 双分区布局）：
 - `build/c3m1_full.hex`（**首次 SWD 整机烧录推荐**，含 `0x08000000` Bootloader + `0x08010000` App，严格不触碰 `0x08070000` 快门计数页）
 - `build/c3m1_full.bin`（合并裸二进制）
-- `build/c3m1_app.c3fw`（**SD 卡免拆升级包**，放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` 经菜单 `FIRMWARE UPDATE` 或开机按住 `4X` 刷写）
+- `build/c3m1_app.c3fw`（**SD 卡免拆升级包**，放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw` 经 `CAMERA SETTINGS > FIRMWARE UPDATE` 或开机按住 `4X` 刷写）
 - `build/c3m1_app.hex` / `build/c3m1_bootloader.hex`（独立分区镜像，开发时可用 `make flash-app-stlink` 仅快速重刷 App）
 - `build/bootloader/c3m1_bootloader.{elf,map}` 与 `build/app/c3m1_app.{elf,map}`（带调试符号与内存映射表）
 - `build/fw_version.h`（自动生成）
@@ -106,7 +106,7 @@ make clean
   openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
     -c "reset_config none; adapter speed 50; init; reset halt; adapter speed 1000; program c3m1_full_vX.Y.Z.hex verify reset exit"
   ```
-- **后续日常升级（免插线 SD 卡升级）**：下载 `c3m1_app_vX.Y.Z.c3fw` 重命名为 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw`，在相机菜单进入 **`FIRMWARE UPDATE`** 确认升级（或在开机时按住 **`4X`** 进入 Bootloader 救砖界面按 `SHOT` 刷写）。
+- **后续日常升级（免插线 SD 卡升级）**：下载 `c3m1_app_vX.Y.Z.c3fw` 重命名为 `c3m1_app.c3fw` 放入 SD 卡 `/CAYE_FW/c3m1_app.c3fw`，在相机菜单进入 **`CAMERA SETTINGS > FIRMWARE UPDATE`** 确认升级（或在开机时按住 **`4X`** 进入 Bootloader 救砖界面按 `SHOT` 刷写）。
 - **STM32CubeProgrammer / J-Flash**：接口选择 **SWD**，Reset Mode 选择 **Software system reset**，烧录 `c3m1_full_vX.Y.Z.hex`（或 `c3m1_full_vX.Y.Z.bin` 指定起始地址 `0x08000000`）。
 
 ### 使用 ST-Link V2（源码构建后推荐）
@@ -182,6 +182,6 @@ python3 scripts/c3m1_swd.py shell
 ---
 
 ## 6. 串口调试日志（仅限自行飞线，默认关闭）
-- **注意**：C3M1 原厂主板未引出 `USART1`（`PA9/PA10` 悬空），日常调试与实时遥测请直接使用第 5 节的 **ST-Link SWD RTT** 或菜单 `DEBUG INFO`。
+- **注意**：C3M1 原厂主板未引出 `USART1`（`PA9/PA10` 悬空），日常调试与实时遥测请直接使用第 5 节的 **ST-Link SWD RTT** 或 **`CAMERA SETTINGS > DEBUG INFO`**。
 - 生产构建默认 `DEBUG_LOG=0`（编译宏 `C3M1_DEBUG_LOG=0`），完全裁剪 `USART1` 初始化与 `printf`（节省 Flash 与运行期阻塞耗时）。
 - 仅在自行飞线引出 `PA9=TX`、`PA10=RX`（`115200 8N1`）时，才使用 `make clean && make DEBUG_LOG=1 -j` 开启串口日志。

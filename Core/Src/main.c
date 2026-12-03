@@ -389,28 +389,37 @@ static uint8_t camera_sync_dial_on_resume(void)
         return phys;
     }
     /* S / M: independent per-mode remembered manual shutter (0..14) */
-    uint8_t *slot = camera_mode_manual_dial_slot();
+    uint8_t *slot      = camera_mode_manual_dial_slot();
+    uint8_t  prev_slot = *slot;
+    uint8_t  res;
     if (g_cfg.shutter_dial == C3M1_DIAL_MODE_RELATIVE)
     {
         if (*slot >= DIAL_POS_AUTO)
         {
-            *slot = camera_nearest_manual_dial(g_auto_aec);
+            *slot = (!ov7725_is_auto_shutter(g_dial_pos)) ? g_dial_pos : camera_nearest_manual_dial(g_auto_aec);
         }
-        g_last_manual_dial = *slot;
-        return *slot;
+        res = *slot;
     }
-    if (phys < DIAL_POS_AUTO)
+    else if (phys < DIAL_POS_AUTO)
     {
         *slot = phys;
-        g_last_manual_dial = phys;
-        return phys;
+        res   = phys;
     }
-    if (*slot >= DIAL_POS_AUTO)
+    else
     {
-        *slot = camera_nearest_manual_dial(g_auto_aec);
+        if (*slot >= DIAL_POS_AUTO)
+        {
+            *slot = (!ov7725_is_auto_shutter(g_dial_pos)) ? g_dial_pos : camera_nearest_manual_dial(g_auto_aec);
+        }
+        res = *slot;
     }
-    g_last_manual_dial = *slot;
-    return *slot;
+    if (*slot != prev_slot && g_sd_ready)
+    {
+        uint32_t due = HAL_GetTick() + CFG_SAVE_DEBOUNCE_MS;
+        g_cfg_save_due = (due == 0U) ? 1U : due;
+    }
+    g_last_manual_dial = res;
+    return res;
 }
 
 static uint8_t camera_poll_dial_pos(uint32_t now, uint8_t *ev_changed)
@@ -4677,9 +4686,10 @@ static void camera_build_capture_exif(uint32_t exact_fast_lines, c3m1_dng_exif_t
         camera_lines_to_exp_rational((uint32_t)g_auto_aec, &out->exp_num, &out->exp_den);
     }
 
-    out->iso        = camera_get_capture_iso();
-    out->ev_num     = (int32_t)g_cfg.ev_comp - (int32_t)C3M1_EV_COMP_ZERO;
-    out->ev_den     = 3;
+    uint8_t auto_active = (ov7725_is_auto_shutter(g_dial_pos) || g_iso_idx == 0U) ? 1U : 0U;
+    out->iso         = camera_get_capture_iso();
+    out->ev_num      = auto_active ? ((int32_t)g_cfg.ev_comp - (int32_t)C3M1_EV_COMP_ZERO) : 0;
+    out->ev_den      = 3;
     out->fnum_x10   = g_cfg.lens_fnum_x10;
     out->focal_x10  = (uint16_t)(g_cfg.lens_focal_mm * 10U);
     out->focal_eq35 = c3m1_cfg_lens_focal_eq35(g_cfg.lens_focal_mm);
@@ -7320,6 +7330,8 @@ static void camera_take_photo(void)
 
     if (!g_sd_ready || !sd_card_is_present())
     {
+        uint8_t prev_dial = g_dial_pos;
+        uint8_t prev_iso  = g_iso_idx;
         g_sd_ready = 0;
         if (!sd_try_mount())
         {
@@ -7327,10 +7339,17 @@ static void camera_take_photo(void)
             g_osd_dirty = 1;
             return;
         }
+        g_dial_pos = camera_sync_dial_on_resume();
+        ae_seed_on_mode_transition(prev_dial, prev_iso);
+        g_last_auto_s_label[0] = '\0';
+        g_last_auto_i_label[0] = '\0';
+        g_pending_ae_apply     = 0U;
+        raw_apply_preview_exposure(1U);
+        g_osd_dirty = 1;
     }
 
-    /* Sync any just-changed shutter dial or pending AE update BEFORE capture so sensor == EXIF/BlackLevel */
-    uint8_t dial_now = camera_poll_dial_pos(HAL_GetTick(), NULL);
+    /* Sync any just-changed shutter dial (skip P mode so pre-capture EV nudge cannot desync EXIF) */
+    uint8_t dial_now = (g_cfg.exp_mode != C3M1_EXP_P) ? camera_poll_dial_pos(HAL_GetTick(), NULL) : g_dial_pos;
     if (dial_now != g_dial_pos)
     {
         uint8_t prev_dial = g_dial_pos;
@@ -7454,6 +7473,7 @@ static void camera_open_menu(void)
         .hdr_mode           = &g_hdr_mode,
         .jsr_mode           = &g_jsr_mode,
         .cur_dial_pos       = g_dial_pos,
+        .cur_exp_mode       = g_cfg.exp_mode,
         .fs                 = &fs,
         .work_buf           = s_sd_io_buf,
         .work_buf_size      = (uint16_t)sizeof(s_sd_io_buf),
@@ -8432,18 +8452,17 @@ static void camera_enter_sleep_ex(uint8_t already_asleep_lp, uint8_t early_boot)
         ov7725_set_sleep(0U);
 
         /* Re-probe & remount SD card fresh on wake (covers same card, swapped card, or removed card) */
+        uint8_t  prev_dial  = g_dial_pos;
+        uint8_t  prev_iso   = g_iso_idx;
         uint32_t wake_epoch = c3m1_clock_get_epoch();
-        if (sd_try_mount())
+        uint8_t  sd_mounted = sd_try_mount();
+        if (sd_mounted)
         {
             /* Guard against clock rollback when g_clock_valid==0 (e.g. new card auto-slept in boot clock);
              * only adopt card's saved_epoch if sleeping cardless and a newer card was inserted during sleep. */
             if (had_sd_before_sleep || c3m1_clock_get_epoch() < wake_epoch)
             {
                 c3m1_clock_set_epoch(wake_epoch);
-            }
-            if (!battery_is_cutoff_low())
-            {
-                c3m1_cfg_save(&g_cfg);
             }
         }
 
@@ -8453,10 +8472,14 @@ static void camera_enter_sleep_ex(uint8_t already_asleep_lp, uint8_t early_boot)
         __HAL_GPIO_EXTI_CLEAR_IT(OV7725_VSYNC_Pin);
         HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
 
-        uint8_t prev_dial = g_dial_pos;
         key_init_state(); /* long_fired = pressed -> swallows current ASA press cleanly */
         g_dial_pos = camera_sync_dial_on_resume();
-        ae_seed_on_mode_transition(prev_dial, g_iso_idx);
+        if (sd_mounted && !battery_is_cutoff_low())
+        {
+            g_cfg_save_due = 0U;
+            c3m1_cfg_save(&g_cfg);
+        }
+        ae_seed_on_mode_transition(prev_dial, prev_iso);
         g_last_auto_s_label[0] = '\0';
         g_last_auto_i_label[0] = '\0';
         g_pending_ae_apply     = 0U;
@@ -9388,11 +9411,12 @@ int main(void)
             c3m1_clock_set_datetime(&dt);
             g_clock_valid = 1U;
 
+            g_dial_pos = camera_sync_dial_on_resume();
             if (g_sd_ready && sd_card_is_present() && !battery_is_cutoff_low())
             {
+                g_cfg_save_due = 0U;
                 c3m1_cfg_save(&g_cfg);
             }
-            g_dial_pos = camera_sync_dial_on_resume();
             raw_apply_preview_exposure(1U);
         }
         else
@@ -9579,6 +9603,7 @@ int main(void)
                         {
                             g_dial_pos = camera_sync_dial_on_resume();
                             ae_seed_on_mode_transition(prev_dial, prev_iso);
+                            g_pending_ae_apply = 0U;
                             raw_apply_preview_exposure(1U);
                             osd_show_toast("SD CARD READY", GREEN, 800);
                         }
