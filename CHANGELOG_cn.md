@@ -6,6 +6,10 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.4] - 2026-12-03
+
+详细发布说明见 [docs/releases/v0.2.4_cn.md](./docs/releases/v0.2.4_cn.md)。
+
 ### Added
 - **SD 卡外置 3D LUT（`.c3f`）引擎与二级 `COLOR MODE` 色彩子菜单（`Core/Inc/c3m1_lut.h`、`Core/Src/c3m1_lut.c`、`Core/Src/menu.c`、`scripts/cube_to_c3f.py`）**：
   - 将 `COLOR MODE` 升级为二级子菜单（`COLOR STYLE`、`SD LUT`、`LUT STRENGTH`：`100% / 75% / 50% / 25%`），进入子菜单按字母序动态扫描 `0:/LUTS/` 下最多 16 个 `.c3f` 文件，0 字节内置 Flash 滤镜；
