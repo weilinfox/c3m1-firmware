@@ -50,6 +50,7 @@ C_SOURCES := \
 	Core/Src/c3m1_jdec.c \
 	Core/Src/c3m1_jpeg.c \
 	Core/Src/c3m1_lut.c \
+	Core/Src/c3m1_trng_qr.c \
 	Core/Src/c3m1_ui_text.c \
 	Core/Src/fsmc.c \
 	Core/Src/gpio.c \

@@ -160,7 +160,7 @@ Because the board lacks an external 32.768 kHz RTC crystal and backup battery, t
 | **`CAMERA SETTINGS > SWD PC LINK`** | `>` | Opens the dedicated **ST-Link SWD RTT PC link screen** (press **`ASA`** to exit; **connect ONLY 3 wires `SWDIO/SWCLK/GND`, disconnect `3.3V`**): answers `scripts/c3m1_swd.py` at 1 ms latency (`~75.9 KB/s` DNG pull; see [BUILD.md §5](./BUILD.md#5-connecting-to-a-pc-via-st-link-swd-rtt-cli--photo-pull)) |
 | **`CAMERA SETTINGS > FIRMWARE UPDATE`** | `>` | **Tool-free SD card firmware update** (`/CAYE_FW/c3m1_app.c3fw`): checks battery (`>= 3.45V`) & `C3FW` header, soft-resets into Bootloader for CRC-verified flashing (preserves `0x08070000` shutter counter; hardware rescue via holding `4X` at power-on) |
 | **`CAMERA SETTINGS > FORMAT SD`** | `>` (`NO / YES` confirmation) | In-camera SD card format (FAT32/exFAT via `FM_ANY`; blocked below `<3.25V`; recreates `/CAYE_CAM` and config) |
-| **`CAMERA SETTINGS > CAMERA INFO`** | `>` | Displays filesystem type, active `SD BUS` speed/fallback, SD total/free space, shutter count & storage format (`STOCK` / `WL N`), battery voltage/percentage, config path, App firmware version/hash, and Bootloader version/ABI |
+| **`CAMERA SETTINGS > CAMERA INFO`** | `>` | Displays filesystem type, active `SD BUS` speed/fallback, SD total/free space, shutter count & storage format (`STOCK` / `WL N`), battery voltage/percentage, config path, App firmware version/hash, and Bootloader version/ABI *(hidden shortcut: long-pull film lever `≥ 600 ms` to open the offline CMOS 256-bit PSK QR generator; see below)* |
 | **`CAMERA SETTINGS > DEBUG INFO`** | `OFF` / `ON` (default `OFF`) | Debug overlay toggle: displays live viewfinder FPS, 1-second average frame render time (`xxF  xxxms`), and shutter count (`SHT: xxxxx`) inline directly above the histogram |
 | **`EXIT MENU`** | `BACK` | Exits menu and returns to live view |
 
@@ -180,6 +180,12 @@ When importing light frames and `CDIyyyyy_dark.dng` from a `CDIxxxxx_7 / _14 / _
 | **`ISO 1600` (`16×`)** | `1,125 e⁻` | `~4,600 e⁻` | `~18,900 e⁻` | `~73,000 e⁻` |
 
 > HDR values represent shadow/midtone-dominated effective full-well capacity (see derivation in [docs/architecture.md §3.12](./docs/architecture.md)). In scenes dominated by large bright areas where highlight denoising looks too weak, scale the entered HDR value down to `1/2 ~ 1/4` of the table value.
+
+### Hidden Offline CMOS 256-Bit Base64 PSK QR Generator
+- **Entry (Stealth — No On-Screen Hint)**: Open **`CAMERA SETTINGS > CAMERA INFO`** and **long-pull the film advance lever (`≥ 600 ms`)**. No prompt or label is shown anywhere in the camera menu.
+- **Controls**: Generates a fresh 256-bit key immediately upon entry; press **`SHOT`** to re-sample a new key, or **`ASA`** to exit back to `CAMERA INFO`.
+- **Entropy & Output**: Captures 2 consecutive OV7725 GRBG RAW frame pairs (`48 rows × 640 px` spanning all 4 Bayer channels, with 3 adaptive exposure tiers `1/50s@31× → 1/8000s@8× → 1/23000s@1×` so it works reliably with the lens cap on, indoors, or in bright light), verifies temporal pixel fluctuation health, mixes the raw frames, pixel-by-pixel temporal differences, VSYNC `SysTick` jitter, and battery ADC readings through FIPS 180-4 **SHA-256** (`256-bit`), encodes the 32 bytes into a standard **44-character RFC 4648 Base64** string (directly compatible with `wg genpsk` / `openssl rand -base64 32`), and displays it as a scannable **QR Code Version 4-M (`33×33`, 15% EC)** in the menu's deep-navy/cyan palette alongside the 4×11 monospace text.
+- **Air-Gapped & Zero-Trace**: Never touches the SD card or Flash. Raw frames, 256-bit key, Base64 string, and QR matrix are volatile-zeroed in SRAM (`c3m1_secure_zero`) immediately after rendering to LCD GRAM and unconditionally on exit or sleep.
 
 ---
 

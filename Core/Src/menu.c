@@ -745,6 +745,7 @@ static void menu_show_system_info(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
     char    line[64];
     uint8_t lang = menu_lang(ctx);
 
+redraw_info:
     menu_draw_header(c3m1_tr(lang, STR_ITEM_SD_INFO), c3m1_tr(lang, STR_HINT_INFO_BACK), lang);
     lcd_fill(0, 25, 319, 217, BLACK);
     g_back_color = BLACK;
@@ -861,6 +862,18 @@ static void menu_show_system_info(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t
         if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
         {
             *last_act_tick = HAL_GetTick();
+        }
+        if (evts & BTN_EVT_FILM_LONG)
+        {
+            if (ctx->run_trng_qr_fn != NULL)
+            {
+                ctx->run_trng_qr_fn(ctx, had_sd, last_act_tick);
+                if (ctx->sd_removed_in_menu || ctx->woke_from_sleep)
+                {
+                    return;
+                }
+                goto redraw_info;
+            }
         }
         if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG | BTN_EVT_SHOT))
         {

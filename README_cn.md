@@ -160,7 +160,7 @@
 | **`CAMERA SETTINGS > SWD PC LINK`** | `>` | 进入独立 **ST-Link SWD RTT 电脑直连界面**（按 **`ASA`** 随时退出；开机联机务必**仅接 3 线 `SWDIO/SWCLK/GND`、断开 `3.3V` 红线**）：以 1 ms 延迟响应 `scripts/c3m1_swd.py`（实测 DNG 拉取约 `75.9 KB/s`，详见 [BUILD.md §5](./BUILD_cn.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)） |
 | **`CAMERA SETTINGS > FIRMWARE UPDATE`** | `>` | **SD 卡免拆机固件升级**（`/CAYE_FW/c3m1_app.c3fw`）：校验电池（`>= 3.45V`）与 `C3FW` 包头后软复位交由 Bootloader 完成校验刷写（绝不触碰 `0x08070000` 快门数；开机按住 `4X` 可进物理救砖模式） |
 | **`CAMERA SETTINGS > FORMAT SD`** | `>`（`NO / YES` 二次确认） | 机内格式化 SD 卡（自动按容量选 FAT32/exFAT，`<3.25V` 禁格，完成后自动重建 `/CAYE_CAM` 与配置） |
-| **`CAMERA SETTINGS > CAMERA INFO`** | `>` | 查看文件系统类型、`SD BUS` 速率与回退状态、SD 总容量/剩余容量、快门计数及格式（`STOCK` / `WL N`）、电池电压/百分比、配置路径、App 固件版本哈希及 Bootloader 版本/ABI |
+| **`CAMERA SETTINGS > CAMERA INFO`** | `>` | 查看文件系统类型、`SD BUS` 速率与回退状态、SD 总容量/剩余容量、快门计数及格式（`STOCK` / `WL N`）、电池电压/百分比、配置路径、App 固件版本哈希及 Bootloader 版本/ABI *（隐藏入口：在此页长拉过片拨杆 `≥ 600 ms` 进入离线 CMOS 256 位随机密钥二维码生成器，详见下文）* |
 | **`CAMERA SETTINGS > DEBUG INFO`** | `OFF` / `ON`（默认 `OFF`） | 调试信息开关：在直方图正上方内联显示实时取景帧率、1 秒平均单帧耗时（`xxF  xxxms`）及快门计数（`SHT: xxxxx`） |
 | **`EXIT MENU`** | `BACK` | 退出菜单返回实时取景 |
 
@@ -180,6 +180,12 @@
 | **`ISO 1600` (`16×`)** | `1,125 e⁻` | `~4,600 e⁻` | `~18,900 e⁻` | `~73,000 e⁻` |
 
 > HDR 数值为暗部/中灰主导等效满阱（详见 [docs/architecture.md §3.12](./docs/architecture_cn.md) 原理推导）；若大面积亮部场景下感觉高光降噪偏弱，可将 HDR 档填写值下调至表值的 `1/2 ~ 1/4`。
+
+### 隐藏功能：离线 CMOS 物理真随机 256 位 Base64 密钥二维码生成器
+- **隐藏入口（菜单零提示）**：进入 **`CAMERA SETTINGS > CAMERA INFO`（相机信息）** 后，**长拉过片拨杆（`≥ 600 ms`）** 即可进入；菜单及相机信息界面不显示任何提示，仅在文档记录。
+- **按键操作**：进入后立即自动采样生成 256 位密钥并显示二维码；按 **`SHOT`** 重新采样生成新密钥，按 **`ASA`** 返回 `CAMERA INFO`。
+- **物理熵源与输出格式**：连续采集 2 组 OV7725 GRBG 原始 RAW 帧对（每帧跨全拜耳 4 通道抽样 `48 行 × 640 像素`，内置 `1/50s@31× → 1/8000s@8× → 1/23000s@1×` 三档自适应曝光，无论盖镜头盖暗场、室内还是强光环境均可可靠采样），通过帧间像素活跃度与时间差分健康检查后，将原始帧、逐像素帧间差分、VSYNC `SysTick` 时钟抖动及电池 ADC 噪声送入纯整数 FIPS 180-4 **SHA-256** 提纯为 **256 位** 密钥，按 **RFC 4648 Base64** 编码为标准 44 字符字符串（格式完全兼容 `wg genpsk` / `openssl rand -base64 32`），并以延续菜单深蓝/青色配色的 **QR Code Version 4-M（`33×33`，15% 容错）** 二维码与 4×11 等宽字符同步呈现，支持手机相机直接扫码。
+- **完全断网与零落盘**：全程仅在 RAM 运行，绝不写入 SD 卡或 Flash；渲染至 LCD 显存后立即通过 `c3m1_secure_zero()` 擦除原始帧缓冲、256 位密钥、Base64 字符串与二维码矩阵，退出或自动休眠时无条件清零并恢复传感器取景曝光。
 
 ---
 

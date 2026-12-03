@@ -20,6 +20,7 @@
 #include "c3m1_log.h"
 #include "c3m1_lut.h"
 #include "c3m1_rtt.h"
+#include "c3m1_trng_qr.h"
 #include "fatfs.h"
 #include "fw_version.h"
 #include "menu.h"
@@ -7735,6 +7736,7 @@ static void camera_take_photo(void)
 }
 
 static void swd_link_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+static void trng_qr_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
 #if defined(C3M1_APP_BUILD)
 static void fw_update_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
 #endif
@@ -7781,6 +7783,7 @@ static void camera_open_menu(void)
 #else
         .run_fw_update_fn   = NULL,
 #endif
+        .run_trng_qr_fn     = trng_qr_run_modal,
         .sd_ready           = (g_sd_ready && sd_card_is_present()) ? 1U : 0U,
         .sd_removed_in_menu = 0U,
         .woke_from_sleep    = 0U,
@@ -9410,6 +9413,371 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
     if (!ctx->woke_from_sleep)
     {
         /* Wait for ASA release so exiting SWD PC LINK never leaks an ASA press into the parent menu */
+        uint32_t tr = HAL_GetTick();
+        while (key_any_top_button_pressed() && (HAL_GetTick() - tr) < 500UL)
+        {
+            delay_ms(10);
+        }
+        key_init_state();
+    }
+}
+
+/* ======================== Hidden Offline CMOS TRNG 256-bit PSK QR Modal ======================== */
+#define TRNG_COL_HEADER_BG   0x0128U /* Menu deep navy (header bar & QR dark modules) */
+#define TRNG_COL_SEL_BG      0x194AU /* Menu steel-blue highlight */
+#define TRNG_COL_DIVIDER     0x4208U /* Menu subtle dark gray divider */
+#define TRNG_COL_DIM         0x9CD3U /* Menu muted light gray */
+#define TRNG_SAMPLE_ROWS     48U     /* 48 rows (stride 9 -> y=4..427, all 4 Bayer channels) */
+#define TRNG_ROW_BYTES       640U    /* 640 active pixels per row (skip 2B left + 2B right pad) */
+#define TRNG_FRAME_BYTES     (TRNG_SAMPLE_ROWS * TRNG_ROW_BYTES) /* 30,720 B */
+#define TRNG_SCRATCH_MIN     (TRNG_FRAME_BYTES + 2UL * TRNG_ROW_BYTES) /* 32,000 B <= 32,200 B */
+
+static uint32_t s_trng_seq = 0UL; /* Monotonic in-RAM counter mixed with CMOS entropy */
+
+static void trng_mix_aux(c3m1_sha256_ctx_t *sha)
+{
+    uint32_t aux[3];
+    aux[0] = HAL_GetTick();
+    aux[1] = SysTick->VAL;
+    aux[2] = (uint32_t)adc_battery_get_mv();
+    c3m1_sha256_update(sha, (const uint8_t *)aux, sizeof(aux));
+}
+
+static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
+                                     uint8_t out_key[32], uint16_t *out_diff_pm, uint8_t *out_tier)
+{
+    static const struct { uint32_t lines; uint8_t gain; } s_tiers[3] = {
+        { 459UL, 0xFFU }, /* T0: 1/50s @ 31x analog gain (dark cap / indoor thermal & read noise) */
+        {   3UL, 0x7FU }, /* T1: 1/8000s @ ~8x gain (bright indoor / daylight) */
+        {   1UL, 0x00U }, /* T2: 1/23000s @ 1x gain (direct sun / bright lamp) */
+    };
+    static const char s_domain[] = "C3M1-CMOS-TRNG-V1";
+
+    if (scratch == NULL || scratch_sz < TRNG_SCRATCH_MIN)
+    {
+        return 0U;
+    }
+
+    uint8_t *const frame_a = scratch;
+    uint8_t *const row_b   = scratch + TRNG_FRAME_BYTES;
+    uint8_t *const row_d   = scratch + TRNG_FRAME_BYTES + TRNG_ROW_BYTES;
+    c3m1_sha256_ctx_t sha;
+    uint8_t ok = 0U;
+
+    for (uint8_t t = 0U; t < 3U; t++)
+    {
+        ov7725_apply_exact_lines(s_tiers[t].lines, s_tiers[t].gain, NULL);
+
+        /* Discard 1 settle frame so new AEC/GAIN registers latch cleanly on VSYNC */
+        vsync_reset_idle();
+        if (!wait_vsync_state(2U, 300UL))
+        {
+            break;
+        }
+
+        c3m1_sha256_init(&sha);
+        c3m1_sha256_update(&sha, (const uint8_t *)s_domain, sizeof(s_domain) - 1U);
+        uint32_t seq = ++s_trng_seq;
+        c3m1_sha256_update(&sha, (const uint8_t *)&seq, sizeof(seq));
+        c3m1_sha256_update(&sha, &t, 1U);
+
+        uint8_t  tier_ok    = 1U;
+        uint32_t total_diff = 0UL;
+
+        for (uint8_t pair = 0U; pair < 2U; pair++)
+        {
+            /* Frame A */
+            vsync_reset_idle();
+            if (!wait_vsync_state(2U, 300UL))
+            {
+                tier_ok = 0U;
+                break;
+            }
+            trng_mix_aux(&sha);
+
+            fifo_prepare_read();
+            fifo_skip_bytes(4UL * 644UL + 2UL);
+            for (uint8_t r = 0U; r < TRNG_SAMPLE_ROWS; r++)
+            {
+                fifo_read_bytes(&frame_a[(uint32_t)r * TRNG_ROW_BYTES], TRNG_ROW_BYTES);
+                if (r + 1U < TRNG_SAMPLE_ROWS)
+                {
+                    fifo_skip_bytes(8UL * 644UL + 4UL);
+                }
+            }
+
+            /* Frame B (consecutive frame -> exact pixel-by-pixel temporal difference) */
+            vsync_reset_idle();
+            if (!wait_vsync_state(2U, 300UL))
+            {
+                tier_ok = 0U;
+                break;
+            }
+            trng_mix_aux(&sha);
+
+            uint32_t pair_active = 0UL;
+            uint32_t pair_diff   = 0UL;
+
+            fifo_prepare_read();
+            fifo_skip_bytes(4UL * 644UL + 2UL);
+            for (uint8_t r = 0U; r < TRNG_SAMPLE_ROWS; r++)
+            {
+                fifo_read_bytes(row_b, TRNG_ROW_BYTES);
+                if (r + 1U < TRNG_SAMPLE_ROWS)
+                {
+                    fifo_skip_bytes(8UL * 644UL + 4UL);
+                }
+
+                const uint8_t *fa = &frame_a[(uint32_t)r * TRNG_ROW_BYTES];
+                for (uint16_t x = 0U; x < TRNG_ROW_BYTES; x++)
+                {
+                    uint8_t a = fa[x];
+                    uint8_t b = row_b[x];
+                    uint8_t d = (uint8_t)(b - a);
+                    row_d[x] = d;
+                    if (!((a == 0U && b == 0U) || (a == 255U && b == 255U)))
+                    {
+                        pair_active++;
+                    }
+                    if (d != 0U)
+                    {
+                        pair_diff++;
+                    }
+                }
+                c3m1_sha256_update(&sha, fa,    TRNG_ROW_BYTES);
+                c3m1_sha256_update(&sha, row_b, TRNG_ROW_BYTES);
+                c3m1_sha256_update(&sha, row_d, TRNG_ROW_BYTES);
+            }
+
+            /* Health check: reject stuck/saturated sensor frames and step down exposure tier */
+            if (pair_active < 2048UL || pair_diff < 1024UL)
+            {
+                tier_ok = 0U;
+                break;
+            }
+            total_diff += pair_diff;
+        }
+
+        if (tier_ok != 0U)
+        {
+            c3m1_sha256_final(&sha, out_key);
+            if (out_diff_pm != NULL)
+            {
+                *out_diff_pm = (uint16_t)((total_diff * 1000UL) / (2UL * TRNG_FRAME_BYTES));
+            }
+            if (out_tier != NULL)
+            {
+                *out_tier = t;
+            }
+            ok = 1U;
+            break;
+        }
+        c3m1_secure_zero(&sha, sizeof(sha));
+    }
+
+    c3m1_secure_zero(scratch, TRNG_SCRATCH_MIN);
+    __disable_irq();
+    OV7725_WEN(0);
+    g_vsync_state = 2;
+    __enable_irq();
+    return ok;
+}
+
+static void trng_qr_set_status(const char *msg, uint16_t col)
+{
+    lcd_fill(180U, 219U, 319U, 239U, BLACK);
+    g_back_color = BLACK;
+    uint16_t w = (uint16_t)(strlen(msg) * 6U);
+    uint16_t x = (310U > w) ? (uint16_t)(310U - w) : 184U;
+    lcd_show_string(x, 223U, w, 12U, 12U, msg, col);
+}
+
+static void trng_qr_draw_static(void)
+{
+    /* Header matching menu.c palette */
+    lcd_fill(0U, 0U, 319U, 23U, TRNG_COL_HEADER_BG);
+    lcd_fill(0U, 24U, 319U, 24U, CYAN);
+    g_back_color = TRNG_COL_HEADER_BG;
+    lcd_show_string(10U, 4U, 120U, 16U, 16U, "CMOS TRNG 256B", WHITE);
+    lcd_show_string(210U, 6U, 108U, 12U, 12U, "SHOT:NEW ASA:EXIT", CYAN);
+
+    /* Body background + 2px CYAN menu-accent QR card frame */
+    lcd_fill(0U, 25U, 319U, 217U, BLACK);
+    lcd_draw_rectangle(10U, 37U, 177U, 204U, CYAN);
+    lcd_draw_rectangle(11U, 38U, 176U, 203U, CYAN);
+    lcd_fill(12U, 39U, 175U, 202U, WHITE);
+
+    /* Right panel header pill & static metadata labels */
+    lcd_fill(186U, 37U, 312U, 55U, TRNG_COL_SEL_BG);
+    g_back_color = TRNG_COL_SEL_BG;
+    lcd_show_string(213U, 40U, 78U, 12U, 12U, "BASE64 (44C)", CYAN);
+
+    lcd_fill(186U, 140U, 312U, 140U, TRNG_COL_DIVIDER);
+    g_back_color = BLACK;
+    lcd_show_string(190U, 148U, 122U, 12U, 12U, "SRC : OV7725 RAW", GREEN);
+    lcd_show_string(190U, 180U, 122U, 12U, 12U, "MEM : RAM ONLY", YELLOW);
+    lcd_show_string(190U, 196U, 122U, 12U, 12U, "WIPE: ON EXIT", CYAN);
+
+    /* Footer matching menu.c palette */
+    lcd_fill(0U, 218U, 319U, 218U, TRNG_COL_DIVIDER);
+    lcd_fill(0U, 219U, 319U, 239U, BLACK);
+    g_back_color = BLACK;
+    lcd_show_string(10U, 223U, 160U, 12U, 12U, "SHA-256 / QR V4-M", TRNG_COL_DIM);
+}
+
+static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
+                                uint16_t diff_pm, uint8_t tier, uint8_t ok)
+{
+    if (ok == 0U || qr == NULL)
+    {
+        lcd_fill(12U, 39U, 175U, 202U, BLACK);
+        g_back_color = BLACK;
+        lcd_show_string(54U, 112U, 88U, 16U, 16U, "SENSOR ERR", RED);
+        lcd_fill(186U, 60U, 312U, 136U, BLACK);
+        lcd_fill(186U, 164U, 312U, 176U, BLACK);
+        lcd_show_string(190U, 164U, 122U, 12U, 12U, "DIFF: ---", RED);
+        trng_qr_set_status("SENSOR ERR", RED);
+        return;
+    }
+
+    /* White 4-module quiet zone (16px each side) + 33x33 QR @ 4px/module = 132x132 in menu deep navy */
+    lcd_fill(12U, 39U, 175U, 202U, WHITE);
+    lcd_set_window(28U, 55U, 132U, 132U);
+    lcd_write_ram_prepare();
+    for (uint8_t mr = 0U; mr < C3M1_QR_V4_SIZE; mr++)
+    {
+        for (uint8_t sy = 0U; sy < 4U; sy++)
+        {
+            for (uint8_t mc = 0U; mc < C3M1_QR_V4_SIZE; mc++)
+            {
+                uint16_t col = qr->modules[mr][mc] ? TRNG_COL_HEADER_BG : WHITE;
+                lcd_wr_pixel(col);
+                lcd_wr_pixel(col);
+                lcd_wr_pixel(col);
+                lcd_wr_pixel(col);
+            }
+        }
+    }
+
+    /* 44-char RFC 4648 Base64 split into 4 x 11-char crisp monospace rows */
+    lcd_fill(186U, 60U, 312U, 136U, BLACK);
+    g_back_color = BLACK;
+    char seg[12];
+    for (uint8_t row = 0U; row < 4U; row++)
+    {
+        memcpy(seg, &b64[row * 11U], 11U);
+        seg[11] = '\0';
+        lcd_show_string(205U, (uint16_t)(62U + (uint16_t)row * 18U), 96U, 16U, 16U, seg, WHITE);
+    }
+    c3m1_secure_zero(seg, sizeof(seg));
+
+    char meta[24];
+    snprintf(meta, sizeof(meta), "DIFF: %u.%u%% (T%u)",
+             (unsigned int)(diff_pm / 10U),
+             (unsigned int)(diff_pm % 10U),
+             (unsigned int)tier);
+    lcd_fill(186U, 164U, 312U, 176U, BLACK);
+    lcd_show_string(190U, 164U, 122U, 12U, 12U, meta, TRNG_COL_DIM);
+    trng_qr_set_status("READY", GREEN);
+}
+
+static void __attribute__((noinline)) trng_qr_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+{
+    uint32_t scratch_sz = 0UL;
+    uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
+    uint8_t  key[C3M1_TRNG_KEY_BYTES];
+    char     b64[C3M1_TRNG_B64_LEN + 1U];
+    uint16_t diff_pm    = 0U;
+    uint8_t  tier       = 0U;
+
+    memset(key, 0, sizeof(key));
+    memset(b64, 0, sizeof(b64));
+
+    trng_qr_draw_static();
+
+    uint8_t need_gen   = 1U;
+    uint8_t first_pass = 1U;
+
+    while (1)
+    {
+        if (need_gen != 0U)
+        {
+            need_gen = 0U;
+            trng_qr_set_status("SAMPLING...", YELLOW);
+            uint8_t ok = trng_capture_cmos_key(scratch, scratch_sz, key, &diff_pm, &tier);
+            if (ok != 0U && scratch != NULL && scratch_sz >= sizeof(c3m1_qr_v4_t))
+            {
+                c3m1_base64_encode_32(key, b64);
+                c3m1_secure_zero(key, sizeof(key));
+                c3m1_qr_v4_t *qr = (c3m1_qr_v4_t *)(void *)scratch;
+                ok = c3m1_qr_encode_v4m((const uint8_t *)b64, C3M1_TRNG_B64_LEN, qr);
+                trng_qr_draw_result(qr, b64, diff_pm, tier, ok);
+                c3m1_secure_zero(qr, sizeof(*qr));
+                c3m1_secure_zero(b64, sizeof(b64));
+            }
+            else
+            {
+                c3m1_secure_zero(key, sizeof(key));
+                trng_qr_draw_result(NULL, b64, 0U, 0U, 0U);
+            }
+            *last_act_tick = HAL_GetTick();
+
+            if (first_pass != 0U)
+            {
+                first_pass = 0U;
+                /* Wait for opening long film-lever release so no stray event leaks in */
+                uint32_t t0 = HAL_GetTick();
+                while (key_any_top_button_pressed() && (HAL_GetTick() - t0) < 600UL)
+                {
+                    delay_ms(10);
+                }
+                key_init_state();
+            }
+        }
+
+        if (had_sd && !ctx->is_sd_present_fn())
+        {
+            ctx->sd_removed_in_menu = 1U;
+            break;
+        }
+        if (c3m1_power_service_modal(last_act_tick))
+        {
+            ctx->woke_from_sleep = 1U;
+            break;
+        }
+
+        uint8_t evts = key_poll_events();
+        if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
+        {
+            *last_act_tick = HAL_GetTick();
+        }
+        if (evts & BTN_EVT_SHOT)
+        {
+            need_gen = 1U;
+            continue;
+        }
+        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+        {
+            break;
+        }
+        delay_ms(10);
+    }
+
+    /* Unconditionally wipe all secret/scratch RAM and restore sensor & FIFO state */
+    c3m1_secure_zero(key, sizeof(key));
+    c3m1_secure_zero(b64, sizeof(b64));
+    if (scratch != NULL && scratch_sz > 0UL)
+    {
+        c3m1_secure_zero(scratch, scratch_sz);
+    }
+    raw_apply_preview_exposure(1U);
+    __disable_irq();
+    OV7725_WEN(0);
+    g_vsync_state = 2;
+    __enable_irq();
+
+    if (!ctx->woke_from_sleep)
+    {
         uint32_t tr = HAL_GetTick();
         while (key_any_top_button_pressed() && (HAL_GetTick() - tr) < 500UL)
         {
