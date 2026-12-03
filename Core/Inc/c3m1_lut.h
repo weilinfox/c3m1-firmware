@@ -21,6 +21,10 @@
 
 #define C3M1_C3F_FLAG_MONO       0x01U        /* Optional monochrome hint */
 
+/* Pre-baked 16(R) x 32(G) x 16(B) LE RGB565 live-viewfinder 3D LUT in idle tail of s_bayer_strip (0 B .bss) */
+#define C3M1_VF_LUT3D_OFFSET     (18UL * 640UL + 320UL)    /* 11,840 B (4-byte aligned, after vf_ring + aa_clean + peak_g) */
+#define C3M1_VF_LUT3D_BYTES      (16UL * 32UL * 16UL * 2UL) /* 16,384 B (8,192 x uint16_t LE RGB565) */
+
 typedef struct __attribute__((packed))
 {
     uint32_t magic;         /* C3M1_C3F_MAGIC ("C3F1") */
@@ -45,8 +49,17 @@ uint8_t     c3m1_lut_scan_dir(char out_files[][C3M1_LUT_NAME_MAX], uint8_t max_c
 /* Pure-integer 9x9x9 tetrahedral 3D LUT interpolation in sRGB8 space (strength: 0=100%, 1=75%, 2=50%, 3=25%). */
 void        c3m1_lut_apply_rgb8(uint8_t *r, uint8_t *g, uint8_t *b, uint8_t strength_idx);
 
-/* Fast neutral-axis 1D preview LUT(v,v,v) -> (r,g,b) for zero-FPS-cost live viewfinder tone & tint preview. */
-void        c3m1_lut_preview_1d_rgb8(uint8_t v, uint8_t strength_idx,
-                                     uint8_t *out_r, uint8_t *out_g, uint8_t *out_b);
+/* Batched planar RGB8 9x9x9 tetrahedral 3D LUT (hoists strength branch & eliminates per-pixel call overhead). */
+void        c3m1_lut_apply_rgb8_planar(uint8_t *r, uint8_t *g, uint8_t *b, uint32_t count, uint8_t strength_idx);
+
+/* Invalidate the cached 16x32x16 viewfinder 3D LUT (called whenever s_bayer_strip is borrowed/overwritten). */
+void        c3m1_lut_vf3d_invalidate(void);
+
+/*
+ * Lazily pre-bake the 16(R) x 32(G) x 16(B) LE RGB565 viewfinder 3D LUT in the idle tail of s_bayer_strip
+ * (fused 1.75x chroma boost + 9x9x9 tetrahedral LUT + LUT strength; ~6 ms on miss, ~0.1 us on cache hit).
+ * Returns pointer to 8,192-entry LE RGB565 table indexed by ((r4 << 9) | (g5 << 4) | b4), or NULL if inactive.
+ */
+const uint16_t *c3m1_lut_vf3d_prepare(uint8_t strength_idx);
 
 #endif /* C3M1_LUT_H_ */

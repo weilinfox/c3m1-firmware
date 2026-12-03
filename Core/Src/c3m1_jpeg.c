@@ -27,7 +27,19 @@ static int8_t  s_usm_bot_y[JPEG_W] __attribute__((aligned(4)));
 /* Per-frame white-balanced 12-bit LUTs (2,048 B .bss; GRBG order {G0, R, B, G1}) for fringe-free warp demosaic */
 static uint16_t s_wb_lut[4][256] __attribute__((aligned(4)));
 
+_Static_assert((C3M1_VF_LUT3D_OFFSET + C3M1_VF_LUT3D_BYTES) <= sizeof(s_bayer_strip),
+               "16x32x16 viewfinder 3D LUT must fit in idle tail of s_bayer_strip");
+_Static_assert((C3M1_VF_LUT3D_OFFSET & 3UL) == 0UL,
+               "16x32x16 viewfinder 3D LUT offset must be 4-byte aligned");
+
 uint8_t *c3m1_jpeg_get_scratch_buf(uint32_t *size_out)
+{
+    c3m1_lut_vf3d_invalidate();
+    if (size_out != NULL) *size_out = (uint32_t)sizeof(s_bayer_strip);
+    return &s_bayer_strip[0][0];
+}
+
+uint8_t *c3m1_jpeg_get_vf_scratch_buf(uint32_t *size_out)
 {
     if (size_out != NULL) *size_out = (uint32_t)sizeof(s_bayer_strip);
     return &s_bayer_strip[0][0];
@@ -3641,37 +3653,69 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc_fast
     const int16_t *const m      = ccm->m;
     const uint8_t        lut_en = s_jpeg_lut_en;
     const uint8_t        lut_st = s_jpeg_lut_str;
-    for (uint8_t dx = 0U; dx < 16U; dx++)
+    if (__builtin_expect(lut_en != 0U, 0))
     {
-        int32_t rl   = (int32_t)r_row[dx];
-        int32_t gl   = (int32_t)g_row[dx];
-        int32_t bl   = (int32_t)b_row[dx];
-        int32_t peak = (rl > gl) ? rl : gl;
-        if (bl > peak) peak = bl;
-        if (__builtin_expect(peak > 3072L, 0))
+        uint8_t sr_buf[16];
+        uint8_t sg_buf[16];
+        uint8_t sb_buf[16];
+        for (uint8_t dx = 0U; dx < 16U; dx++)
         {
-            int32_t tr = rl, tg = gl, tb = bl;
-            color_highlight_compress(&tr, &tg, &tb, peak);
-            rl = tr; gl = tg; bl = tb;
+            int32_t rl   = (int32_t)r_row[dx];
+            int32_t gl   = (int32_t)g_row[dx];
+            int32_t bl   = (int32_t)b_row[dx];
+            int32_t peak = (rl > gl) ? rl : gl;
+            if (bl > peak) peak = bl;
+            if (__builtin_expect(peak > 3072L, 0))
+            {
+                int32_t tr = rl, tg = gl, tb = bl;
+                color_highlight_compress(&tr, &tg, &tb, peak);
+                rl = tr; gl = tg; bl = tb;
+            }
+            int32_t c0 = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
+            int32_t c1 = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
+            int32_t c2 = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
+            sr_buf[dx] = (__builtin_expect((uint32_t)c0 < 4064UL, 1) ? lut[c0] : ((c0 <= 0L) ? 0U : 255U));
+            sg_buf[dx] = (__builtin_expect((uint32_t)c1 < 4064UL, 1) ? lut[c1] : ((c1 <= 0L) ? 0U : 255U));
+            sb_buf[dx] = (__builtin_expect((uint32_t)c2 < 4064UL, 1) ? lut[c2] : ((c2 <= 0L) ? 0U : 255U));
         }
-
-        int32_t c0 = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
-        int32_t c1 = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
-        int32_t c2 = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
-        uint8_t sr8 = (__builtin_expect((uint32_t)c0 < 4064UL, 1) ? lut[c0] : ((c0 <= 0L) ? 0U : 255U));
-        uint8_t sg8 = (__builtin_expect((uint32_t)c1 < 4064UL, 1) ? lut[c1] : ((c1 <= 0L) ? 0U : 255U));
-        uint8_t sb8 = (__builtin_expect((uint32_t)c2 < 4064UL, 1) ? lut[c2] : ((c2 <= 0L) ? 0U : 255U));
-        if (__builtin_expect(lut_en != 0U, 0))
+        c3m1_lut_apply_rgb8_planar(sr_buf, sg_buf, sb_buf, 16UL, lut_st);
+        for (uint8_t dx = 0U; dx < 16U; dx++)
         {
-            c3m1_lut_apply_rgb8(&sr8, &sg8, &sb8, lut_st);
+            int32_t sr = (int32_t)sr_buf[dx];
+            int32_t sg = (int32_t)sg_buf[dx];
+            int32_t sb = (int32_t)sb_buf[dx];
+            dst_y[dx] = (int8_t)(((77L * sr + 150L * sg + 29L * sb + 128L) >> 8) - 128L);
+            cb16[dx]  = (int16_t)(((sb << 7) - 43L * sr - 85L * sg + 128L) >> 8);
+            cr16[dx]  = (int16_t)(((sr << 7) - 107L * sg - 21L * sb + 128L) >> 8);
         }
-        int32_t sr = (int32_t)sr8;
-        int32_t sg = (int32_t)sg8;
-        int32_t sb = (int32_t)sb8;
+    }
+    else
+    {
+        for (uint8_t dx = 0U; dx < 16U; dx++)
+        {
+            int32_t rl   = (int32_t)r_row[dx];
+            int32_t gl   = (int32_t)g_row[dx];
+            int32_t bl   = (int32_t)b_row[dx];
+            int32_t peak = (rl > gl) ? rl : gl;
+            if (bl > peak) peak = bl;
+            if (__builtin_expect(peak > 3072L, 0))
+            {
+                int32_t tr = rl, tg = gl, tb = bl;
+                color_highlight_compress(&tr, &tg, &tb, peak);
+                rl = tr; gl = tg; bl = tb;
+            }
 
-        dst_y[dx] = (int8_t)(((77L * sr + 150L * sg + 29L * sb + 128L) >> 8) - 128L);
-        cb16[dx]  = (int16_t)(((sb << 7) - 43L * sr - 85L * sg + 128L) >> 8);
-        cr16[dx]  = (int16_t)(((sr << 7) - 107L * sg - 21L * sb + 128L) >> 8);
+            int32_t c0 = ((int32_t)m[0] * rl + (int32_t)m[1] * gl + (int32_t)m[2] * bl + 128L) >> 8;
+            int32_t c1 = ((int32_t)m[3] * rl + (int32_t)m[4] * gl + (int32_t)m[5] * bl + 128L) >> 8;
+            int32_t c2 = ((int32_t)m[6] * rl + (int32_t)m[7] * gl + (int32_t)m[8] * bl + 128L) >> 8;
+            int32_t sr = (int32_t)(__builtin_expect((uint32_t)c0 < 4064UL, 1) ? lut[c0] : ((c0 <= 0L) ? 0U : 255U));
+            int32_t sg = (int32_t)(__builtin_expect((uint32_t)c1 < 4064UL, 1) ? lut[c1] : ((c1 <= 0L) ? 0U : 255U));
+            int32_t sb = (int32_t)(__builtin_expect((uint32_t)c2 < 4064UL, 1) ? lut[c2] : ((c2 <= 0L) ? 0U : 255U));
+
+            dst_y[dx] = (int8_t)(((77L * sr + 150L * sg + 29L * sb + 128L) >> 8) - 128L);
+            cb16[dx]  = (int16_t)(((sb << 7) - 43L * sr - 85L * sg + 128L) >> 8);
+            cr16[dx]  = (int16_t)(((sr << 7) - 107L * sg - 21L * sb + 128L) >> 8);
+        }
     }
     for (uint8_t cx = 0U; cx < 8U; cx++)
     {
@@ -3691,17 +3735,26 @@ static void __attribute__((noinline, optimize("O2"))) jpeg_color_row_to_ycc(
     int16_t cr16[16];
     const uint8_t lut_en = s_jpeg_lut_en;
     const uint8_t lut_st = s_jpeg_lut_str;
+    uint8_t sr_buf[16];
+    uint8_t sg_buf[16];
+    uint8_t sb_buf[16];
     for (uint8_t dx = 0U; dx < 16U; dx++)
     {
-        uint8_t sr, sg, sb;
-        color_cam12_to_srgb8_norm(r_row[dx], g_row[dx], b_row[dx], 256U, 256U, 256U, ccm, srgb, &sr, &sg, &sb);
-        if (__builtin_expect(lut_en != 0U, 0))
-        {
-            c3m1_lut_apply_rgb8(&sr, &sg, &sb, lut_st);
-        }
-        int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
-        int32_t cbv = (((int32_t)sb << 7) - 43 * (int32_t)sr -  85 * (int32_t)sg + 128) >> 8;
-        int32_t crv = (((int32_t)sr << 7) - 107 * (int32_t)sg -  21 * (int32_t)sb + 128) >> 8;
+        color_cam12_to_srgb8_norm(r_row[dx], g_row[dx], b_row[dx], 256U, 256U, 256U, ccm, srgb,
+                                  &sr_buf[dx], &sg_buf[dx], &sb_buf[dx]);
+    }
+    if (__builtin_expect(lut_en != 0U, 0))
+    {
+        c3m1_lut_apply_rgb8_planar(sr_buf, sg_buf, sb_buf, 16UL, lut_st);
+    }
+    for (uint8_t dx = 0U; dx < 16U; dx++)
+    {
+        int32_t sr  = (int32_t)sr_buf[dx];
+        int32_t sg  = (int32_t)sg_buf[dx];
+        int32_t sb  = (int32_t)sb_buf[dx];
+        int32_t yv  = (( 77 * sr + 150 * sg +  29 * sb + 128) >> 8) - 128;
+        int32_t cbv = ((sb << 7) - 43 * sr -  85 * sg + 128) >> 8;
+        int32_t crv = ((sr << 7) - 107 * sg -  21 * sb + 128) >> 8;
         dst_y[dx] = (int8_t)yv;
         cb16[dx]  = (int16_t)cbv;
         cr16[dx]  = (int16_t)crv;
@@ -4293,6 +4346,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 const uint32_t vdy2 = (uint32_t)(vdy * vdy);
                 uint32_t vig_gq8 = 256UL;
                 int32_t  cb_even = 0L, cr_even = 0L;
+                uint8_t  row_r[16], row_g[16], row_b[16];
 
                 for (uint8_t dx = 0; dx < 16U; dx++)
                 {
@@ -4462,24 +4516,54 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                     color_cam12_to_srgb8_norm(rl, gl, bl, wbr_n, wbg_n, wbb_n, &ccm, srgb, &sr, &sg, &sb);
                     if (__builtin_expect(s_jpeg_lut_en != 0U, 0))
                     {
-                        c3m1_lut_apply_rgb8(&sr, &sg, &sb, s_jpeg_lut_str);
-                    }
-
-                    int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
-                    int32_t cbv = ((-43 * (int32_t)sr -  85 * (int32_t)sg + 128 * (int32_t)sb + 128) >> 8);
-                    int32_t crv = ((128 * (int32_t)sr - 107 * (int32_t)sg -  21 * (int32_t)sb + 128) >> 8);
-
-                    y_mcu[dy][dx] = (int8_t)yv;
-                    if (even_x)
-                    {
-                        cb_even = cbv;
-                        cr_even = crv;
+                        row_r[dx] = sr;
+                        row_g[dx] = sg;
+                        row_b[dx] = sb;
                     }
                     else
                     {
-                        uint8_t cx = (uint8_t)(dx >> 1);
-                        cb_mcu[dy][cx] = clamp_i8((cb_even + cbv + 1L) >> 1);
-                        cr_mcu[dy][cx] = clamp_i8((cr_even + crv + 1L) >> 1);
+                        int32_t yv  = (( 77 * (int32_t)sr + 150 * (int32_t)sg +  29 * (int32_t)sb + 128) >> 8) - 128;
+                        int32_t cbv = ((-43 * (int32_t)sr -  85 * (int32_t)sg + 128 * (int32_t)sb + 128) >> 8);
+                        int32_t crv = ((128 * (int32_t)sr - 107 * (int32_t)sg -  21 * (int32_t)sb + 128) >> 8);
+
+                        y_mcu[dy][dx] = (int8_t)yv;
+                        if (even_x)
+                        {
+                            cb_even = cbv;
+                            cr_even = crv;
+                        }
+                        else
+                        {
+                            uint8_t cx = (uint8_t)(dx >> 1);
+                            cb_mcu[dy][cx] = clamp_i8((cb_even + cbv + 1L) >> 1);
+                            cr_mcu[dy][cx] = clamp_i8((cr_even + crv + 1L) >> 1);
+                        }
+                    }
+                }
+                if (__builtin_expect(s_jpeg_lut_en != 0U, 0))
+                {
+                    c3m1_lut_apply_rgb8_planar(row_r, row_g, row_b, 16UL, s_jpeg_lut_str);
+                    for (uint8_t dx = 0U; dx < 16U; dx++)
+                    {
+                        int32_t sr  = (int32_t)row_r[dx];
+                        int32_t sg  = (int32_t)row_g[dx];
+                        int32_t sb  = (int32_t)row_b[dx];
+                        int32_t yv  = (( 77 * sr + 150 * sg +  29 * sb + 128) >> 8) - 128;
+                        int32_t cbv = ((-43 * sr -  85 * sg + 128 * sb + 128) >> 8);
+                        int32_t crv = ((128 * sr - 107 * sg -  21 * sb + 128) >> 8);
+
+                        y_mcu[dy][dx] = (int8_t)yv;
+                        if ((dx & 1U) == 0U)
+                        {
+                            cb_even = cbv;
+                            cr_even = crv;
+                        }
+                        else
+                        {
+                            uint8_t cx = (uint8_t)(dx >> 1);
+                            cb_mcu[dy][cx] = clamp_i8((cb_even + cbv + 1L) >> 1);
+                            cr_mcu[dy][cx] = clamp_i8((cr_even + crv + 1L) >> 1);
+                        }
                     }
                 }
             }
@@ -4520,6 +4604,7 @@ uint8_t c3m1_jpeg_encode_bayer_vga(const c3m1_jpeg_ctx_t *ctx,
     {
         return 0U;
     }
+    c3m1_lut_vf3d_invalidate();
     if (ctx->color_mode != 0U)
     {
         return jpeg_encode_bayer_vga_gray(ctx, out_total_bytes);

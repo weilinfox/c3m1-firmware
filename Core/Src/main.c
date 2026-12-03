@@ -115,9 +115,6 @@ static uint16_t g_lut_last_boost_q8    = 0U;
 static uint8_t  g_lut_last_gain_x      = 1U;   /* Active hardware gain_x (1..32) for per-channel 12-bit BlackLevel */
 static uint16_t g_lut_last_aec         = 500U; /* Active fast-shutter AEC lines (1..500) for incomplete-reset LUT */
 static uint16_t g_lut_last_gain_q4     = 16U;  /* Active sensor analog gain in Q4 (16..496) */
-static uint32_t g_lut_last_sd_gen      = 0xFFFFFFFFUL;
-static uint8_t  g_lut_last_sd_str      = 0xFFU;
-static uint8_t  g_lut_last_sd_cm       = 0xFFU;
 static uint16_t g_preview_boost_q8     = 256U; /* 256 = 1.0x digital boost for extreme slow shutters */
 static uint8_t  g_ae_settle_frames     = 0U;   /* Skip 1 frame after SCCB write so new exposure settles */
 static uint8_t  g_pending_ae_apply     = 0U;   /* Applied atomically right after VSYNC (g_vsync_state==1) */
@@ -561,21 +558,10 @@ static void cfg_apply_to_runtime(void)
     if (g_auto_aec > max_aec)      g_auto_aec     = max_aec;
 
     uint16_t wbr = 0U, wbb = 0U;
-    uint8_t  need_vf_lut = 0U;
     if (c3m1_cfg_wb_gains(&g_cfg, &wbr, &wbb))
     {
-        g_wb_r_q8   = wbr;
-        g_wb_b_q8   = wbb;
-        need_vf_lut = 1U;
-    }
-    if (g_lut_last_sd_gen != c3m1_lut_generation() ||
-        g_lut_last_sd_str != g_cfg.lut_strength ||
-        g_lut_last_sd_cm  != g_cfg.color_mode)
-    {
-        need_vf_lut = 1U;
-    }
-    if (need_vf_lut)
-    {
+        g_wb_r_q8 = wbr;
+        g_wb_b_q8 = wbb;
         raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8,
                                  g_lut_last_gain_x, g_lut_last_aec, g_lut_last_gain_q4);
     }
@@ -1249,9 +1235,6 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
         }
     }
 
-    const uint8_t use_sd_lut = (g_cfg.color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active()) ? 1U : 0U;
-    const uint8_t lut_str    = g_cfg.lut_strength;
-
     for (uint16_t i = 0; i < 256U; i++)
     {
         uint16_t v12   = s_inv_gamma_12[i];
@@ -1281,18 +1264,9 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
             }
         }
 
-        uint8_t r8 = linear12_to_srgb8((lin_r * scale_r) >> 8);
-        uint8_t g8 = linear12_to_srgb8((lin_g * scale_g) >> 8);
-        uint8_t b8 = linear12_to_srgb8((lin_b * scale_b) >> 8);
-        if (use_sd_lut)
-        {
-            c3m1_lut_preview_1d_rgb8(r8, lut_str, &r8, NULL, NULL);
-            c3m1_lut_preview_1d_rgb8(g8, lut_str, NULL, &g8, NULL);
-            c3m1_lut_preview_1d_rgb8(b8, lut_str, NULL, NULL, &b8);
-        }
-        s_lut_r6[i] = (uint8_t)(r8 >> 2);
-        s_lut_g6[i] = (uint8_t)(g8 >> 2);
-        s_lut_b6[i] = (uint8_t)(b8 >> 2);
+        s_lut_r6[i] = (uint8_t)(linear12_to_srgb8((lin_r * scale_r) >> 8) >> 2);
+        s_lut_g6[i] = (uint8_t)(linear12_to_srgb8((lin_g * scale_g) >> 8) >> 2);
+        s_lut_b6[i] = (uint8_t)(linear12_to_srgb8((lin_b * scale_b) >> 8) >> 2);
     }
 
     g_lut_last_r_q8     = wb_r_q8;
@@ -1301,9 +1275,6 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
     g_lut_last_gain_x   = gain_x;
     g_lut_last_aec      = aec_fast;
     g_lut_last_gain_q4  = gain_q4;
-    g_lut_last_sd_gen   = c3m1_lut_generation();
-    g_lut_last_sd_str   = lut_str;
-    g_lut_last_sd_cm    = g_cfg.color_mode;
 }
 
 /*
@@ -2008,6 +1979,42 @@ static uint16_t s_vf_vig_dx2[20] = {
        64U,   576U,  1600U,  3136U, 5184U, 7744U, 10816U, 14400U, 18496U, 23104U
 };
 
+/* Active 16x32x16 LE RGB565 live-viewfinder 3D LUT pointer (NULL when OFF or B&W); backed by idle s_bayer_strip tail */
+static const uint16_t *s_vf_lut3d = NULL;
+
+static inline const uint16_t *vf_lut3d_get_active(void)
+{
+    if (g_cfg.color_mode == C3M1_COLOR_COLOR &&
+        g_cfg.lut_vf_mode == C3M1_LUT_VF_ON &&
+        c3m1_lut_is_active())
+    {
+        return c3m1_lut_vf3d_prepare(g_cfg.lut_strength);
+    }
+    return NULL;
+}
+
+/*
+ * Single-LDRH 16(R) x 32(G) x 16(B) LE RGB565 3D LUT lookup with 2x2 Bayer ordered dithering (d4 in 0..3).
+ * Exact 0..63 -> 0..15 / 0..31 range mapping via (c6 - (c6 >> 4/5) + d) >> (2/1): zero overflow, zero USAT.
+ */
+static inline __attribute__((always_inline)) uint32_t vf_lut3d_pack_rgb565(
+    const uint16_t *lut3d, uint32_t r6, uint32_t g6, uint32_t b6, uint32_t d4)
+{
+    uint32_t r4 = (r6 - (r6 >> 4) + d4) >> 2;
+    uint32_t g5 = (g6 - (g6 >> 5) + (d4 >> 1)) >> 1;
+    uint32_t b4 = (b6 - (b6 >> 4) + d4) >> 2;
+    return (uint32_t)lut3d[(r4 << 9) | (g5 << 4) | b4];
+}
+
+static inline __attribute__((always_inline)) uint32_t vf_lut3d_vig_pack_rgb565(
+    const uint16_t *lut3d, uint32_t r6, uint32_t g6, uint32_t b6, int32_t g_q8, uint32_t d4)
+{
+    uint32_t rv = C3M1_USAT_ASR((int32_t)(r6 * (uint32_t)g_q8 + 128UL), 6, 8);
+    uint32_t gv = C3M1_USAT_ASR((int32_t)(g6 * (uint32_t)g_q8 + 128UL), 6, 8);
+    uint32_t bv = C3M1_USAT_ASR((int32_t)(b6 * (uint32_t)g_q8 + 128UL), 6, 8);
+    return vf_lut3d_pack_rgb565(lut3d, rv, gv, bv, d4);
+}
+
 static inline __attribute__((always_inline)) uint32_t vf_bw_pack_rgb565(
     const uint16_t *bwlut, uint8_t is_red, uint32_t r6, uint32_t g6, uint32_t b6)
 {
@@ -2148,9 +2155,10 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
     int32_t       dy  = (int32_t)yp * 2L - s_vf_vig_cy;
     uint32_t      dy2 = (uint32_t)(dy * dy);
     const uint8_t cm  = g_cfg.color_mode;
+    const uint16_t *const lut3d = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
 
 #if defined(__thumb2__)
-    if (__builtin_expect(cm == C3M1_COLOR_COLOR, 1))
+    if (__builtin_expect(cm == C3M1_COLOR_COLOR && lut3d == NULL, 1))
     {
         raw_demosaic_320_to_ring_vig_color(r_row, dst, dy2);
         return;
@@ -2163,6 +2171,49 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
     const uint8_t *const  lut       = s_lut_rgb6[0];
     const uint16_t       *r16       = (const uint16_t *)r_row;
     uint32_t             *dst32     = (uint32_t *)dst;
+
+    if (lut3d != NULL)
+    {
+        const uint32_t d0 = (yp & 1U) ? 3UL : 0UL;
+        const uint32_t d1 = (yp & 1U) ? 1UL : 2UL;
+        for (uint32_t bx = 0U; bx < 20U; bx++)
+        {
+            uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
+            if (idx > 63UL) idx = 63UL;
+            int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
+            uint32_t k    = 8U;
+            #pragma GCC unroll 1
+            do
+            {
+                uint32_t r01 = *r16++;
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_b0 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t r0_6   = lut[r01 & 0xFFU];
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_g0 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+                uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+                uint32_t px0    = vf_lut3d_vig_pack_rgb565(lut3d, r0_6, g0_6, b0_6, g_q8, d0);
+                __asm__ volatile("" : "+r"(px0));
+
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_b1 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t r1_6   = lut[r01 >> 8];
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_g1 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+                uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+                uint32_t px1    = vf_lut3d_vig_pack_rgb565(lut3d, r1_6, g1_6, b1_6, g_q8, d1);
+
+                *dst32++ = px0 | (px1 << 16);
+            } while (--k != 0U);
+        }
+        return;
+    }
 
     if (cm != C3M1_COLOR_COLOR)
     {
@@ -2261,6 +2312,51 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
     int32_t               dy        = (int32_t)yp * 2L - s_vf_vig_cy;
     uint32_t              dy2       = (uint32_t)(dy * dy);
     const uint8_t         cm        = g_cfg.color_mode;
+    const uint16_t *const lut3d     = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+
+    if (lut3d != NULL)
+    {
+        const uint32_t d0 = (yp & 1U) ? 3UL : 0UL;
+        const uint32_t d1 = (yp & 1U) ? 1UL : 2UL;
+        for (uint32_t bx = 0U; bx < 20U; bx++)
+        {
+            uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
+            if (idx > 63UL) idx = 63UL;
+            int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
+            uint32_t k    = 8U;
+            #pragma GCC unroll 1
+            do
+            {
+                uint32_t r01 = *r16++;
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_b0 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t r0_6   = lut[r01 & 0xFFU];
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_g0 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+                uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+                uint32_t px0    = vf_lut3d_vig_pack_rgb565(lut3d, r0_6, g0_6, b0_6, g_q8, d0);
+                __asm__ volatile("" : "+r"(px0), "+r"(g0_6));
+
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_b1 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t r1_6   = lut[r01 >> 8];
+                rclk_port->BRR  = rclk_pin;
+                uint32_t idr_g1 = data_port->IDR;
+                rclk_port->BSRR = rclk_pin;
+                uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+                uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+                uint32_t px1    = vf_lut3d_vig_pack_rgb565(lut3d, r1_6, g1_6, b1_6, g_q8, d1);
+
+                *g16++   = (uint16_t)(g0_6 | (g1_6 << 8));
+                *dst32++ = __REV16(px0 | (px1 << 16));
+            } while (--k != 0U);
+        }
+        return;
+    }
 
     if (cm != C3M1_COLOR_COLOR)
     {
@@ -2349,7 +2445,8 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
 
 /* Demosaic 320 odd-row (B, G1) pairs + R-row into little-endian RGB565 warp ring (zero g_dst, zero REV16) */
 static void __attribute__((optimize("O3"))) raw_demosaic_320_to_ring(const uint8_t *r_row,
-                                                                     uint8_t *dst)
+                                                                     uint8_t *dst,
+                                                                     uint16_t yp)
 {
     GPIO_TypeDef *const   rclk_port = OV7725_RCLK_GPIO_Port;
     const uint32_t        rclk_pin  = OV7725_RCLK_Pin;
@@ -2359,6 +2456,41 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_ring(const uint8
     uint32_t             *dst32     = (uint32_t *)dst;
     uint32_t              n         = 160U;
     const uint8_t         cm        = g_cfg.color_mode;
+    const uint16_t *const lut3d     = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+
+    if (lut3d != NULL)
+    {
+        const uint32_t d0 = (yp & 1U) ? 3UL : 0UL;
+        const uint32_t d1 = (yp & 1U) ? 1UL : 2UL;
+        do
+        {
+            uint32_t r01 = *r16++;
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_b0 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t r0_6   = lut[r01 & 0xFFU];
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_g0 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+            uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+            uint32_t px0    = vf_lut3d_pack_rgb565(lut3d, r0_6, g0_6, b0_6, d0);
+            __asm__ volatile("" : "+r"(px0));
+
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_b1 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t r1_6   = lut[r01 >> 8];
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_g1 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+            uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+            uint32_t px1    = vf_lut3d_pack_rgb565(lut3d, r1_6, g1_6, b1_6, d1);
+            *dst32++        = px0 | (px1 << 16);
+        } while (--n != 0U);
+        return;
+    }
 
     if (cm != C3M1_COLOR_COLOR)
     {
@@ -2434,7 +2566,8 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_ring(const uint8
 /* Demosaic 320 odd-row (B, G1) pairs + R-row into big-endian RGB565 SRAM buffer + G6 row (2x unrolled, single-base LUT, zero spills) */
 static void __attribute__((optimize("O3"))) raw_demosaic_320_to_buf(const uint8_t *r_row,
                                                                     uint8_t *dst,
-                                                                    uint8_t *g_dst)
+                                                                    uint8_t *g_dst,
+                                                                    uint16_t yp)
 {
     GPIO_TypeDef *const   rclk_port = OV7725_RCLK_GPIO_Port;
     const uint32_t        rclk_pin  = OV7725_RCLK_Pin;
@@ -2445,6 +2578,43 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_buf(const uint8_
     uint16_t             *g16       = (uint16_t *)g_dst;
     uint32_t              n         = 160U;
     const uint8_t         cm        = g_cfg.color_mode;
+    const uint16_t *const lut3d     = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+
+    if (lut3d != NULL)
+    {
+        const uint32_t d0 = (yp & 1U) ? 3UL : 0UL;
+        const uint32_t d1 = (yp & 1U) ? 1UL : 2UL;
+        do
+        {
+            uint32_t r01 = *r16++;
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_b0 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t r0_6   = lut[r01 & 0xFFU];
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_g0 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+            uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+            uint32_t px0    = vf_lut3d_pack_rgb565(lut3d, r0_6, g0_6, b0_6, d0);
+            __asm__ volatile("" : "+r"(px0), "+r"(g0_6));
+
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_b1 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t r1_6   = lut[r01 >> 8];
+            rclk_port->BRR  = rclk_pin;
+            uint32_t idr_g1 = data_port->IDR;
+            rclk_port->BSRR = rclk_pin;
+            uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+            uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+            uint32_t px1    = vf_lut3d_pack_rgb565(lut3d, r1_6, g1_6, b1_6, d1);
+
+            *g16++   = (uint16_t)(g0_6 | (g1_6 << 8));
+            *dst32++ = __REV16(px0 | (px1 << 16));
+        } while (--n != 0U);
+        return;
+    }
 
     if (cm != C3M1_COLOR_COLOR)
     {
@@ -2647,9 +2817,10 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
 {
     uint16_t      samp_bg[80];
     const uint8_t cm = g_cfg.color_mode;
+    const uint16_t *const lut3d = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
 
 #if defined(__thumb2__)
-    if (is_le_ring && cm == C3M1_COLOR_COLOR)
+    if (is_le_ring && cm == C3M1_COLOR_COLOR && lut3d == NULL)
     {
         raw_demosaic_320_sampled_ring_color(r_row, dst, samp_bg, vig_yp);
         vf_accumulate_row_stats(r_row, samp_bg, in_center_y, center_weight,
@@ -2690,7 +2861,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
         }
         uint32_t r0123 = *r32++;
 
-        /* Pixel 0 (x = 4*q): demosaic + capture raw (b0, g0) for stats */
+        /* Pixel 0 (x = 4*q, even x, sampled rows always even yp -> d4 = 0) */
         rclk_port->BRR  = rclk_pin;
         uint32_t b0     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
@@ -2701,11 +2872,14 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
         samp_bg[q]      = (uint16_t)(b0 | (g0 << 8));
 
         uint32_t g0_6   = lut[g0 + 256U];
-        uint32_t px0    = (bwlut != NULL)
-                          ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[r0], g0_6, lut[b0 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[r0], (int32_t)g0_6, (int32_t)lut[b0 + 512U], g7, ng3);
+        uint32_t px0    = (lut3d != NULL)
+                          ? ((vig_yp >= 0) ? vf_lut3d_vig_pack_rgb565(lut3d, lut[r0], g0_6, lut[b0 + 512U], g_q8, 0UL)
+                                           : vf_lut3d_pack_rgb565(lut3d, lut[r0], g0_6, lut[b0 + 512U], 0UL))
+                          : ((bwlut != NULL)
+                             ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[r0], g0_6, lut[b0 + 512U], g_q8)
+                             : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[r0], (int32_t)g0_6, (int32_t)lut[b0 + 512U], g7, ng3));
 
-        /* Pixel 1 */
+        /* Pixel 1 (odd x -> d4 = 2) */
         rclk_port->BRR  = rclk_pin;
         uint32_t b1     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
@@ -2713,13 +2887,17 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
         uint32_t g1     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
         uint32_t g1_6   = lut[g1 + 256U];
-        uint32_t px1    = (bwlut != NULL)
-                          ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[(r0123 >> 8) & 0xFFUL], g1_6, lut[b1 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[(r0123 >> 8) & 0xFFUL], (int32_t)g1_6, (int32_t)lut[b1 + 512U], g7, ng3);
+        uint32_t r1_6   = lut[(r0123 >> 8) & 0xFFUL];
+        uint32_t px1    = (lut3d != NULL)
+                          ? ((vig_yp >= 0) ? vf_lut3d_vig_pack_rgb565(lut3d, r1_6, g1_6, lut[b1 + 512U], g_q8, 2UL)
+                                           : vf_lut3d_pack_rgb565(lut3d, r1_6, g1_6, lut[b1 + 512U], 2UL))
+                          : ((bwlut != NULL)
+                             ? vf_bw_vig_pack_rgb565(bwlut, is_red, r1_6, g1_6, lut[b1 + 512U], g_q8)
+                             : vf_chroma_vig_pack_rgb565_pre((int32_t)r1_6, (int32_t)g1_6, (int32_t)lut[b1 + 512U], g7, ng3));
         uint32_t w01    = px0 | (px1 << 16);
         *dst32++        = is_le_ring ? w01 : __REV16(w01);
 
-        /* Pixel 2 */
+        /* Pixel 2 (even x -> d4 = 0) */
         rclk_port->BRR  = rclk_pin;
         uint32_t b2     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
@@ -2727,11 +2905,15 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
         uint32_t g2     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
         uint32_t g2_6   = lut[g2 + 256U];
-        uint32_t px2    = (bwlut != NULL)
-                          ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[(r0123 >> 16) & 0xFFUL], g2_6, lut[b2 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[(r0123 >> 16) & 0xFFUL], (int32_t)g2_6, (int32_t)lut[b2 + 512U], g7, ng3);
+        uint32_t r2_6   = lut[(r0123 >> 16) & 0xFFUL];
+        uint32_t px2    = (lut3d != NULL)
+                          ? ((vig_yp >= 0) ? vf_lut3d_vig_pack_rgb565(lut3d, r2_6, g2_6, lut[b2 + 512U], g_q8, 0UL)
+                                           : vf_lut3d_pack_rgb565(lut3d, r2_6, g2_6, lut[b2 + 512U], 0UL))
+                          : ((bwlut != NULL)
+                             ? vf_bw_vig_pack_rgb565(bwlut, is_red, r2_6, g2_6, lut[b2 + 512U], g_q8)
+                             : vf_chroma_vig_pack_rgb565_pre((int32_t)r2_6, (int32_t)g2_6, (int32_t)lut[b2 + 512U], g7, ng3));
 
-        /* Pixel 3 */
+        /* Pixel 3 (odd x -> d4 = 2) */
         rclk_port->BRR  = rclk_pin;
         uint32_t b3     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
@@ -2739,9 +2921,13 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
         uint32_t g3     = (data_port->IDR >> 1) & 0xFFUL;
         rclk_port->BSRR = rclk_pin;
         uint32_t g3_6   = lut[g3 + 256U];
-        uint32_t px3    = (bwlut != NULL)
-                          ? vf_bw_vig_pack_rgb565(bwlut, is_red, lut[r0123 >> 24], g3_6, lut[b3 + 512U], g_q8)
-                          : vf_chroma_vig_pack_rgb565_pre((int32_t)lut[r0123 >> 24], (int32_t)g3_6, (int32_t)lut[b3 + 512U], g7, ng3);
+        uint32_t r3_6   = lut[r0123 >> 24];
+        uint32_t px3    = (lut3d != NULL)
+                          ? ((vig_yp >= 0) ? vf_lut3d_vig_pack_rgb565(lut3d, r3_6, g3_6, lut[b3 + 512U], g_q8, 2UL)
+                                           : vf_lut3d_pack_rgb565(lut3d, r3_6, g3_6, lut[b3 + 512U], 2UL))
+                          : ((bwlut != NULL)
+                             ? vf_bw_vig_pack_rgb565(bwlut, is_red, r3_6, g3_6, lut[b3 + 512U], g_q8)
+                             : vf_chroma_vig_pack_rgb565_pre((int32_t)r3_6, (int32_t)g3_6, (int32_t)lut[b3 + 512U], g7, ng3));
         uint32_t w23    = px2 | (px3 << 16);
         *dst32++        = is_le_ring ? w23 : __REV16(w23);
 
@@ -2758,7 +2944,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
 
 /* 2x unrolled 1:1 GRBG demosaic using 16-bit pair reads and zero register spills on Cortex-M3 */
 static void __attribute__((optimize("O3"), noinline)) raw_demosaic_1x1_to_buf(
-    const uint8_t *even_row, const uint8_t *odd_row, uint8_t *dst, uint8_t *g_dst)
+    const uint8_t *even_row, const uint8_t *odd_row, uint8_t *dst, uint8_t *g_dst, uint16_t y)
 {
     const uint8_t  *const lut   = s_lut_rgb6[0];
     const uint16_t       *ev16  = (const uint16_t *)even_row;
@@ -2771,6 +2957,32 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_1x1_to_buf(
     uint32_t b0_6  = lut[(o_cur & 0xFFU) | 0x200U];
     uint32_t n     = 160U; /* 160 x 2 = 320 pixels */
     const uint8_t cm = g_cfg.color_mode;
+    const uint16_t *const lut3d = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+
+    if (lut3d != NULL)
+    {
+        const uint32_t d0 = (y & 1U) ? 3UL : 0UL;
+        const uint32_t d1 = (y & 1U) ? 1UL : 2UL;
+        do
+        {
+            uint32_t r0_6 = lut[e_cur >> 8];
+            uint32_t g1   = o_cur >> 8;
+            uint32_t gm0  = lut[(((e_cur & 0xFFU) + g1) >> 1) | 0x100U];
+            uint32_t px0  = vf_lut3d_pack_rgb565(lut3d, r0_6, gm0, b0_6, d0);
+            __asm__ volatile("" : "+r"(px0), "+r"(gm0));
+
+            e_cur         = *ev16++;
+            o_cur         = *od16++;
+            uint32_t b1_6 = lut[(o_cur & 0xFFU) | 0x200U];
+            uint32_t gm1  = lut[(((e_cur & 0xFFU) + g1) >> 1) | 0x100U];
+            uint32_t px1  = vf_lut3d_pack_rgb565(lut3d, r0_6, gm1, b1_6, d1);
+
+            *g16++   = (uint16_t)(gm0 | (gm1 << 8));
+            *dst32++ = __REV16(px0 | (px1 << 16));
+            b0_6     = b1_6;
+        } while (--n != 0U);
+        return;
+    }
 
     if (cm != C3M1_COLOR_COLOR)
     {
@@ -3803,7 +4015,7 @@ static void __attribute__((optimize("O2"))) vf_prefetch_src_pairs(
         }
         else
         {
-            raw_demosaic_320_to_ring(s_raw_row_buf, dst_src);
+            raw_demosaic_320_to_ring(s_raw_row_buf, dst_src, s);
         }
         fifo_skip_4();
         if (s + 1U < pair_cnt)
@@ -3962,7 +4174,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
                 }
                 else
                 {
-                    raw_demosaic_320_to_buf(s_raw_row_buf, next_clean, peak_g[g_next]);
+                    raw_demosaic_320_to_buf(s_raw_row_buf, next_clean, peak_g[g_next], nyp);
                 }
                 fifo_skip_4();
             }
@@ -4139,7 +4351,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
             }
             else
             {
-                raw_demosaic_320_to_buf(s_raw_row_buf, cur_line, cur_g);
+                raw_demosaic_320_to_buf(s_raw_row_buf, cur_line, cur_g, yp);
             }
             fifo_skip_4();
             if (hist_en && (yp & 7U) == 0U)
@@ -4371,7 +4583,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
 
         uint8_t *cur_g  = s_peak_g[y & 1U];
         uint8_t *prev_g = s_peak_g[(y ^ 1U) & 1U];
-        raw_demosaic_1x1_to_buf(even_row, odd_row, cur_line, cur_g);
+        raw_demosaic_1x1_to_buf(even_row, odd_row, cur_line, cur_g, y);
         if (hist_en && (y & 7U) == 0U)
         {
             vf_hist_sample_row(cur_line, s_hist_bins, &ctx->hist_clip, &ctx->hist_samples);
@@ -4478,6 +4690,8 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
         }
     }
 
+    s_vf_lut3d = vf_lut3d_get_active();
+
     fifo_prepare_read();
 
     uint8_t completed = 1U;
@@ -4503,7 +4717,7 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
         }
 
         uint32_t scratch_sz = 0UL;
-        uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
+        uint8_t *scratch    = c3m1_jpeg_get_vf_scratch_buf(&scratch_sz);
         c3m1_lens_warp_t vf_warp;
         uint8_t *vf_ring    = NULL;
         const uint16_t *vf_ring_rows[16];
@@ -7067,6 +7281,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
 
     osd_rebuild_bar_buf(status_label, status_color);
     raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, 256U, cap_gx, cap_aec, cap_gq4);
+    s_vf_lut3d = vf_lut3d_get_active();
 
     const uint16_t pair_cnt = VIEWFINDER_HEIGHT / 2U; /* 120 full pairs = full 320x240 */
     const int8_t   vf_dist  = g_cfg.lens_dist_incam ? g_cfg.lens_distort : 0;
@@ -7078,7 +7293,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
     }
 
     uint32_t scratch_sz = 0UL;
-    uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
+    uint8_t *scratch    = c3m1_jpeg_get_vf_scratch_buf(&scratch_sz);
     c3m1_lens_warp_t vf_warp;
     uint8_t *vf_ring    = NULL;
     const uint16_t *vf_ring_rows[16];
@@ -7115,7 +7330,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                 fifo_read_r_320(s_raw_row_buf);
                 fifo_skip_4();
                 if (vf_vig > 0U) raw_demosaic_320_to_ring_vig(s_raw_row_buf, dst_src, next_src_yp);
-                else             raw_demosaic_320_to_ring(s_raw_row_buf, dst_src);
+                else             raw_demosaic_320_to_ring(s_raw_row_buf, dst_src, next_src_yp);
                 fifo_skip_4();
                 if (next_src_yp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
                 next_src_yp++;
@@ -7127,7 +7342,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
             fifo_read_r_320(s_raw_row_buf);
             fifo_skip_4();
             if (vf_vig > 0U) raw_demosaic_320_to_buf_vig(s_raw_row_buf, aa_clean[0], s_peak_g[0], 0U);
-            else             raw_demosaic_320_to_buf(s_raw_row_buf, aa_clean[0], s_peak_g[0]);
+            else             raw_demosaic_320_to_buf(s_raw_row_buf, aa_clean[0], s_peak_g[0], 0U);
             fifo_skip_4();
             fifo_skip_bytes(2UL * 644UL);
         }
@@ -7151,7 +7366,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                         fifo_read_r_320(s_raw_row_buf);
                         fifo_skip_4();
                         if (vf_vig > 0U) raw_demosaic_320_to_ring_vig(s_raw_row_buf, dst_src, next_src_yp);
-                        else             raw_demosaic_320_to_ring(s_raw_row_buf, dst_src);
+                        else             raw_demosaic_320_to_ring(s_raw_row_buf, dst_src, next_src_yp);
                         fifo_skip_4();
                         if (next_src_yp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
                         next_src_yp++;
@@ -7163,7 +7378,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                     fifo_read_r_320(s_raw_row_buf);
                     fifo_skip_4();
                     if (vf_vig > 0U) raw_demosaic_320_to_buf_vig(s_raw_row_buf, next_clean, s_peak_g[0], nyp);
-                    else             raw_demosaic_320_to_buf(s_raw_row_buf, next_clean, s_peak_g[0]);
+                    else             raw_demosaic_320_to_buf(s_raw_row_buf, next_clean, s_peak_g[0], nyp);
                     fifo_skip_4();
                     if (nyp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
                 }
@@ -7204,7 +7419,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                     fifo_read_r_320(s_raw_row_buf);
                     fifo_skip_4();
                     if (vf_vig > 0U) raw_demosaic_320_to_ring_vig(s_raw_row_buf, dst_src, next_src_yp);
-                    else             raw_demosaic_320_to_ring(s_raw_row_buf, dst_src);
+                    else             raw_demosaic_320_to_ring(s_raw_row_buf, dst_src, next_src_yp);
                     fifo_skip_4();
                     if (next_src_yp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
                     next_src_yp++;
@@ -7216,7 +7431,7 @@ static void __attribute__((noinline, optimize("O2"))) camera_show_latched_previe
                 fifo_read_r_320(s_raw_row_buf);
                 fifo_skip_4();
                 if (vf_vig > 0U) raw_demosaic_320_to_buf_vig(s_raw_row_buf, cur_line, s_peak_g[0], yp);
-                else             raw_demosaic_320_to_buf(s_raw_row_buf, cur_line, s_peak_g[0]);
+                else             raw_demosaic_320_to_buf(s_raw_row_buf, cur_line, s_peak_g[0], yp);
                 fifo_skip_4();
                 if (yp + 1U < pair_cnt) fifo_skip_bytes(2UL * 644UL);
             }

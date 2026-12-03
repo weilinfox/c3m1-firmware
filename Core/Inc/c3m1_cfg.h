@@ -20,6 +20,9 @@
 #define C3M1_LUT_STRENGTH_50    2U  /* 50% */
 #define C3M1_LUT_STRENGTH_25    3U  /* 25% */
 #define C3M1_LUT_STRENGTH_COUNT 4U
+#define C3M1_LUT_VF_ON          0U  /* Live viewfinder 3D LUT monitoring ON (default, matches v24 0-init) */
+#define C3M1_LUT_VF_OFF         1U  /* Live viewfinder 3D LUT monitoring OFF (clean VF; LUT still baked into JPEG/thumb) */
+#define C3M1_LUT_VF_COUNT       2U
 #define C3M1_LUT_FILE_MAX       16U /* 15 ASCII chars + NUL (filename inside 0:/LUTS/) */
 
 /* UI language enum */
@@ -175,7 +178,8 @@ typedef struct
     uint8_t  mode_ev_comp[C3M1_EXP_MODE_COUNT]; /* Per-mode remembered EV COMP (P/A/S/M), synced with ev_comp */
     uint8_t  language;          /* 0:EN (def), 1:ZH_CN, 2:ZH_HK, 3:JA */
     uint8_t  lut_strength;      /* 0:100% (def), 1:75%, 2:50%, 3:25% */
-    uint8_t  reserved_v24[2];   /* Zero-initialized padding */
+    uint8_t  lut_vf_mode;       /* 0:ON (def, 16x32x16 3D live monitor), 1:OFF (clean VF preview) */
+    uint8_t  reserved_v24;      /* Zero-initialized padding */
     char     lut_file[C3M1_LUT_FILE_MAX]; /* Active SD LUT filename in 0:/LUTS/ ("" = OFF) */
 
     uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 76 bytes */

@@ -263,8 +263,16 @@ uint8_t c3m1_jpeg_encode_bayer_vga(const c3m1_jpeg_ctx_t *ctx, uint32_t *out_tot
 
 /**
  * @brief  Borrow the 31.4 KB 4-byte-aligned Bayer ring buffer when JPEG capture is idle
- *         (reused by Playback, DNG warped thumbnail, and 1X warped live viewfinder).
+ *         (reused by Playback, DNG warped thumbnail, config I/O, and SD LUT I/O).
+ *         Automatically invalidates any cached viewfinder 3D LUT stored in the tail of s_bayer_strip.
  */
 uint8_t *c3m1_jpeg_get_scratch_buf(uint32_t *size_out);
+
+/**
+ * @brief  Borrow s_bayer_strip exclusively for live-viewfinder rendering (vf_ring + aa_clean + peak_g
+ *         in [0 .. C3M1_VF_LUT3D_OFFSET), 16x32x16 3D LUT cache in [C3M1_VF_LUT3D_OFFSET .. +16384)).
+ *         Does NOT invalidate the viewfinder 3D LUT cache.
+ */
+uint8_t *c3m1_jpeg_get_vf_scratch_buf(uint32_t *size_out);
 
 #endif /* C3M1_JPEG_H_ */

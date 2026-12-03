@@ -18,8 +18,10 @@ typedef struct
     uint8_t  lut[C3M1_LUT_DATA_BYTES]; /* 2187 B: ((b * 9 + g) * 9 + r) * 3, RGB8 */
     uint8_t  loaded;
     uint8_t  flags;
-    uint8_t  pad[2];
+    uint8_t  vf3d_valid;               /* 1 if 16x32x16 LE RGB565 table in s_bayer_strip tail is valid */
+    uint8_t  vf3d_str;                 /* Strength index baked into cached 16x32x16 VF table */
     uint32_t gen;                      /* Increments on every load/unload for VF LUT cache invalidation */
+    uint32_t vf3d_gen;                 /* s_lut.gen baked into cached 16x32x16 VF table */
     char     name[C3M1_LUT_NAME_MAX];  /* Display name from header (or filename stem fallback) */
     char     file[C3M1_LUT_NAME_MAX];  /* Active filename inside 0:/LUTS/ */
 } c3m1_lut_state_t;
@@ -98,6 +100,7 @@ static void lut_sanitize_display_name(char dst[C3M1_LUT_NAME_MAX], const char *h
 
 void c3m1_lut_unload(void)
 {
+    s_lut.vf3d_valid = 0U;
     if (s_lut.loaded || s_lut.file[0] != '\0')
     {
         s_lut.loaded  = 0U;
@@ -106,6 +109,11 @@ void c3m1_lut_unload(void)
         s_lut.file[0] = '\0';
         s_lut.gen++;
     }
+}
+
+void c3m1_lut_vf3d_invalidate(void)
+{
+    s_lut.vf3d_valid = 0U;
 }
 
 uint8_t c3m1_lut_load_file(const char *filename)
@@ -280,11 +288,77 @@ uint8_t c3m1_lut_scan_dir(char out_files[][C3M1_LUT_NAME_MAX], uint8_t max_count
     return count;
 }
 
-static inline uint8_t clamp_u8_i32(int32_t v)
+/*
+ * 256-entry Flash fraction LUT (0..256) matching exact 0->(0,0), 255->(7,256) grid mapping:
+ *   t = (v << 3) + ((v + 16) >> 5), cell = v >> 5 (0..7 for all v in 0..255), frac = t - (cell << 8).
+ */
+static const uint16_t k_lut_frac[256] = {
+      0U,   8U,  16U,  24U,  32U,  40U,  48U,  56U,  64U,  72U,  80U,  88U,  96U, 104U, 112U, 120U,
+    129U, 137U, 145U, 153U, 161U, 169U, 177U, 185U, 193U, 201U, 209U, 217U, 225U, 233U, 241U, 249U,
+      1U,   9U,  17U,  25U,  33U,  41U,  49U,  57U,  65U,  73U,  81U,  89U,  97U, 105U, 113U, 121U,
+    130U, 138U, 146U, 154U, 162U, 170U, 178U, 186U, 194U, 202U, 210U, 218U, 226U, 234U, 242U, 250U,
+      2U,  10U,  18U,  26U,  34U,  42U,  50U,  58U,  66U,  74U,  82U,  90U,  98U, 106U, 114U, 122U,
+    131U, 139U, 147U, 155U, 163U, 171U, 179U, 187U, 195U, 203U, 211U, 219U, 227U, 235U, 243U, 251U,
+      3U,  11U,  19U,  27U,  35U,  43U,  51U,  59U,  67U,  75U,  83U,  91U,  99U, 107U, 115U, 123U,
+    132U, 140U, 148U, 156U, 164U, 172U, 180U, 188U, 196U, 204U, 212U, 220U, 228U, 236U, 244U, 252U,
+      4U,  12U,  20U,  28U,  36U,  44U,  52U,  60U,  68U,  76U,  84U,  92U, 100U, 108U, 116U, 124U,
+    133U, 141U, 149U, 157U, 165U, 173U, 181U, 189U, 197U, 205U, 213U, 221U, 229U, 237U, 245U, 253U,
+      5U,  13U,  21U,  29U,  37U,  45U,  53U,  61U,  69U,  77U,  85U,  93U, 101U, 109U, 117U, 125U,
+    134U, 142U, 150U, 158U, 166U, 174U, 182U, 190U, 198U, 206U, 214U, 222U, 230U, 238U, 246U, 254U,
+      6U,  14U,  22U,  30U,  38U,  46U,  54U,  62U,  70U,  78U,  86U,  94U, 102U, 110U, 118U, 126U,
+    135U, 143U, 151U, 159U, 167U, 175U, 183U, 191U, 199U, 207U, 215U, 223U, 231U, 239U, 247U, 255U,
+      7U,  15U,  23U,  31U,  39U,  47U,  55U,  63U,  71U,  79U,  87U,  95U, 103U, 111U, 119U, 127U,
+    136U, 144U, 152U, 160U, 168U, 176U, 184U, 192U, 200U, 208U, 216U, 224U, 232U, 240U, 248U, 256U,
+};
+
+/*
+ * Differential Sakamoto 9x9x9 tetrahedral 3D LUT core (9 MULs/px, zero clamp, shift-only cell indexing).
+ * Strides in bytes (R fastest): dR = 3, dG = 27 (9*3), dB = 243 (81*3), c111 = c000 + 273.
+ * Bit-exact to convex sum (w0*c000 + wa*va + wb*vb + w1*c111 + 128) >> 8 on ARM two's-complement ASR #8.
+ */
+static inline __attribute__((always_inline)) void lut_eval_core(
+    const uint8_t *const lut, uint32_t rv, uint32_t gv, uint32_t bv,
+    uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
-    if (v <= 0L)   return 0U;
-    if (v >= 255L) return 255U;
-    return (uint8_t)v;
+    uint32_t idx = (((bv >> 5) * 9UL + (gv >> 5)) * 9UL + (rv >> 5)) * 3UL;
+    const uint8_t *const c000 = lut + idx;
+    const uint8_t *const c111 = c000 + 273U;
+
+    int32_t dr = (int32_t)k_lut_frac[rv];
+    int32_t dg = (int32_t)k_lut_frac[gv];
+    int32_t db = (int32_t)k_lut_frac[bv];
+
+    const uint8_t *va;
+    const uint8_t *vb;
+    int32_t d_hi, d_mid, d_lo;
+
+    if (dr >= dg)
+    {
+        if (dg >= db)      { va = c000 + 3U;   vb = c000 + 30U;  d_hi = dr; d_mid = dg; d_lo = db; }
+        else if (dr >= db) { va = c000 + 3U;   vb = c000 + 246U; d_hi = dr; d_mid = db; d_lo = dg; }
+        else               { va = c000 + 243U; vb = c000 + 246U; d_hi = db; d_mid = dr; d_lo = dg; }
+    }
+    else
+    {
+        if (db >= dg)      { va = c000 + 243U; vb = c000 + 270U; d_hi = db; d_mid = dg; d_lo = dr; }
+        else if (db >= dr) { va = c000 + 27U;  vb = c000 + 270U; d_hi = dg; d_mid = db; d_lo = dr; }
+        else               { va = c000 + 27U;  vb = c000 + 30U;  d_hi = dg; d_mid = dr; d_lo = db; }
+    }
+
+    int32_t c0 = (int32_t)c000[0];
+    int32_t a0 = (int32_t)va[0];
+    int32_t b0 = (int32_t)vb[0];
+    *out_r = (uint8_t)(c0 + ((d_hi * (a0 - c0) + d_mid * (b0 - a0) + d_lo * ((int32_t)c111[0] - b0) + 128L) >> 8));
+
+    int32_t c1 = (int32_t)c000[1];
+    int32_t a1 = (int32_t)va[1];
+    int32_t b1 = (int32_t)vb[1];
+    *out_g = (uint8_t)(c1 + ((d_hi * (a1 - c1) + d_mid * (b1 - a1) + d_lo * ((int32_t)c111[1] - b1) + 128L) >> 8));
+
+    int32_t c2 = (int32_t)c000[2];
+    int32_t a2 = (int32_t)va[2];
+    int32_t b2 = (int32_t)vb[2];
+    *out_b = (uint8_t)(c2 + ((d_hi * (a2 - c2) + d_mid * (b2 - a2) + d_lo * ((int32_t)c111[2] - b2) + 128L) >> 8));
 }
 
 static inline void lut_blend_strength(uint8_t *r, uint8_t *g, uint8_t *b,
@@ -317,11 +391,7 @@ static inline void lut_blend_strength(uint8_t *r, uint8_t *g, uint8_t *b,
     }
 }
 
-/*
- * Pure-integer 9x9x9 tetrahedral 3D LUT interpolation (Sakamoto 6-tetrahedra decomposition).
- * Strides in bytes (R fastest): dR = 3, dG = 27 (9*3), dB = 243 (81*3).
- */
-void __attribute__((optimize("O2"))) c3m1_lut_apply_rgb8(
+void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8(
     uint8_t *r, uint8_t *g, uint8_t *b, uint8_t strength_idx)
 {
     if (!s_lut.loaded)
@@ -329,104 +399,147 @@ void __attribute__((optimize("O2"))) c3m1_lut_apply_rgb8(
         return;
     }
 
-    uint32_t rv = (uint32_t)(*r);
-    uint32_t gv = (uint32_t)(*g);
-    uint32_t bv = (uint32_t)(*b);
-
-    /* Exact endpoint mapping: 0 -> (0, 0), 255 -> (7, 256), zero division */
-    uint32_t tr = (rv << 3) + ((rv + 16UL) >> 5);
-    uint32_t tg = (gv << 3) + ((gv + 16UL) >> 5);
-    uint32_t tb = (bv << 3) + ((bv + 16UL) >> 5);
-
-    uint32_t ir = (tr >= 2048UL) ? 7UL : (tr >> 8);
-    uint32_t ig = (tg >= 2048UL) ? 7UL : (tg >> 8);
-    uint32_t ib = (tb >= 2048UL) ? 7UL : (tb >> 8);
-
-    int32_t dr = (int32_t)(tr - (ir << 8)); /* 0..256 */
-    int32_t dg = (int32_t)(tg - (ig << 8)); /* 0..256 */
-    int32_t db = (int32_t)(tb - (ib << 8)); /* 0..256 */
-
-    const uint8_t *const c000 = &s_lut.lut[((ib * 9UL + ig) * 9UL + ir) * 3UL];
-    const uint8_t *const c111 = c000 + 273U; /* +243 (dB) + 27 (dG) + 3 (dR) */
-    const uint8_t *va;
-    const uint8_t *vb;
-    int32_t w0, wa, wb, w1;
-
-    if (dr >= dg)
+    uint8_t lr, lg, lb;
+    lut_eval_core(s_lut.lut, (uint32_t)(*r), (uint32_t)(*g), (uint32_t)(*b), &lr, &lg, &lb);
+    if (strength_idx == 0U)
     {
-        if (dg >= db)
+        *r = lr;
+        *g = lg;
+        *b = lb;
+    }
+    else
+    {
+        lut_blend_strength(r, g, b, lr, lg, lb, strength_idx);
+    }
+}
+
+void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8_planar(
+    uint8_t *r, uint8_t *g, uint8_t *b, uint32_t count, uint8_t strength_idx)
+{
+    if (!s_lut.loaded || count == 0UL)
+    {
+        return;
+    }
+
+    const uint8_t *const lut = s_lut.lut;
+    if (strength_idx == 0U)
+    {
+        for (uint32_t i = 0UL; i < count; i++)
         {
-            /* dr >= dg >= db: c000, c100, c110, c111 */
-            va = c000 + 3U;
-            vb = c000 + 30U;
-            w0 = 256L - dr; wa = dr - dg; wb = dg - db; w1 = db;
+            uint8_t lr, lg, lb;
+            lut_eval_core(lut, (uint32_t)r[i], (uint32_t)g[i], (uint32_t)b[i], &lr, &lg, &lb);
+            r[i] = lr;
+            g[i] = lg;
+            b[i] = lb;
         }
-        else if (dr >= db)
+    }
+    else if (strength_idx == 1U)
+    {
+        for (uint32_t i = 0UL; i < count; i++)
         {
-            /* dr >= db > dg: c000, c100, c101, c111 */
-            va = c000 + 3U;
-            vb = c000 + 246U;
-            w0 = 256L - dr; wa = dr - db; wb = db - dg; w1 = dg;
+            uint32_t rv = r[i], gv = g[i], bv = b[i];
+            uint8_t lr, lg, lb;
+            lut_eval_core(lut, rv, gv, bv, &lr, &lg, &lb);
+            r[i] = (uint8_t)((rv + (uint32_t)lr * 3UL + 2UL) >> 2);
+            g[i] = (uint8_t)((gv + (uint32_t)lg * 3UL + 2UL) >> 2);
+            b[i] = (uint8_t)((bv + (uint32_t)lb * 3UL + 2UL) >> 2);
         }
-        else
+    }
+    else if (strength_idx == 2U)
+    {
+        for (uint32_t i = 0UL; i < count; i++)
         {
-            /* db > dr >= dg: c000, c001, c101, c111 */
-            va = c000 + 243U;
-            vb = c000 + 246U;
-            w0 = 256L - db; wa = db - dr; wb = dr - dg; w1 = dg;
+            uint32_t rv = r[i], gv = g[i], bv = b[i];
+            uint8_t lr, lg, lb;
+            lut_eval_core(lut, rv, gv, bv, &lr, &lg, &lb);
+            r[i] = (uint8_t)((rv + (uint32_t)lr + 1UL) >> 1);
+            g[i] = (uint8_t)((gv + (uint32_t)lg + 1UL) >> 1);
+            b[i] = (uint8_t)((bv + (uint32_t)lb + 1UL) >> 1);
         }
     }
     else
     {
-        if (db >= dg)
+        for (uint32_t i = 0UL; i < count; i++)
         {
-            /* db >= dg > dr: c000, c001, c011, c111 */
-            va = c000 + 243U;
-            vb = c000 + 270U;
-            w0 = 256L - db; wa = db - dg; wb = dg - dr; w1 = dr;
-        }
-        else if (db >= dr)
-        {
-            /* dg > db >= dr: c000, c010, c011, c111 */
-            va = c000 + 27U;
-            vb = c000 + 270U;
-            w0 = 256L - dg; wa = dg - db; wb = db - dr; w1 = dr;
-        }
-        else
-        {
-            /* dg > dr > db: c000, c010, c110, c111 */
-            va = c000 + 27U;
-            vb = c000 + 30U;
-            w0 = 256L - dg; wa = dg - dr; wb = dr - db; w1 = db;
+            uint32_t rv = r[i], gv = g[i], bv = b[i];
+            uint8_t lr, lg, lb;
+            lut_eval_core(lut, rv, gv, bv, &lr, &lg, &lb);
+            r[i] = (uint8_t)((rv * 3UL + (uint32_t)lr + 2UL) >> 2);
+            g[i] = (uint8_t)((gv * 3UL + (uint32_t)lg + 2UL) >> 2);
+            b[i] = (uint8_t)((bv * 3UL + (uint32_t)lb + 2UL) >> 2);
         }
     }
-
-    uint8_t lr = clamp_u8_i32((w0 * (int32_t)c000[0] + wa * (int32_t)va[0] + wb * (int32_t)vb[0] + w1 * (int32_t)c111[0] + 128L) >> 8);
-    uint8_t lg = clamp_u8_i32((w0 * (int32_t)c000[1] + wa * (int32_t)va[1] + wb * (int32_t)vb[1] + w1 * (int32_t)c111[1] + 128L) >> 8);
-    uint8_t lb = clamp_u8_i32((w0 * (int32_t)c000[2] + wa * (int32_t)va[2] + wb * (int32_t)vb[2] + w1 * (int32_t)c111[2] + 128L) >> 8);
-
-    lut_blend_strength(r, g, b, lr, lg, lb, strength_idx);
 }
 
-void c3m1_lut_preview_1d_rgb8(uint8_t v, uint8_t strength_idx,
-                              uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
+const uint16_t * __attribute__((optimize("O3"))) c3m1_lut_vf3d_prepare(uint8_t strength_idx)
 {
-    uint8_t r = v, g = v, b = v;
-    if (s_lut.loaded)
+    if (!s_lut.loaded)
     {
-        /* Neutral diagonal (v,v,v) interpolates straight between c(i,i,i) and c(i+1,i+1,i+1) */
-        uint32_t tv = ((uint32_t)v << 3) + (((uint32_t)v + 16UL) >> 5);
-        uint32_t iv = (tv >= 2048UL) ? 7UL : (tv >> 8);
-        int32_t  f  = (int32_t)(tv - (iv << 8));
-        int32_t  w0 = 256L - f;
-        const uint8_t *c0 = &s_lut.lut[iv * 273UL];
-        const uint8_t *c1 = c0 + 273U;
-        uint8_t lr = clamp_u8_i32((w0 * (int32_t)c0[0] + f * (int32_t)c1[0] + 128L) >> 8);
-        uint8_t lg = clamp_u8_i32((w0 * (int32_t)c0[1] + f * (int32_t)c1[1] + 128L) >> 8);
-        uint8_t lb = clamp_u8_i32((w0 * (int32_t)c0[2] + f * (int32_t)c1[2] + 128L) >> 8);
-        lut_blend_strength(&r, &g, &b, lr, lg, lb, strength_idx);
+        return NULL;
     }
-    if (out_r != NULL) *out_r = r;
-    if (out_g != NULL) *out_g = g;
-    if (out_b != NULL) *out_b = b;
+
+    uint32_t scratch_sz = 0UL;
+    uint8_t *scratch    = c3m1_jpeg_get_vf_scratch_buf(&scratch_sz);
+    if (scratch == NULL || scratch_sz < (C3M1_VF_LUT3D_OFFSET + C3M1_VF_LUT3D_BYTES))
+    {
+        return NULL;
+    }
+
+    uint16_t *const tbl = (uint16_t *)(void *)(scratch + C3M1_VF_LUT3D_OFFSET);
+    if (s_lut.vf3d_valid && s_lut.vf3d_gen == s_lut.gen && s_lut.vf3d_str == strength_idx)
+    {
+        return tbl;
+    }
+
+    const uint8_t *const lut = s_lut.lut;
+    uint16_t *dst = tbl;
+
+    /* Pre-bake 16(R) x 32(G) x 16(B) LE RGB565: 1.75x VF chroma boost -> 9x9x9 tetrahedral LUT -> strength */
+    for (uint32_t r4 = 0UL; r4 < 16UL; r4++)
+    {
+        int32_t r8 = (int32_t)(r4 * 17UL); /* Exact 0..255 */
+        for (uint32_t g5 = 0UL; g5 < 32UL; g5++)
+        {
+            int32_t g8 = (int32_t)((g5 * 255UL + 15UL) / 31UL);
+            for (uint32_t b4 = 0UL; b4 < 16UL; b4++)
+            {
+                int32_t b8 = (int32_t)(b4 * 17UL);
+
+                /* Match normal COLOR viewfinder 1.75x chroma expansion before LUT (approximates JPEG 3x3 CCM) */
+                int32_t y  = (r8 + (g8 << 1) + b8 + 2L) >> 2;
+                int32_t y3 = y + (y << 1);
+                int32_t cr = ((r8 << 3) - r8 - y3 + 2L) >> 2;
+                int32_t cg = ((g8 << 3) - g8 - y3 + 2L) >> 2;
+                int32_t cb = ((b8 << 3) - b8 - y3 + 2L) >> 2;
+
+                uint8_t sr = (cr <= 0L) ? 0U : ((cr >= 255L) ? 255U : (uint8_t)cr);
+                uint8_t sg = (cg <= 0L) ? 0U : ((cg >= 255L) ? 255U : (uint8_t)cg);
+                uint8_t sb = (cb <= 0L) ? 0U : ((cb >= 255L) ? 255U : (uint8_t)cb);
+
+                uint8_t lr, lg, lb;
+                lut_eval_core(lut, sr, sg, sb, &lr, &lg, &lb);
+                if (strength_idx == 0U)
+                {
+                    sr = lr;
+                    sg = lg;
+                    sb = lb;
+                }
+                else
+                {
+                    lut_blend_strength(&sr, &sg, &sb, lr, lg, lb, strength_idx);
+                }
+
+                /* Exact shift-only RGB8 -> LE RGB565 rounding (bit-exact to round(v*31/255) & round(v*63/255)) */
+                uint32_t r5 = ((uint32_t)sr * 249UL + 1014UL) >> 11;
+                uint32_t g6 = ((uint32_t)sg * 253UL +  505UL) >> 10;
+                uint32_t b5 = ((uint32_t)sb * 249UL + 1014UL) >> 11;
+                *dst++ = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
+            }
+        }
+    }
+
+    s_lut.vf3d_gen   = s_lut.gen;
+    s_lut.vf3d_str   = strength_idx;
+    s_lut.vf3d_valid = 1U;
+    return tbl;
 }
