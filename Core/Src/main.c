@@ -2019,13 +2019,22 @@ static inline __attribute__((always_inline)) uint32_t vf_lut3d_pack_rgb565(
     return (uint32_t)lut3d[(r4 << 9) | (g5 << 4) | b4];
 }
 
+static inline __attribute__((always_inline)) uint32_t vf_lut3d_vig_pack_rgb565_pre(
+    const uint16_t *lut3d, uint32_t r6, uint32_t g6, uint32_t b6,
+    uint32_t g4, uint32_t g5, uint32_t d_rb, uint32_t d_g)
+{
+    uint32_t r4  = C3M1_USAT_ASR((int32_t)(r6 * g4 + d_rb), 4, 10);
+    uint32_t g5i = C3M1_USAT_ASR((int32_t)(g6 * g5 + d_g),  5,  9);
+    uint32_t b4  = C3M1_USAT_ASR((int32_t)(b6 * g4 + d_rb), 4, 10);
+    return (uint32_t)lut3d[(r4 << 9) | (g5i << 4) | b4];
+}
+
 static inline __attribute__((always_inline)) uint32_t vf_lut3d_vig_pack_rgb565(
     const uint16_t *lut3d, uint32_t r6, uint32_t g6, uint32_t b6, int32_t g_q8, uint32_t d4)
 {
-    uint32_t rv = C3M1_USAT_ASR((int32_t)(r6 * (uint32_t)g_q8 + 128UL), 6, 8);
-    uint32_t gv = C3M1_USAT_ASR((int32_t)(g6 * (uint32_t)g_q8 + 128UL), 6, 8);
-    uint32_t bv = C3M1_USAT_ASR((int32_t)(b6 * (uint32_t)g_q8 + 128UL), 6, 8);
-    return vf_lut3d_pack_rgb565(lut3d, rv, gv, bv, d4);
+    uint32_t g4 = (uint32_t)((g_q8 * 61L + 32L) >> 6);
+    uint32_t g5 = (uint32_t)((g_q8 * 63L + 32L) >> 6);
+    return vf_lut3d_vig_pack_rgb565_pre(lut3d, r6, g6, b6, g4, g5, (d4 << 8) + 128UL, ((d4 >> 1) << 8) + 128UL);
 }
 
 /* bw_mix: 0=B&W (r+2g+b)/4, 1=B&W HC ink_bw (7r+9g)/16, 2=B&W RED (3r+g)/4 */
@@ -2191,43 +2200,79 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
 
     if (lut3d != NULL)
     {
-        const uint32_t d0 = (yp & 1U) ? 3UL : 0UL;
-        const uint32_t d1 = (yp & 1U) ? 1UL : 2UL;
+        const uint8_t odd = (uint8_t)(yp & 1U);
         for (uint32_t bx = 0U; bx < 20U; bx++)
         {
             uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
             if (idx > 63UL) idx = 63UL;
             int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
+            uint32_t g4   = (uint32_t)((g_q8 * 61L + 32L) >> 6);
+            uint32_t g5   = (uint32_t)((g_q8 * 63L + 32L) >> 6);
             uint32_t k    = 8U;
-            #pragma GCC unroll 1
-            do
+            if (odd)
             {
-                uint32_t r01 = *r16++;
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_b0 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t r0_6   = lut[r01 & 0xFFU];
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_g0 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
-                uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
-                uint32_t px0    = vf_lut3d_vig_pack_rgb565(lut3d, r0_6, g0_6, b0_6, g_q8, d0);
-                __asm__ volatile("" : "+r"(px0));
+                #pragma GCC unroll 1
+                do
+                {
+                    uint32_t r01 = *r16++;
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r0_6   = lut[r01 & 0xFFU];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px0    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r0_6, g0_6, b0_6, g4, g5, 896UL, 384UL);
+                    __asm__ volatile("" : "+r"(px0));
 
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_b1 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t r1_6   = lut[r01 >> 8];
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_g1 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
-                uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
-                uint32_t px1    = vf_lut3d_vig_pack_rgb565(lut3d, r1_6, g1_6, b1_6, g_q8, d1);
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r1_6   = lut[r01 >> 8];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px1    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r1_6, g1_6, b1_6, g4, g5, 384UL, 128UL);
 
-                *dst32++ = px0 | (px1 << 16);
-            } while (--k != 0U);
+                    *dst32++ = px0 | (px1 << 16);
+                } while (--k != 0U);
+            }
+            else
+            {
+                #pragma GCC unroll 1
+                do
+                {
+                    uint32_t r01 = *r16++;
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r0_6   = lut[r01 & 0xFFU];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px0    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r0_6, g0_6, b0_6, g4, g5, 128UL, 128UL);
+                    __asm__ volatile("" : "+r"(px0));
+
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r1_6   = lut[r01 >> 8];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px1    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r1_6, g1_6, b1_6, g4, g5, 640UL, 384UL);
+
+                    *dst32++ = px0 | (px1 << 16);
+                } while (--k != 0U);
+            }
         }
         return;
     }
@@ -2333,44 +2378,81 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
 
     if (lut3d != NULL)
     {
-        const uint32_t d0 = (yp & 1U) ? 3UL : 0UL;
-        const uint32_t d1 = (yp & 1U) ? 1UL : 2UL;
+        const uint8_t odd = (uint8_t)(yp & 1U);
         for (uint32_t bx = 0U; bx < 20U; bx++)
         {
             uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
             if (idx > 63UL) idx = 63UL;
             int32_t  g_q8 = (int32_t)s_vf_vig_lut[idx];
+            uint32_t g4   = (uint32_t)((g_q8 * 61L + 32L) >> 6);
+            uint32_t g5   = (uint32_t)((g_q8 * 63L + 32L) >> 6);
             uint32_t k    = 8U;
-            #pragma GCC unroll 1
-            do
+            if (odd)
             {
-                uint32_t r01 = *r16++;
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_b0 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t r0_6   = lut[r01 & 0xFFU];
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_g0 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
-                uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
-                uint32_t px0    = vf_lut3d_vig_pack_rgb565(lut3d, r0_6, g0_6, b0_6, g_q8, d0);
-                __asm__ volatile("" : "+r"(px0), "+r"(g0_6));
+                #pragma GCC unroll 1
+                do
+                {
+                    uint32_t r01 = *r16++;
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r0_6   = lut[r01 & 0xFFU];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px0    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r0_6, g0_6, b0_6, g4, g5, 896UL, 384UL);
+                    __asm__ volatile("" : "+r"(px0), "+r"(g0_6));
 
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_b1 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t r1_6   = lut[r01 >> 8];
-                rclk_port->BRR  = rclk_pin;
-                uint32_t idr_g1 = data_port->IDR;
-                rclk_port->BSRR = rclk_pin;
-                uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
-                uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
-                uint32_t px1    = vf_lut3d_vig_pack_rgb565(lut3d, r1_6, g1_6, b1_6, g_q8, d1);
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r1_6   = lut[r01 >> 8];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px1    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r1_6, g1_6, b1_6, g4, g5, 384UL, 128UL);
 
-                *g16++   = (uint16_t)(g0_6 | (g1_6 << 8));
-                *dst32++ = __REV16(px0 | (px1 << 16));
-            } while (--k != 0U);
+                    *g16++   = (uint16_t)(g0_6 | (g1_6 << 8));
+                    *dst32++ = __REV16(px0 | (px1 << 16));
+                } while (--k != 0U);
+            }
+            else
+            {
+                #pragma GCC unroll 1
+                do
+                {
+                    uint32_t r01 = *r16++;
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r0_6   = lut[r01 & 0xFFU];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g0 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g0_6   = lut[((idr_g0 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b0_6   = lut[((idr_b0 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px0    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r0_6, g0_6, b0_6, g4, g5, 128UL, 128UL);
+                    __asm__ volatile("" : "+r"(px0), "+r"(g0_6));
+
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_b1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t r1_6   = lut[r01 >> 8];
+                    rclk_port->BRR  = rclk_pin;
+                    uint32_t idr_g1 = data_port->IDR;
+                    rclk_port->BSRR = rclk_pin;
+                    uint32_t g1_6   = lut[((idr_g1 >> 1) & 0xFFU) | 0x100U];
+                    uint32_t b1_6   = lut[((idr_b1 >> 1) & 0xFFU) | 0x200U];
+                    uint32_t px1    = vf_lut3d_vig_pack_rgb565_pre(lut3d, r1_6, g1_6, b1_6, g4, g5, 640UL, 384UL);
+
+                    *g16++   = (uint16_t)(g0_6 | (g1_6 << 8));
+                    *dst32++ = __REV16(px0 | (px1 << 16));
+                } while (--k != 0U);
+            }
         }
         return;
     }
