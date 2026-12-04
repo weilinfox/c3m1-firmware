@@ -32,6 +32,9 @@
 
 #define C3OPT_TYPE_FW           0U      /* /CAYE_FW/c3m1_app.c3fw */
 #define C3OPT_TYPE_LUT          1U      /* /LUTS/<name>.c3f */
+#define C3OPT_TYPE_TIME         2U      /* Single-frame local clock sync ("C3TM" + YYYY/MM/DD/HH/MM/SS) */
+
+#define C3OPT_TIME_MAGIC        0x4D543343UL /* "C3TM" little-endian */
 
 /* Payload compression mode (bits 3..4 of c3opt_frame_t.flags) */
 #define C3OPT_FLAG_COMP_MASK    0x18U

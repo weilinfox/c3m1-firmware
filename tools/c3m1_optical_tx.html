@@ -110,6 +110,7 @@
 <div class="controls">
   <label class="btn" for="fileInput">Load .c3fw / .c3f</label>
   <input id="fileInput" type="file" accept=".c3fw,.c3f,*/*">
+  <button id="btnTimeSync" class="btn">Time Sync</button>
   <button id="btnPlay" class="btn" disabled>Start</button>
   <button id="btnFs" class="btn" disabled>Fullscreen (F)</button>
   <span class="pill">FPS: <b id="fpsVal">8</b>
@@ -143,11 +144,14 @@
 
 <main id="dropZone">
   <div id="dropHint">
-    <h2>Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here</h2>
+    <h2>Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here &mdash; or click <b>Time Sync</b></h2>
     <p>
+      <b>Firmware / LUT Transfer:</b><br>
       1. On C3M1: open <b>CAMERA SETTINGS &gt; SWD PC LINK</b>, then <b>long-pull the film lever (&ge; 600 ms)</b>.<br>
-      2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b> (enable <b>Debug Info</b> in camera menu for live FEC/sync diagnostics).<br>
-      3. Hold steady until the segmented progress bar hits <b>100%</b> (<b style="color:var(--green)">Green</b>=data, <b style="color:var(--cyan)">Cyan</b>=Cauchy FEC rescued). If any holes remain (e.g. <code>MISS:3,17</code>), type <code>3,17</code> into <b>Only Stripes</b> to retransmit only those stripes without resetting the session.
+      2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b>.<br>
+      3. Hold steady until <b>100%</b> (<b style="color:var(--green)">Green</b>=data, <b style="color:var(--cyan)">Cyan</b>=Cauchy FEC rescued). Type missing stripes (e.g. <code>3,17</code>) into <b>Only Stripes</b> to fill holes.<br><br>
+      <b>Instant Optical Time Sync (4 Hz, 3-frame verified, &lt; 1 s):</b><br>
+      Click <b>Time Sync</b> above, then on C3M1's <b>Boot Date/Time</b> screen <b>long-pull the film lever (&ge; 600 ms)</b> and aim at the screen.
     </p>
   </div>
   <div id="stageWrap">
@@ -181,6 +185,8 @@
   const COMP_LZMA        = 0x08;
   const COMP_BCJ_LZMA    = 0x10;
   const COMP_MAGIC       = 0x315A3343; /* "C3Z1" LE */
+  const C3OPT_TYPE_TIME  = 2;
+  const C3OPT_TIME_MAGIC = 0x4D543343; /* "C3TM" LE */
   const LZMA_DICT_SIZE   = 16384;
   const COLORS_8 = [
     '#000000', // 0: 000 Black
@@ -742,6 +748,39 @@
     return { bytes: out, flags: typeFlag | (useBcj ? COMP_BCJ_LZMA : COMP_LZMA) };
   }
 
+  /* Pack 1 live 4 Hz Optical Time Sync frame (C3OPT_TYPE_TIME = 2, "C3TM" + local Y/M/D/h/m/s/ms + seq) */
+  function packTimeFrame(d, seq) {
+    const pay = new Uint8Array(BLOCK_BYTES);
+    const yr = d.getFullYear();
+    const mo = d.getMonth() + 1;
+    const dy = d.getDate();
+    const hh = d.getHours();
+    const mm = d.getMinutes();
+    const ss = d.getSeconds();
+    const ms = d.getMilliseconds();
+    pay[0]  = C3OPT_TIME_MAGIC & 0xFF;
+    pay[1]  = (C3OPT_TIME_MAGIC >>> 8) & 0xFF;
+    pay[2]  = (C3OPT_TIME_MAGIC >>> 16) & 0xFF;
+    pay[3]  = (C3OPT_TIME_MAGIC >>> 24) & 0xFF;
+    pay[4]  = yr & 0xFF;
+    pay[5]  = (yr >>> 8) & 0xFF;
+    pay[6]  = mo & 0xFF;
+    pay[7]  = dy & 0xFF;
+    pay[8]  = hh & 0xFF;
+    pay[9]  = mm & 0xFF;
+    pay[10] = ss & 0xFF;
+    pay[11] = ms & 0xFF;
+    pay[12] = (ms >>> 8) & 0xFF;
+    pay[13] = seq & 0xFF;
+    /* Balanced 8-color deterministic fill for crisp focus-meter contrast (protected by RS+CRC32) */
+    let x = (((seq + 1) * 0x45D9F3B) ^ (ms * 0x9E37) ^ 0xA5A55A5A) | 1;
+    for (let i = 14; i < BLOCK_BYTES; i++) {
+      x ^= (x << 13); x ^= (x >>> 17); x ^= (x << 5);
+      pay[i] = x & 0xFF;
+    }
+    return packFrame(C3OPT_TYPE_TIME, ((seq + 1) & 0xFF) || 1, 14, 0, 0, 1, 0, pay);
+  }
+
   /* Pack 1 C3OPT v1 frame (528 B plain -> 3-way interleaved RS(204,176) = 612 B) */
   function packFrame(flags, sessionId, fileSize, stripeIdx, symIdx, kCur, mPar, payload512) {
     const plain = new Uint8Array(PLAIN_BYTES);
@@ -857,7 +896,12 @@
   let playPos       = 0;
   let playing       = false;
   let timerId       = null;
+  let timeSyncMode  = false;
+  let timeSyncTimer = null;
+  let lastSyncSlot  = -1;
+  let timeSyncSeq   = 0;
 
+  const btnTimeSync    = document.getElementById('btnTimeSync');
   const btnPlay        = document.getElementById('btnPlay');
   const btnFs          = document.getElementById('btnFs');
   const fpsSlider      = document.getElementById('fpsSlider');
@@ -1019,8 +1063,66 @@
     }
   }
 
+  function fmtLocalDateTime(d) {
+    const p2 = (v) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  }
+
+  function renderTimeSyncFrame(force) {
+    const nowMs = Date.now();
+    const slot  = Math.floor(nowMs / 250); /* Exact 4 Hz wall-clock 250 ms slots */
+    if (!force && slot === lastSyncSlot) return;
+    lastSyncSlot = slot;
+    timeSyncSeq = (timeSyncSeq + 1) & 0xFF;
+    const now = new Date(nowMs);
+    drawFrame(packTimeFrame(now, timeSyncSeq));
+    const ts  = fmtLocalDateTime(now);
+    const ms3 = String(now.getMilliseconds()).padStart(3, '0');
+    fileBadge.textContent = '';
+    const b = document.createElement('b');
+    b.textContent = `CLOCK ${ts}`;
+    fileBadge.appendChild(b);
+    fileBadge.appendChild(document.createTextNode(' (Local, 4 Hz)'));
+    statusLeft.textContent = `TIME SYNC 4Hz: ${ts}.${ms3} | Aim C3M1 from Boot Date/Time (long-pull lever >= 600 ms, 3-frame lock)`;
+    fsHud.textContent = `TIME SYNC 4Hz  ${ts}.${ms3}`;
+  }
+
+  function setTimeSyncMode(on) {
+    timeSyncMode = on;
+    if (timeSyncTimer) { clearInterval(timeSyncTimer); timeSyncTimer = null; }
+    if (on) {
+      setPlaying(false);
+      btnTimeSync.classList.add('active');
+      btnTimeSync.textContent = 'Stop Time Sync';
+      btnPlay.disabled = true;
+      btnFs.disabled = false;
+      dropHint.style.display = 'none';
+      stageWrap.style.display = 'flex';
+      lastSyncSlot = -1;
+      renderTimeSyncFrame(true);
+      timeSyncTimer = setInterval(() => renderTimeSyncFrame(false), 20);
+    } else {
+      btnTimeSync.classList.remove('active');
+      btnTimeSync.textContent = 'Time Sync';
+      if (origFileBytes && frames.length) {
+        btnPlay.disabled = false;
+        btnFs.disabled = false;
+        renderCurrent();
+        updateStats();
+      } else {
+        btnPlay.disabled = true;
+        btnFs.disabled = true;
+        dropHint.style.display = '';
+        stageWrap.style.display = 'none';
+        fileBadge.textContent = 'No file loaded';
+        statusLeft.textContent = 'Ready — load a firmware (.c3fw) / LUT (.c3f) or click Time Sync.';
+      }
+    }
+  }
+
   function loadFile(file) {
     if (!file) return;
+    if (timeSyncMode) setTimeSyncMode(false);
     const reader = new FileReader();
     reader.onload = () => {
       const buf = new Uint8Array(reader.result);
@@ -1047,6 +1149,7 @@
   }
 
   document.getElementById('fileInput').addEventListener('change', (e) => loadFile(e.target.files[0]));
+  btnTimeSync.addEventListener('click', () => setTimeSyncMode(!timeSyncMode));
   btnPlay.addEventListener('click', () => setPlaying(!playing));
   fpsSlider.addEventListener('input', () => {
     fpsVal.textContent = fpsSlider.value;
@@ -1096,8 +1199,8 @@
   });
   document.addEventListener('keydown', (e) => {
     if (document.activeElement === stripeFilter) return;
-    if (e.key === 'f' || e.key === 'F') { if (frames.length) toggleFs(); }
-    else if (e.key === ' ') { e.preventDefault(); if (frames.length) setPlaying(!playing); }
+    if (e.key === 'f' || e.key === 'F') { if (timeSyncMode || frames.length) toggleFs(); }
+    else if (e.key === ' ') { e.preventDefault(); if (!timeSyncMode && frames.length) setPlaying(!playing); }
     else if (e.key === 'Escape') { document.body.classList.remove('fs'); }
   });
 

@@ -9302,7 +9302,8 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
 }
 
 #if defined(C3M1_APP_BUILD)
-static uint8_t opt_rx_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+static uint8_t opt_rx_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick,
+                                c3m1_datetime_t *time_out);
 static void    fw_update_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
 #endif
 
@@ -9407,7 +9408,7 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
             }
             else
             {
-                uint8_t rx = opt_rx_run_modal(ctx, had_sd, last_act_tick);
+                uint8_t rx = opt_rx_run_modal(ctx, had_sd, last_act_tick, NULL);
                 if (ctx->sd_removed_in_menu || ctx->woke_from_sleep)
                 {
                     break;
@@ -10390,10 +10391,11 @@ typedef struct
     uint8_t  track_state; /* 0 = OPT RX (searching), 1 = TRACK (corners found), 2 = LOCKED (decoding OK) */
     uint8_t  dbg_en;
     uint8_t  exp_mode;
+    uint8_t  time_mode;   /* 1 = single-frame Optical Time Sync mode (no stripe bar) */
 } opt_rx_hud_t;
 
 static void opt_rx_prepare_hud(opt_rx_hud_t *h, const opt_rx_state_t *st, uint8_t track_state, uint8_t dbg_en,
-                               uint8_t exp_mode, uint8_t last_w, uint8_t last_dec_rc,
+                               uint8_t exp_mode, uint8_t time_mode, uint8_t last_w, uint8_t last_dec_rc,
                                uint8_t last_fixed, uint16_t rx_fps_x10, int8_t cur_k1,
                                uint8_t foc_cur, uint8_t foc_peak,
                                uint16_t t_vf, uint16_t t_dec, uint16_t t_vs,
@@ -10403,6 +10405,7 @@ static void opt_rx_prepare_hud(opt_rx_hud_t *h, const opt_rx_state_t *st, uint8_
     h->track_state = track_state;
     h->dbg_en      = dbg_en;
     h->exp_mode    = exp_mode;
+    h->time_mode   = time_mode;
 
     if (track_state == 0U)
     {
@@ -10514,6 +10517,18 @@ static void opt_rx_prepare_hud(opt_rx_hud_t *h, const opt_rx_state_t *st, uint8_
                      (unsigned int)st->cauchy_stripes);
         }
     }
+    else if (time_mode)
+    {
+        if (time_mode > 1U)
+        {
+            snprintf(h->bot_left, sizeof(h->bot_left), "SYNC %u/3  HOLD STEADY",
+                     (unsigned int)(time_mode - 1U));
+        }
+        else
+        {
+            snprintf(h->bot_left, sizeof(h->bot_left), "AIM AT CLOCK  SHOT:%s", s_exp_lbl[exp_mode % 3U]);
+        }
+    }
     else
     {
         snprintf(h->bot_left, sizeof(h->bot_left), "WAIT SIGNAL  SHOT:%s", s_exp_lbl[exp_mode % 3U]);
@@ -10534,8 +10549,9 @@ static void __attribute__((optimize("O2"))) opt_overlay_row_translucent(
         if (y >= 4U && y < 16U)
         {
             uint8_t gr = (uint8_t)(y - 4U);
-            const char *st_lbl = (h->track_state == 2U) ? "LOCKED" : ((h->track_state == 1U) ? "TRACK " : "OPT RX");
-            uint16_t    st_col = (h->track_state == 2U) ? GREEN    : ((h->track_state == 1U) ? CYAN     : YELLOW);
+            const char *idle_lbl = h->time_mode ? "T-SYNC" : "OPT RX";
+            const char *st_lbl   = (h->track_state == 2U) ? "LOCKED" : ((h->track_state == 1U) ? "TRACK " : idle_lbl);
+            uint16_t    st_col   = (h->track_state == 2U) ? GREEN    : ((h->track_state == 1U) ? CYAN     : YELLOW);
             opt_overlay_text_row(line, 6U,   gr, st_lbl, st_col);
             opt_overlay_text_row(line, 52U,  gr, h->top_mid, h->top_mid_col);
             opt_overlay_text_row(line, 138U, gr, h->top_foc, h->top_foc_col);
@@ -10555,11 +10571,11 @@ static void __attribute__((optimize("O2"))) opt_overlay_row_translucent(
             opt_overlay_text_row(line, 6U, (uint8_t)(y - 34U), h->dbg2, CYAN);
         }
     }
-    /* 2. Bottom 50% translucent HUD (y=204..239: 16+4 block map + segmented stripe bar + status) */
-    else if (y >= 204U)
+    /* 2. Bottom 50% translucent HUD (time_mode: compact y=220..239; file mode: y=204..239 + stripe map) */
+    else if (y >= (h->time_mode ? 220U : 204U))
     {
         opt_darken_span_50(line, 0U, 319U);
-        if (y >= 206U && y <= 210U)
+        if (!h->time_mode && y >= 206U && y <= 210U)
         {
             if (st->active && st->cur_stripe < st->num_stripes)
             {
@@ -10583,7 +10599,7 @@ static void __attribute__((optimize("O2"))) opt_overlay_row_translucent(
                 }
             }
         }
-        else if (y == 214U || y == 223U)
+        else if (!h->time_mode && (y == 214U || y == 223U))
         {
             for (uint16_t x = 10U; x <= 309U; x++) opt_put_px(line, x, CYAN);
             if (st->active && st->num_stripes > 0U && st->cur_stripe < st->num_stripes)
@@ -10595,7 +10611,7 @@ static void __attribute__((optimize("O2"))) opt_overlay_row_translucent(
                 for (uint16_t x = cx0; x <= cx1; x++) opt_put_px(line, x, WHITE);
             }
         }
-        else if (y > 214U && y < 223U)
+        else if (!h->time_mode && y > 214U && y < 223U)
         {
             opt_put_px(line, 10U, CYAN);
             opt_put_px(line, 309U, CYAN);
@@ -10982,9 +10998,11 @@ static uint8_t __attribute__((noinline)) opt_rx_decompress_sd_file(
     return 1U;
 }
 
-/* Returns: 0 = cancelled/error, 1 = FW .c3fw saved to /CAYE_FW/c3m1_app.c3fw, 2 = LUT .c3f saved */
-static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+/* Returns: 0 = cancelled/error, 1 = FW .c3fw saved, 2 = LUT .c3f saved, 3 = Time synced (*time_out set) */
+static uint8_t __attribute__((noinline)) opt_rx_run_modal(
+    c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick, c3m1_datetime_t *time_out)
 {
+    const uint8_t time_mode = (time_out != NULL) ? 1U : 0U;
     uint32_t scratch_sz = 0UL;
     uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
     if (scratch == NULL || scratch_sz < OPT_RX_SCRATCH_MIN)
@@ -11078,6 +11096,13 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
     uint32_t fps_t0      = HAL_GetTick();
     uint16_t fps_frames  = 0U;
     uint16_t rx_fps_x10  = 0U;
+
+    /* 3-frame monotonic & HAL_GetTick()-consistency state for 4 Hz Optical Time Sync */
+    uint8_t  ts_cnt        = 0U;
+    uint8_t  ts_last_seq   = 0U;
+    uint16_t ts_last_ms    = 0U;
+    uint32_t ts_last_epoch = 0UL;
+    uint32_t ts_last_tick  = 0UL;
 
     while (1)
     {
@@ -11176,7 +11201,8 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
             did_full_vf = 0U;
             if (vf_div == 0U)
             {
-                opt_rx_prepare_hud(&hud, &st, track_state, dbg_en, exp_mode, last_w, last_dec_rc,
+                uint8_t hud_tm = time_mode ? (uint8_t)(1U + ts_cnt) : 0U;
+                opt_rx_prepare_hud(&hud, &st, track_state, dbg_en, exp_mode, hud_tm, last_w, last_dec_rc,
                                    last_fixed, rx_fps_x10, k1_candidates[k1_idx], foc_cur, foc_peak,
                                    show_vf, show_dec, show_vs, fast_ok, fast_tot, vf_ok, vf_tot);
                 opt_rx_vf_pass_mono(thumb, mono_be, &prev_corners, &hud, &st, &w_meas, &asa_hit);
@@ -11209,7 +11235,8 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
         }
         else
         {
-            opt_rx_prepare_hud(&hud, &st, track_state, dbg_en, exp_mode, last_w, last_dec_rc,
+            uint8_t hud_tm = time_mode ? (uint8_t)(1U + ts_cnt) : 0U;
+            opt_rx_prepare_hud(&hud, &st, track_state, dbg_en, exp_mode, hud_tm, last_w, last_dec_rc,
                                last_fixed, rx_fps_x10, k1_candidates[k1_idx], foc_cur, foc_peak,
                                show_vf, show_dec, show_vs, fast_ok, fast_tot, vf_ok, vf_tot);
             opt_rx_vf_pass_mono(thumb, mono_be, &corners, &hud, &st, &w_meas, &asa_hit);
@@ -11334,7 +11361,89 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
                 k1_fails   = 0U;
                 last_fixed = rx_frame.rs_fixed;
                 *last_act_tick = HAL_GetTick();
-                if (opt_rx_ingest_frame(&st, &rx_frame, st_data, st_par))
+                if (time_mode)
+                {
+                    if ((rx_frame.flags & 7U) == C3OPT_TYPE_TIME)
+                    {
+                        const uint8_t *p = rx_frame.payload;
+                        uint32_t tmagic = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                                          ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+                        uint16_t yr = (uint16_t)((uint16_t)p[4] | ((uint16_t)p[5] << 8));
+                        uint8_t  mo = p[6], dy = p[7], hh = p[8], mm = p[9], ss = p[10];
+                        uint16_t ms = (uint16_t)((uint16_t)p[11] | ((uint16_t)p[12] << 8));
+                        uint8_t  sq = p[13];
+                        if (tmagic == C3OPT_TIME_MAGIC &&
+                            yr >= C3M1_CLOCK_YEAR_MIN && yr <= C3M1_CLOCK_YEAR_MAX &&
+                            mo >= 1U && mo <= 12U &&
+                            dy >= 1U && dy <= c3m1_clock_days_in_month(yr, mo) &&
+                            hh < 24U && mm < 60U && ss < 60U && ms < 1000U)
+                        {
+                            c3m1_datetime_t cand = { yr, mo, dy, hh, mm, ss };
+                            uint32_t ep      = c3m1_clock_to_epoch(&cand);
+                            uint32_t rx_tick = HAL_GetTick();
+                            if (ts_cnt == 0U)
+                            {
+                                ts_cnt        = 1U;
+                                ts_last_epoch = ep;
+                                ts_last_ms    = ms;
+                                ts_last_seq   = sq;
+                                ts_last_tick  = rx_tick;
+                                vf_div        = 0U; /* Refresh HUD immediately to show SYNC 1/3 */
+                            }
+                            else if (sq != ts_last_seq || ep != ts_last_epoch || ms != ts_last_ms)
+                            {
+                                /* Verify forward live tick consistent with STM32 HAL_GetTick() within +/-500 ms */
+                                int32_t d_ep     = (int32_t)(ep - ts_last_epoch);
+                                int32_t d_tx_ms  = (d_ep >= -10L && d_ep <= 10L)
+                                                 ? (d_ep * 1000L + (int32_t)ms - (int32_t)ts_last_ms)
+                                                 : -1L;
+                                int32_t d_mcu_ms = (int32_t)(rx_tick - ts_last_tick);
+                                int32_t err_ms   = d_tx_ms - d_mcu_ms;
+                                if (err_ms < 0L) err_ms = -err_ms;
+
+                                if (d_tx_ms >= 150L && d_tx_ms <= 3000L && err_ms <= 500L)
+                                {
+                                    ts_cnt++;
+                                }
+                                else
+                                {
+                                    ts_cnt = 1U; /* Paused/stale/jumped -> restart 3-frame lock cleanly */
+                                }
+                                ts_last_epoch = ep;
+                                ts_last_ms    = ms;
+                                ts_last_seq   = sq;
+                                ts_last_tick  = rx_tick;
+                                vf_div        = 0U;
+                            }
+
+                            if (ts_cnt >= 3U)
+                            {
+                                /* Align exit to exact integer-second boundary (~0.5-1.5 s confirmation banner) */
+                                uint32_t base_ms = (uint32_t)ms + 125UL;
+                                uint32_t rem_ms  = (1000UL - (base_ms % 1000UL)) % 1000UL;
+                                uint32_t wait_ms = (rem_ms < 500UL) ? (rem_ms + 1000UL) : rem_ms;
+                                uint32_t final_ep = ep + ((base_ms + wait_ms + 500UL) / 1000UL);
+                                c3m1_clock_from_epoch(final_ep, time_out);
+
+                                char ts[28];
+                                snprintf(ts, sizeof(ts), "%04u-%02u-%02u %02u:%02u:%02u",
+                                         (unsigned int)time_out->year, (unsigned int)time_out->month,
+                                         (unsigned int)time_out->day,  (unsigned int)time_out->hour,
+                                         (unsigned int)time_out->min,  (unsigned int)time_out->sec);
+                                fw_upd_draw_msg_box("TIME SYNC OK! (3/3)", ts, "CLOCK UPDATED", GREEN);
+                                uint32_t done_ms = HAL_GetTick() - rx_tick;
+                                if (wait_ms > done_ms)
+                                {
+                                    delay_ms(wait_ms - done_ms);
+                                }
+                                result = 3U;
+                                break;
+                            }
+                        }
+                    }
+                }
+                else if ((rx_frame.flags & 7U) != C3OPT_TYPE_TIME &&
+                         opt_rx_ingest_frame(&st, &rx_frame, st_data, st_par))
                 {
                     /* Entire file completed! Decompress if compressed, then validate & rename */
                     f_close(&file);
@@ -11497,6 +11606,18 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
     }
     *last_act_tick = HAL_GetTick();
     return result;
+}
+
+static uint8_t opt_rx_time_sync_cb(c3m1_datetime_t *dt_out, uint32_t *last_act_tick)
+{
+    c3m1_menu_ctx_t tmp_ctx;
+    memset(&tmp_ctx, 0, sizeof(tmp_ctx));
+    uint8_t rc = opt_rx_run_modal(&tmp_ctx, 0U, last_act_tick, dt_out);
+    if (tmp_ctx.woke_from_sleep)
+    {
+        return 2U;
+    }
+    return (rc == 3U) ? 1U : 0U;
 }
 
 static void fw_upd_wait_back(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
@@ -11796,7 +11917,12 @@ int main(void)
 
         c3m1_datetime_t dt;
         c3m1_clock_from_epoch(seed_epoch, &dt);
-        if (c3m1_menu_set_clock_ui(&dt, g_cfg.language))
+#if defined(C3M1_APP_BUILD)
+        c3m1_opt_time_sync_fn opt_sync_cb = opt_rx_time_sync_cb;
+#else
+        c3m1_opt_time_sync_fn opt_sync_cb = NULL;
+#endif
+        if (c3m1_menu_set_clock_ui(&dt, g_cfg.language, opt_sync_cb))
         {
             c3m1_clock_set_datetime(&dt);
             g_clock_valid = 1U;

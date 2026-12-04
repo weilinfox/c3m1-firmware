@@ -2159,7 +2159,7 @@ static uint8_t wrap_range(int32_t v, int32_t lo, int32_t hi)
     return (uint8_t)v;
 }
 
-uint8_t c3m1_menu_set_clock_ui(c3m1_datetime_t *dt, uint8_t lang)
+uint8_t c3m1_menu_set_clock_ui(c3m1_datetime_t *dt, uint8_t lang, c3m1_opt_time_sync_fn opt_sync_fn)
 {
     uint8_t step = 0U; /* 0:YEAR, 1:MON, 2:DAY, 3:HOUR, 4:MIN, 5:SEC */
     if (lang >= C3M1_LANG_COUNT) lang = C3M1_LANG_EN;
@@ -2248,6 +2248,22 @@ uint8_t c3m1_menu_set_clock_ui(c3m1_datetime_t *dt, uint8_t lang)
                 step--;
                 clock_ui_draw_page(dt, step, lang);
             }
+        }
+        else if ((evts & BTN_EVT_FILM_LONG) && opt_sync_fn != NULL)
+        {
+            uint8_t sync_rc = opt_sync_fn(dt, &last_act_tick);
+            if (sync_rc == 2U)
+            {
+                return 0U; /* Woke from sleep */
+            }
+            if (sync_rc == 1U)
+            {
+                lcd_clear(BLACK);
+                return 1U; /* Optical time synced -> apply immediately */
+            }
+            /* Cancelled via short-press ASA -> redraw boot date/time setup */
+            clock_ui_draw_page(dt, step, lang);
+            last_dial = key_read_shutter_dial();
         }
 
         delay_ms(10);

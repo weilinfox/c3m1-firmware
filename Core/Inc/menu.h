@@ -58,7 +58,10 @@ typedef struct c3m1_menu_ctx
     uint8_t     woke_from_sleep;                /* Output: 1 if modal exited due to low-bat or auto-sleep wake */
 } c3m1_menu_ctx_t;
 
+/* Optional optical time-sync callback: returns 0=cancelled, 1=synced (*dt updated), 2=woke from sleep */
+typedef uint8_t (*c3m1_opt_time_sync_fn)(c3m1_datetime_t *dt_out, uint32_t *last_act_tick);
+
 void c3m1_menu_run(c3m1_menu_ctx_t *ctx);
-uint8_t c3m1_menu_set_clock_ui(c3m1_datetime_t *dt, uint8_t lang);
+uint8_t c3m1_menu_set_clock_ui(c3m1_datetime_t *dt, uint8_t lang, c3m1_opt_time_sync_fn opt_sync_fn);
 
 #endif /* C3M1_MENU_H_ */
