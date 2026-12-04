@@ -129,11 +129,11 @@ To revert to stock firmware, flash `软件部分/C3M1生产烧录.hex` from the 
 
 ## 5. Connecting to a PC via ST-Link (SWD RTT CLI & Photo Pull)
 
-Because neither `PA11/PA12` (hardware USB FS) nor `PA9/PA10` (USART1) is broken out on the stock PCB and the `USB1` MicroUSB port actually wires to `PA13/PA14 (SWD)`, the firmware includes a dedicated **`CAMERA SETTINGS > SWD PC LINK`** screen powered by SEGGER RTT over SWD (no hardware mod, no reset). Opening it pauses live view, responds to PC commands with 1 ms latency, and displays live status and transfer progress bars on screen; press **`ASA`** anytime to exit back to the submenu. Pair it with the zero-dependency Python CLI `scripts/c3m1_swd.py` and OpenOCD 0.12+ over your existing ST-Link V2:
+Because neither `PA11/PA12` (hardware USB FS) nor `PA9/PA10` (USART1) is broken out on the stock PCB and the `USB1` MicroUSB port actually wires to `PA13/PA14 (SWD)`, the firmware includes a dedicated **`CAMERA SETTINGS > PC LINK`** screen powered by SEGGER RTT over SWD (no hardware mod, no reset). Opening it pauses live view, responds to PC commands with 1 ms latency, and displays live status and transfer progress bars on screen; press **`ASA`** anytime to exit back to the submenu. Pair it with the zero-dependency Python CLI `scripts/c3m1_swd.py` and OpenOCD 0.12+ over your existing ST-Link V2:
 
 > **Wiring & Steps**:
 > 1. **Connect ONLY 3 wires (`SWDIO`, `SWCLK`, `GND`) and be sure to disconnect the red `3.3V` wire** on standard ST-Link V2 adapters to avoid paralleling two 3.3V LDOs while battery-powered;
-> 2. Power on the camera, open the menu (long-press `4X`), go to **`CAMERA SETTINGS > SWD PC LINK`**, and press `SHOT` to open the link screen (press **`ASA`** when done);
+> 2. Power on the camera, open the menu (long-press `4X`), go to **`CAMERA SETTINGS > PC LINK`**, and press `SHOT` to open the link screen (press **`ASA`** when done);
 > 3. Run the commands below from the `c3m1-firmware/` directory on your PC.
 
 > **Measured Throughput (ST-Link V2, default `1800 kHz` SWD + `1 ms` RTT polling, end-to-end IEEE CRC-32 verified)**:

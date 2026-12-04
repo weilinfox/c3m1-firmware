@@ -8987,7 +8987,7 @@ static void swd_ui_draw_static(void)
     lcd_fill(0U, 0U, 319U, 23U, SWD_COL_HEADER_BG);
     lcd_draw_hline(0U, 24U, 320U, CYAN);
     g_back_color = SWD_COL_HEADER_BG;
-    lcd_show_string(8U, 4U, 160U, 16U, 16U, "SWD PC LINK", WHITE);
+    lcd_show_string(8U, 4U, 160U, 16U, 16U, "PC LINK", WHITE);
     lcd_show_string(248U, 6U, 66U, 12U, 12U, "ASA:EXIT", CYAN);
 
     lcd_fill(0U, 25U, 319U, 217U, BLACK);
