@@ -33,6 +33,21 @@
 #define C3OPT_TYPE_FW           0U      /* /CAYE_FW/c3m1_app.c3fw */
 #define C3OPT_TYPE_LUT          1U      /* /LUTS/<name>.c3f */
 
+/* Payload compression mode (bits 3..4 of c3opt_frame_t.flags) */
+#define C3OPT_FLAG_COMP_MASK    0x18U
+#define C3OPT_COMP_NONE         0x00U   /* Raw uncompressed file */
+#define C3OPT_COMP_LZMA         0x08U   /* 12B C3Z1 hdr + raw LZMA1 (dict=16KB, lc=2, lp=0, pb=2) */
+#define C3OPT_COMP_BCJ_LZMA     0x10U   /* 12B C3Z1 hdr + ARM Thumb-2 BL BCJ + raw LZMA1 */
+
+#define C3OPT_COMP_MAGIC        0x315A3343UL /* "C3Z1" little-endian */
+#define C3OPT_COMP_HDR_SIZE     12U
+#define C3OPT_LZMA_DICT_SIZE    16384U
+#define C3OPT_LZMA_LC           2U
+#define C3OPT_LZMA_LP           0U
+#define C3OPT_LZMA_PB           2U
+#define C3OPT_LZMA_NUM_PROBS    (1846U + (768U << (C3OPT_LZMA_LC + C3OPT_LZMA_LP))) /* 4,918 */
+#define C3OPT_LZMA_SCRATCH_MIN  30320UL /* 16384 dict + 9836 probs + 2048 in + 2048 out = 30316 B */
+
 #define C3OPT_THUMB_W           160U
 #define C3OPT_THUMB_H           120U
 #define C3OPT_THUMB_BYTES       (C3OPT_THUMB_W * C3OPT_THUMB_H) /* 19,200 B */
@@ -88,19 +103,41 @@ uint8_t c3opt_cauchy_solve(uint8_t *data_blocks, uint16_t have_data_mask,
 
 /* Pass-1 corner detector on 160x120 grayscale thumbnail (4x downsampled from 640x480) */
 uint8_t c3opt_find_corners(const uint8_t *thumb, c3opt_corners_t *out);
+/* Fast handheld local-window tracker (+/-64x+/-56 sensor px around prev corners;
+ * if allow_fallback!=0, falls back to full-frame c3opt_find_corners when local search misses). */
+uint8_t c3opt_track_corners(const uint8_t *thumb, const c3opt_corners_t *prev,
+                            uint8_t allow_fallback, c3opt_corners_t *out);
 
-/* Pass-2 projective homography bucket builder with radial barrel distortion compensation
- * (lens_distort_i8 in C3M1 units of 0.002 at r0=400px, e.g. -36 for stock 6mm F1.6, 0 for rectilinear) */
+/* Pass-2 projective homography bucket builder with radial barrel distortion + optical center offset
+ * (lens_distort_i8 in C3M1 units of 0.002 at r0=400px, e.g. -36 for stock 6mm F1.6; cx/cy_off_i8 in px) */
 uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, int8_t lens_distort_i8,
-                                  c3opt_pass2_ws_t *ws);
+                                  int8_t cx_off_i8, int8_t cy_off_i8, c3opt_pass2_ws_t *ws);
 
 /* Pass-2 per-even-row Bayer GRBG sampler (call once per even row y=0,2..478 when head[y>>1]!=0xFFFF) */
 void    c3opt_sample_bayer_pair(uint16_t y_even, const uint8_t *row_even_644,
                                 const uint8_t *row_odd_644, c3opt_pass2_ws_t *ws);
 
 /* Classify sampled RGB cells with 2D-interpolated 4-edge calibration -> 612 raw bytes -> decode frame.
+ * Optional out_white_dn receives the median WHITE(7) calibration luma (0..255) for locked-mode screen AE.
  * Returns: 1 = decoded OK, 0 = calibration contrast fail, 2 = RS/CRC fail. */
 uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRAME_RAW_BYTES],
-                           c3opt_frame_t *out);
+                           c3opt_frame_t *out, uint8_t *out_white_dn);
+
+/* Streaming I/O callbacks for LZMA1 decompression (0 B .bss, 0 heap) */
+typedef uint32_t (*c3opt_io_read_fn)(void *user, uint8_t *dst, uint32_t max_len);
+typedef uint8_t  (*c3opt_io_write_fn)(void *user, const uint8_t *src, uint32_t len,
+                                      uint32_t done, uint32_t total);
+
+/*
+ * Streaming LZMA1 (dict=16KB, lc=2, lp=0, pb=2) + optional ARM Thumb-2 BL BCJ decompressor.
+ * Reads 12B C3Z1 header (magic, orig_size, orig_crc32) + raw LZMA1 stream via read_fn,
+ * writes verified uncompressed bytes via write_fn, checks exact orig_size and IEEE CRC-32.
+ * scratch must be 4-byte aligned with scratch_sz >= C3OPT_LZMA_SCRATCH_MIN.
+ * Returns: 1 on success (sets *out_orig_size if non-NULL), 0 on corrupt stream / CRC / I/O error.
+ */
+uint8_t c3opt_lzma_decompress(uint8_t *scratch, uint32_t scratch_sz,
+                              uint8_t use_bcj,
+                              c3opt_io_read_fn read_fn, c3opt_io_write_fn write_fn, void *user,
+                              uint32_t *out_orig_size);
 
 #endif /* C3M1_OPT_RX_H_ */

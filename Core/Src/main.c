@@ -8995,7 +8995,11 @@ static void swd_ui_draw_static(void)
     lcd_show_string(14U, 31U, 296U, 12U, 12U, "3-WIRE SWD ONLY (NO 3.3V WIRE!)", YELLOW);
     lcd_show_string(14U, 47U, 296U, 12U, 12U, "SWDIO + SWCLK + GND -> c3m1_swd.py", SWD_COL_DIM);
     lcd_draw_hline(12U, 64U, 296U, SWD_COL_DIVIDER);
-    swd_ui_draw_footer("ASA:EXIT", CYAN);
+#if defined(C3M1_APP_BUILD)
+    swd_ui_draw_footer("LEVER:OPT RX", CYAN);
+#else
+    swd_ui_draw_footer(NULL, SWD_COL_DIM);
+#endif
 }
 
 static void swd_ui_refresh_live(const c3m1_menu_ctx_t *ctx, uint8_t had_sd)
@@ -9297,6 +9301,11 @@ static void __attribute__((noinline)) swd_link_exec(c3m1_menu_ctx_t *ctx, const 
     c3m1_rtt_printf_blocking(500U, "ERR UNKNOWN\n");
 }
 
+#if defined(C3M1_APP_BUILD)
+static uint8_t opt_rx_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+static void    fw_update_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+#endif
+
 static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
 {
     /* Wait for opening SHOT press release so no stray event leaks into modal */
@@ -9378,7 +9387,7 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
             break;
         }
 
-        /* 2. Check ASA (KEYISO) to exit back to menu */
+        /* 2. Check ASA (KEYISO) to exit back to menu, or long film lever for Optical RX */
         uint8_t evts = key_poll_events();
         if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
         {
@@ -9388,6 +9397,40 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
         {
             break;
         }
+#if defined(C3M1_APP_BUILD)
+        if (evts & BTN_EVT_FILM_LONG)
+        {
+            if (!ctx->sd_ready || !sd_card_is_present())
+            {
+                swd_ui_set_state("NO SD CARD", RED);
+                swd_ui_set_cmd("INSERT SD FOR OPT RX", ORANGE);
+            }
+            else
+            {
+                uint8_t rx = opt_rx_run_modal(ctx, had_sd, last_act_tick);
+                if (ctx->sd_removed_in_menu || ctx->woke_from_sleep)
+                {
+                    break;
+                }
+                if (rx == 1U)
+                {
+                    fw_update_run_modal(ctx, had_sd, last_act_tick);
+                    if (ctx->sd_removed_in_menu || ctx->woke_from_sleep)
+                    {
+                        break;
+                    }
+                }
+                while (c3m1_rtt_read(drain_buf, sizeof(drain_buf)) > 0UL) {}
+                swd_ui_draw_static();
+                swd_ui_set_state("READY", GREEN);
+                swd_ui_set_cmd((rx == 2U) ? "OPTICAL LUT SAVED" : "WAITING HOST...",
+                               (rx == 2U) ? GREEN : SWD_COL_DIM);
+                swd_ui_draw_progress(0UL, 0UL, NULL);
+                swd_ui_refresh_live(ctx, had_sd);
+                last_ui_tick = HAL_GetTick();
+            }
+        }
+#endif
 
         /* 3. Refresh live clock/battery/SD rows (and optional 1 Hz RTT log) */
         uint32_t now = HAL_GetTick();
@@ -9911,10 +9954,17 @@ static void fw_upd_draw_msg_box(const char *title, const char *line1, const char
 #define OPT_RX_THUMB_OFF        10240UL /* 19,200 B time-shared: Pass-1 thumb / Pass-2 buckets+RGB */
 #define OPT_RX_ROW0_OFF         29440UL /* 644 B even Bayer row */
 #define OPT_RX_ROW1_OFF         30084UL /* 644 B odd Bayer row */
-#define OPT_RX_RAW_OFF          30728UL /* 612 B unpacked frame bytes (total 31,340 <= 32,200 B) */
-#define OPT_RX_SCRATCH_MIN      31340UL
+#define OPT_RX_RAW_OFF          30728UL /* 612 B unpacked frame bytes */
+#define OPT_RX_MONO_LUT_OFF     31340UL /* 512 B 256x uint16_t BE RGB565 mono LUT (total 31,852 <= 32,200 B) */
+#define OPT_RX_SCRATCH_MIN      31852UL
 #define OPT_RX_FW_TMP_PATH      "0:CAYE_FW/c3m1_app.tmp"
+#define OPT_RX_FW_OUT_PATH      "0:CAYE_FW/c3m1_app.dec"
 #define OPT_RX_LUT_TMP_PATH     "0:LUTS/opt_rx.tmp"
+#define OPT_RX_LUT_OUT_PATH     "0:LUTS/opt_rx.dec"
+
+#define OPT_STRIPE_PENDING      0U
+#define OPT_STRIPE_DATA_OK      1U      /* Completed purely from data blocks */
+#define OPT_STRIPE_CAUCHY_OK    2U      /* Rescued via outer temporal Cauchy RS FEC */
 
 typedef struct
 {
@@ -9927,12 +9977,26 @@ typedef struct
     uint16_t done_blocks;
     uint16_t done_stripes;
     uint16_t cur_stripe;
+    uint16_t max_stripe_seen;
     uint8_t  cur_k;
     uint16_t cur_data_mask;
     uint8_t  cur_par_cnt;
     uint8_t  cur_par_mask;
     uint8_t  cur_par_pidx[4];
+    uint8_t  cur_cauchy_used;
     uint32_t total_rs_fixed;
+    uint16_t rs_repaired_frames;
+    uint16_t cauchy_stripes;
+    uint16_t cauchy_blocks;
+    uint32_t new_frames;
+    uint32_t dup_frames;
+    uint16_t fail_rs;
+    uint16_t fail_cal;
+    uint16_t last_rx_stripe;
+    uint8_t  last_rx_sym;
+    uint8_t  last_rx_k;
+    uint8_t  last_was_dup;
+    uint8_t  last_cauchy_n;
     uint8_t  stripe_done[C3OPT_MAX_STRIPES];
     uint16_t block_have[C3OPT_MAX_STRIPES];
     uint8_t  file_open;
@@ -9951,24 +10015,69 @@ static uint8_t opt_popcount16(uint16_t v)
 
 static inline void opt_darken_span_50(uint8_t *line_be, uint16_t x0, uint16_t x1)
 {
-    for (uint16_t x = x0; x <= x1; x++)
+    if (x1 >= 320U) x1 = 319U;
+    uint16_t x = x0;
+    if ((x & 1U) != 0U && x <= x1)
     {
         uint16_t px = (uint16_t)(((uint16_t)line_be[x * 2U] << 8) | line_be[x * 2U + 1U]);
         px = (uint16_t)((px >> 1) & 0x7BEFU);
         line_be[x * 2U]      = (uint8_t)(px >> 8);
         line_be[x * 2U + 1U] = (uint8_t)(px & 0xFFU);
+        x++;
+    }
+    if ((((uintptr_t)&line_be[x * 2U]) & 3U) == 0U)
+    {
+        uint32_t *p32 = (uint32_t *)(void *)&line_be[x * 2U];
+        while (x + 1U <= x1)
+        {
+            uint32_t v = __REV16(*p32);
+            v = (v >> 1) & 0x7BEF7BEFUL;
+            *p32++ = __REV16(v);
+            x += 2U;
+        }
+    }
+    while (x <= x1)
+    {
+        uint16_t px = (uint16_t)(((uint16_t)line_be[x * 2U] << 8) | line_be[x * 2U + 1U]);
+        px = (uint16_t)((px >> 1) & 0x7BEFU);
+        line_be[x * 2U]      = (uint8_t)(px >> 8);
+        line_be[x * 2U + 1U] = (uint8_t)(px & 0xFFU);
+        x++;
     }
 }
 
 static inline void opt_blend_span_50(uint8_t *line_be, uint16_t x0, uint16_t x1, uint16_t col)
 {
     uint16_t hc = (uint16_t)((col >> 1) & 0x7BEFU);
-    for (uint16_t x = x0; x <= x1; x++)
+    uint32_t hc32 = (uint32_t)hc | ((uint32_t)hc << 16);
+    if (x1 >= 320U) x1 = 319U;
+    uint16_t x = x0;
+    if ((x & 1U) != 0U && x <= x1)
     {
         uint16_t px = (uint16_t)(((uint16_t)line_be[x * 2U] << 8) | line_be[x * 2U + 1U]);
         px = (uint16_t)(((px >> 1) & 0x7BEFU) + hc);
         line_be[x * 2U]      = (uint8_t)(px >> 8);
         line_be[x * 2U + 1U] = (uint8_t)(px & 0xFFU);
+        x++;
+    }
+    if ((((uintptr_t)&line_be[x * 2U]) & 3U) == 0U)
+    {
+        uint32_t *p32 = (uint32_t *)(void *)&line_be[x * 2U];
+        while (x + 1U <= x1)
+        {
+            uint32_t v = __REV16(*p32);
+            v = ((v >> 1) & 0x7BEF7BEFUL) + hc32;
+            *p32++ = __REV16(v);
+            x += 2U;
+        }
+    }
+    while (x <= x1)
+    {
+        uint16_t px = (uint16_t)(((uint16_t)line_be[x * 2U] << 8) | line_be[x * 2U + 1U]);
+        px = (uint16_t)(((px >> 1) & 0x7BEFU) + hc);
+        line_be[x * 2U]      = (uint8_t)(px >> 8);
+        line_be[x * 2U + 1U] = (uint8_t)(px & 0xFFU);
+        x++;
     }
 }
 
@@ -10007,7 +10116,7 @@ static void opt_overlay_text_row(uint8_t *line_be, uint16_t x0, uint8_t gr, cons
 
 static void opt_rx_flush_partial_stripe(opt_rx_state_t *st, const uint8_t *st_data)
 {
-    if (!st->file_open || st->cur_stripe >= st->num_stripes || st->stripe_done[st->cur_stripe])
+    if (!st->file_open || st->cur_stripe >= st->num_stripes || st->stripe_done[st->cur_stripe] != OPT_STRIPE_PENDING)
     {
         return;
     }
@@ -10039,11 +10148,12 @@ static void opt_rx_flush_partial_stripe(opt_rx_state_t *st, const uint8_t *st_da
 
 static uint8_t opt_rx_load_stripe(opt_rx_state_t *st, uint16_t stripe_idx, uint8_t k_cur, uint8_t *st_data)
 {
-    st->cur_stripe    = stripe_idx;
-    st->cur_k         = k_cur;
-    st->cur_data_mask = st->block_have[stripe_idx];
-    st->cur_par_cnt   = 0U;
-    st->cur_par_mask  = 0U;
+    st->cur_stripe      = stripe_idx;
+    st->cur_k           = k_cur;
+    st->cur_data_mask   = st->block_have[stripe_idx];
+    st->cur_par_cnt     = 0U;
+    st->cur_par_mask    = 0U;
+    st->cur_cauchy_used = 0U;
 
     if (st->cur_data_mask == 0U || !st->file_open)
     {
@@ -10065,6 +10175,7 @@ static uint8_t opt_rx_load_stripe(opt_rx_state_t *st, uint16_t stripe_idx, uint8
                 {
                     st->cur_data_mask &= (uint16_t)~(1U << d);
                     st->block_have[stripe_idx] &= (uint16_t)~(1U << d);
+                    if (st->done_blocks > 0U) st->done_blocks--;
                 }
             }
         }
@@ -10076,16 +10187,21 @@ static uint8_t opt_rx_load_stripe(opt_rx_state_t *st, uint16_t stripe_idx, uint8
 static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
                                    uint8_t *st_data, uint8_t *st_par)
 {
-    st->total_rs_fixed += fr->rs_fixed;
+    st->last_cauchy_n = 0U;
 
-    if (!st->active || st->session_id != fr->session_id || st->file_size != fr->file_size)
+    if (!st->active || st->session_id != fr->session_id ||
+        st->file_size != fr->file_size || st->flags != fr->flags)
     {
+        uint16_t keep_frs = st->fail_rs;
+        uint16_t keep_fca = st->fail_cal;
         if (st->file_open)
         {
             f_close(&file);
             st->file_open = 0U;
         }
         memset(st, 0, sizeof(*st));
+        st->fail_rs      = keep_frs;
+        st->fail_cal     = keep_fca;
         st->active       = 1U;
         st->flags        = fr->flags;
         st->session_id   = fr->session_id;
@@ -10108,8 +10224,35 @@ static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
         st->file_open = 1U;
     }
 
-    if (fr->stripe_idx >= st->num_stripes || st->stripe_done[fr->stripe_idx])
+    if (fr->rs_fixed > 0U)
     {
+        st->rs_repaired_frames++;
+        st->total_rs_fixed += fr->rs_fixed;
+    }
+    st->last_rx_stripe = fr->stripe_idx;
+    st->last_rx_sym    = fr->sym_idx;
+    st->last_rx_k      = fr->k_cur;
+
+    if (fr->stripe_idx >= st->num_stripes)
+    {
+        return 0U;
+    }
+    /* Verify k_cur matches expected block count for this stripe */
+    uint16_t rem_blks = (uint16_t)(st->total_blocks - (uint16_t)(fr->stripe_idx * C3OPT_STRIPE_MAX_K));
+    uint8_t  exp_k    = (rem_blks > C3OPT_STRIPE_MAX_K) ? (uint8_t)C3OPT_STRIPE_MAX_K : (uint8_t)rem_blks;
+    if (fr->k_cur != exp_k)
+    {
+        return 0U;
+    }
+    if (fr->stripe_idx > st->max_stripe_seen)
+    {
+        st->max_stripe_seen = fr->stripe_idx;
+    }
+
+    if (st->stripe_done[fr->stripe_idx] != OPT_STRIPE_PENDING)
+    {
+        st->dup_frames++;
+        st->last_was_dup = 1U;
         return 0U;
     }
 
@@ -10119,6 +10262,7 @@ static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
         opt_rx_load_stripe(st, fr->stripe_idx, fr->k_cur, st_data);
     }
 
+    uint8_t got_new = 0U;
     if (fr->sym_idx < st->cur_k)
     {
         uint16_t bit = (uint16_t)(1U << fr->sym_idx);
@@ -10127,6 +10271,7 @@ static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
             memcpy(&st_data[(uint32_t)fr->sym_idx * C3OPT_BLOCK_BYTES], fr->payload, C3OPT_BLOCK_BYTES);
             st->cur_data_mask |= bit;
             st->done_blocks++;
+            got_new = 1U;
         }
     }
     else
@@ -10139,15 +10284,44 @@ static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
             memcpy(&st_par[(uint32_t)st->cur_par_cnt * C3OPT_BLOCK_BYTES], fr->payload, C3OPT_BLOCK_BYTES);
             st->cur_par_pidx[st->cur_par_cnt++] = pidx;
             st->cur_par_mask |= (uint8_t)(1U << pidx);
+            got_new = 1U;
         }
+    }
+
+    if (got_new)
+    {
+        st->new_frames++;
+        st->last_was_dup = 0U;
+    }
+    else
+    {
+        st->dup_frames++;
+        st->last_was_dup = 1U;
     }
 
     uint8_t have_d = opt_popcount16(st->cur_data_mask);
     if ((uint8_t)(have_d + st->cur_par_cnt) >= st->cur_k)
     {
         uint8_t need_solve = (uint8_t)(st->cur_k - have_d);
-        if (need_solve == 0U ||
-            c3opt_cauchy_solve(st_data, st->cur_data_mask, st_par, st->cur_par_pidx, st->cur_par_cnt, st->cur_k))
+        uint8_t solved_ok  = 1U;
+        if (need_solve > 0U)
+        {
+            solved_ok = c3opt_cauchy_solve(st_data, st->cur_data_mask, st_par,
+                                           st->cur_par_pidx, st->cur_par_cnt, st->cur_k);
+            if (solved_ok)
+            {
+                /* Commit solved state IMMEDIATELY because c3opt_cauchy_solve mutates st_par in place */
+                st->done_blocks     = (uint16_t)(st->done_blocks + need_solve);
+                st->cur_data_mask   = (uint16_t)((1UL << st->cur_k) - 1UL);
+                st->cur_par_cnt     = 0U;
+                st->cur_par_mask    = 0U;
+                st->cur_cauchy_used = 1U;
+                st->cauchy_stripes++;
+                st->cauchy_blocks   = (uint16_t)(st->cauchy_blocks + need_solve);
+                st->last_cauchy_n   = need_solve;
+            }
+        }
+        if (solved_ok)
         {
             uint32_t ofs    = (uint32_t)st->cur_stripe * C3OPT_STRIPE_MAX_K * C3OPT_BLOCK_BYTES;
             uint32_t wr_len = (uint32_t)st->cur_k * C3OPT_BLOCK_BYTES;
@@ -10155,10 +10329,8 @@ static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
             UINT bw = 0U;
             if (f_lseek(&file, ofs) == FR_OK && f_write(&file, st_data, wr_len, &bw) == FR_OK && bw == wr_len)
             {
-                st->done_blocks = (uint16_t)(st->done_blocks + need_solve);
-                st->cur_data_mask = (uint16_t)((1UL << st->cur_k) - 1UL);
                 st->block_have[st->cur_stripe]  = st->cur_data_mask;
-                st->stripe_done[st->cur_stripe] = 1U;
+                st->stripe_done[st->cur_stripe] = st->cur_cauchy_used ? OPT_STRIPE_CAUCHY_OK : OPT_STRIPE_DATA_OK;
                 st->done_stripes++;
                 if (st->done_stripes >= st->num_stripes)
                 {
@@ -10170,60 +10342,405 @@ static uint8_t opt_rx_ingest_frame(opt_rx_state_t *st, const c3opt_frame_t *fr,
     return 0U;
 }
 
-/* Pass 1: Stream 320x240 white-balanced live viewfinder + 50% translucent progress HUD + 160x120 luma thumb */
-static void __attribute__((optimize("O2"))) opt_rx_pass1_vf_and_thumb(
-    uint8_t *thumb, uint8_t *row_e, uint8_t *row_o,
-    const c3opt_corners_t *last_c, const opt_rx_state_t *st,
-    uint8_t exp_mode, uint8_t last_p95, uint8_t last_dec_rc, uint8_t last_fixed,
-    uint8_t *out_p95)
+/* Contrast-normalized center-ROI sharpness score (0..99, <0.15 ms) for manual-focus peaking */
+static uint8_t __attribute__((optimize("O2"))) opt_rx_focus_score(const uint8_t *thumb)
+{
+    uint8_t  gmin  = 255U;
+    uint8_t  gmax  = 0U;
+    uint32_t sum_e = 0UL;
+    uint32_t cnt   = 0UL;
+
+    for (uint16_t y = 30U; y <= 88U; y += 2U)
+    {
+        const uint8_t *row  = &thumb[y * C3OPT_THUMB_W];
+        const uint8_t *rown = &thumb[(uint16_t)(y + 1U) * C3OPT_THUMB_W];
+        for (uint16_t x = 40U; x < 119U; x++)
+        {
+            uint8_t v  = row[x];
+            if (v < gmin) gmin = v;
+            if (v > gmax) gmax = v;
+            int32_t dx = (int32_t)row[x + 1U] - (int32_t)v;
+            int32_t dy = (int32_t)rown[x]     - (int32_t)v;
+            sum_e += (uint32_t)(dx * dx + dy * dy);
+            cnt++;
+        }
+    }
+    uint32_t span = (gmax > gmin) ? (uint32_t)(gmax - gmin) : 0UL;
+    if (span < 24UL || cnt == 0UL)
+    {
+        return 0U;
+    }
+    uint32_t mean_e = sum_e / cnt;
+    uint32_t score  = (mean_e * 200UL) / (span * span);
+    if (score > 99UL) score = 99UL;
+    return (uint8_t)score;
+}
+
+/* Pre-formatted strings for zero-flicker 50% translucent inline HUD overlaid on full 320x240 VF */
+typedef struct
+{
+    char     top_mid[24];
+    char     top_foc[16];
+    char     top_fps[12];
+    char     dbg1[56];
+    char     dbg2[56];
+    char     bot_left[56];
+    uint16_t top_mid_col;
+    uint16_t top_foc_col;
+    uint8_t  track_state; /* 0 = OPT RX (searching), 1 = TRACK (corners found), 2 = LOCKED (decoding OK) */
+    uint8_t  dbg_en;
+    uint8_t  exp_mode;
+} opt_rx_hud_t;
+
+static void opt_rx_prepare_hud(opt_rx_hud_t *h, const opt_rx_state_t *st, uint8_t track_state, uint8_t dbg_en,
+                               uint8_t exp_mode, uint8_t last_w, uint8_t last_dec_rc,
+                               uint8_t last_fixed, uint16_t rx_fps_x10, int8_t cur_k1,
+                               uint8_t foc_cur, uint8_t foc_peak,
+                               uint16_t t_vf, uint16_t t_dec, uint16_t t_vs,
+                               uint16_t fast_ok, uint16_t fast_tot, uint16_t vf_ok, uint16_t vf_tot)
 {
     static const char *const s_exp_lbl[3] = { "AUTO", "60HZ", "50HZ" };
-    char top_mid[24];
-    char bot_left[40];
-    uint16_t top_mid_col = CYAN;
+    h->track_state = track_state;
+    h->dbg_en      = dbg_en;
+    h->exp_mode    = exp_mode;
 
-    if (!last_c->valid)
+    if (track_state == 0U)
     {
-        snprintf(top_mid, sizeof(top_mid), "ALIGN W:%3u", (unsigned int)last_p95);
-        top_mid_col = CYAN;
+        snprintf(h->top_mid, sizeof(h->top_mid), "ALIGN W:%3u", (unsigned int)last_w);
+        h->top_mid_col = CYAN;
+    }
+    else if (st->last_cauchy_n > 0U && last_dec_rc == 1U)
+    {
+        snprintf(h->top_mid, sizeof(h->top_mid), "C2+%u  W:%3u", (unsigned int)st->last_cauchy_n, (unsigned int)last_w);
+        h->top_mid_col = CYAN;
     }
     else if (last_dec_rc == 1U)
     {
-        snprintf(top_mid, sizeof(top_mid), "OK+%u W:%3u", (unsigned int)last_fixed, (unsigned int)last_p95);
-        top_mid_col = GREEN;
+        snprintf(h->top_mid, sizeof(h->top_mid), "OK+%u%c W:%3u",
+                 (unsigned int)last_fixed, st->last_was_dup ? '=' : ' ', (unsigned int)last_w);
+        h->top_mid_col = GREEN;
     }
     else if (last_dec_rc == 0U)
     {
-        snprintf(top_mid, sizeof(top_mid), "CAL? W:%3u", (unsigned int)last_p95);
-        top_mid_col = ORANGE;
+        snprintf(h->top_mid, sizeof(h->top_mid), "CAL?  W:%3u", (unsigned int)last_w);
+        h->top_mid_col = ORANGE;
     }
     else
     {
-        snprintf(top_mid, sizeof(top_mid), "%s W:%3u",
-                 (last_p95 >= 246U) ? "CLIP" : "RS? ", (unsigned int)last_p95);
-        top_mid_col = YELLOW;
+        snprintf(h->top_mid, sizeof(h->top_mid), "%s  W:%3u",
+                 (last_w >= 246U) ? "CLIP" : "RS? ", (unsigned int)last_w);
+        h->top_mid_col = YELLOW;
     }
 
-    uint16_t pct    = 0U;
-    uint16_t fill_w = 0U;
+    snprintf(h->top_foc, sizeof(h->top_foc), "FOC:%2u/%2u",
+             (unsigned int)foc_cur, (unsigned int)foc_peak);
+    if (foc_cur >= 35U && (uint16_t)foc_cur * 10U >= (uint16_t)foc_peak * 8U)
+    {
+        h->top_foc_col = GREEN;
+    }
+    else if (foc_cur >= 20U)
+    {
+        h->top_foc_col = YELLOW;
+    }
+    else
+    {
+        h->top_foc_col = ORANGE;
+    }
+
+    snprintf(h->top_fps, sizeof(h->top_fps), "%2u.%uF",
+             (unsigned int)(rx_fps_x10 / 10U), (unsigned int)(rx_fps_x10 % 10U));
+
+    if (dbg_en)
+    {
+        snprintf(h->dbg1, sizeof(h->dbg1), "N:%lu D:%lu RS?:%u C?:%u K:%d TL:%u+%u+%u",
+                 (unsigned long)st->new_frames, (unsigned long)st->dup_frames,
+                 (unsigned int)st->fail_rs, (unsigned int)st->fail_cal, (int)cur_k1,
+                 (unsigned int)(t_vf > 999U ? 999U : t_vf),
+                 (unsigned int)(t_dec > 999U ? 999U : t_dec),
+                 (unsigned int)(t_vs > 999U ? 999U : t_vs));
+        snprintf(h->dbg2, sizeof(h->dbg2), "RS1:%u C2:%us/%ub F:%u/%u V:%u/%u",
+                 (unsigned int)st->rs_repaired_frames,
+                 (unsigned int)st->cauchy_stripes, (unsigned int)st->cauchy_blocks,
+                 (unsigned int)fast_ok, (unsigned int)fast_tot,
+                 (unsigned int)vf_ok, (unsigned int)vf_tot);
+    }
+
     if (st->active && st->total_blocks > 0U)
     {
         uint32_t db = (st->done_blocks > st->total_blocks) ? st->total_blocks : st->done_blocks;
-        pct    = (uint16_t)((db * 100UL) / st->total_blocks);
-        fill_w = (uint16_t)((db * 298UL) / st->total_blocks);
-        snprintf(bot_left, sizeof(bot_left), "%3u%% %3lu/%3luKB S%u/%u F:%lu",
-                 (unsigned int)pct,
-                 (unsigned long)((db * 512UL + 511UL) / 1024UL),
-                 (unsigned long)((st->file_size + 1023UL) / 1024UL),
-                 (unsigned int)st->done_stripes,
-                 (unsigned int)st->num_stripes,
-                 (unsigned long)st->total_rs_fixed);
+        uint16_t pct = (uint16_t)((db * 100UL) / st->total_blocks);
+
+        uint16_t miss_cnt = 0U;
+        char miss_buf[18];
+        miss_buf[0] = '\0';
+        size_t mp = 0U;
+        uint16_t scan_lim = (st->num_stripes - st->done_stripes <= 6U)
+                            ? st->num_stripes
+                            : st->max_stripe_seen;
+        for (uint16_t s = 0U; s < scan_lim; s++)
+        {
+            if (st->stripe_done[s] == OPT_STRIPE_PENDING && s != st->cur_stripe)
+            {
+                miss_cnt++;
+                if (mp + 5U < sizeof(miss_buf))
+                {
+                    int n = snprintf(&miss_buf[mp], sizeof(miss_buf) - mp,
+                                     (mp == 0U) ? "%u" : ",%u", (unsigned int)s);
+                    if (n > 0) mp += (size_t)n;
+                }
+                else if (mp + 2U <= sizeof(miss_buf) && miss_buf[mp - 1U] != '+')
+                {
+                    miss_buf[mp++] = '+';
+                    miss_buf[mp]   = '\0';
+                }
+            }
+        }
+        if (miss_cnt > 0U)
+        {
+            snprintf(h->bot_left, sizeof(h->bot_left), "%3u%% S%u/%u MISS:%s",
+                     (unsigned int)pct, (unsigned int)st->done_stripes,
+                     (unsigned int)st->num_stripes, miss_buf);
+        }
+        else
+        {
+            const char *unit = ((st->flags & C3OPT_FLAG_COMP_MASK) != C3OPT_COMP_NONE) ? "KZ" : "KB";
+            snprintf(h->bot_left, sizeof(h->bot_left), "%3u%% %lu/%lu%s S%u/%u C:%u",
+                     (unsigned int)pct,
+                     (unsigned long)((db * 512UL + 511UL) / 1024UL),
+                     (unsigned long)((st->file_size + 1023UL) / 1024UL),
+                     unit,
+                     (unsigned int)st->done_stripes,
+                     (unsigned int)st->num_stripes,
+                     (unsigned int)st->cauchy_stripes);
+        }
     }
     else
     {
-        snprintf(bot_left, sizeof(bot_left), "WAIT SIGNAL  SHOT:%s", s_exp_lbl[exp_mode % 3U]);
+        snprintf(h->bot_left, sizeof(h->bot_left), "WAIT SIGNAL  SHOT:%s", s_exp_lbl[exp_mode % 3U]);
+    }
+}
+
+/* Inline 50% translucent overlay for any row y=0..239 (zero viewfinder obstruction, zero flicker) */
+static void __attribute__((optimize("O2"))) opt_overlay_row_translucent(
+    uint8_t *line, uint16_t y, const opt_rx_hud_t *h, const opt_rx_state_t *st,
+    const c3opt_corners_t *last_c, const int16_t cx_lcd[4], const int16_t cy_lcd[4])
+{
+    static const char *const s_exp_lbl[3] = { "AUTO", "60HZ", "50HZ" };
+
+    /* 1. Top 50% translucent status bar (y=0..19) + optional 50% translucent debug strip (y=20..47) */
+    if (y < 20U)
+    {
+        opt_darken_span_50(line, 0U, 319U);
+        if (y >= 4U && y < 16U)
+        {
+            uint8_t gr = (uint8_t)(y - 4U);
+            const char *st_lbl = (h->track_state == 2U) ? "LOCKED" : ((h->track_state == 1U) ? "TRACK " : "OPT RX");
+            uint16_t    st_col = (h->track_state == 2U) ? GREEN    : ((h->track_state == 1U) ? CYAN     : YELLOW);
+            opt_overlay_text_row(line, 6U,   gr, st_lbl, st_col);
+            opt_overlay_text_row(line, 52U,  gr, h->top_mid, h->top_mid_col);
+            opt_overlay_text_row(line, 138U, gr, h->top_foc, h->top_foc_col);
+            opt_overlay_text_row(line, 236U, gr, h->top_fps, CYAN);
+            opt_overlay_text_row(line, 284U, gr, s_exp_lbl[h->exp_mode % 3U], 0x9CD3U);
+        }
+    }
+    else if (h->dbg_en && y < 48U)
+    {
+        opt_darken_span_50(line, 0U, 319U);
+        if (y >= 21U && y < 33U)
+        {
+            opt_overlay_text_row(line, 6U, (uint8_t)(y - 21U), h->dbg1, 0x9CD3U);
+        }
+        else if (y >= 34U && y < 46U)
+        {
+            opt_overlay_text_row(line, 6U, (uint8_t)(y - 34U), h->dbg2, CYAN);
+        }
+    }
+    /* 2. Bottom 50% translucent HUD (y=204..239: 16+4 block map + segmented stripe bar + status) */
+    else if (y >= 204U)
+    {
+        opt_darken_span_50(line, 0U, 319U);
+        if (y >= 206U && y <= 210U)
+        {
+            if (st->active && st->cur_stripe < st->num_stripes)
+            {
+                uint8_t k_cur = st->cur_k;
+                uint8_t st_st = st->stripe_done[st->cur_stripe];
+                for (uint8_t d = 0U; d < 16U; d++)
+                {
+                    if (d >= k_cur) break;
+                    uint16_t x0 = (uint16_t)(10U + (uint16_t)d * 16U);
+                    uint16_t col;
+                    if (st_st == OPT_STRIPE_CAUCHY_OK) col = CYAN;
+                    else if ((st->cur_data_mask & (uint16_t)(1U << d)) != 0U) col = GREEN;
+                    else col = 0x2104U;
+                    opt_blend_span_50(line, x0, (uint16_t)(x0 + 13U), col);
+                }
+                for (uint8_t p = 0U; p < 4U; p++)
+                {
+                    uint16_t x0 = (uint16_t)(274U + (uint16_t)p * 9U);
+                    opt_blend_span_50(line, x0, (uint16_t)(x0 + 6U),
+                                      (p < st->cur_par_cnt) ? YELLOW : 0x2104U);
+                }
+            }
+        }
+        else if (y == 214U || y == 223U)
+        {
+            for (uint16_t x = 10U; x <= 309U; x++) opt_put_px(line, x, CYAN);
+            if (st->active && st->num_stripes > 0U && st->cur_stripe < st->num_stripes)
+            {
+                uint16_t cx0 = (uint16_t)(11U + ((uint32_t)st->cur_stripe * 298UL) / st->num_stripes);
+                uint16_t cx1 = (uint16_t)(11U + ((uint32_t)(st->cur_stripe + 1U) * 298UL) / st->num_stripes);
+                if (cx1 > cx0) cx1--;
+                if (cx1 > 308U) cx1 = 308U;
+                for (uint16_t x = cx0; x <= cx1; x++) opt_put_px(line, x, WHITE);
+            }
+        }
+        else if (y > 214U && y < 223U)
+        {
+            opt_put_px(line, 10U, CYAN);
+            opt_put_px(line, 309U, CYAN);
+            if (st->active && st->num_stripes > 0U)
+            {
+                for (uint16_t s = 0U; s < st->num_stripes; s++)
+                {
+                    uint16_t x0 = (uint16_t)(11U + ((uint32_t)s * 298UL) / st->num_stripes);
+                    uint16_t x1 = (uint16_t)(11U + ((uint32_t)(s + 1U) * 298UL) / st->num_stripes);
+                    if (x1 > x0) x1--;
+                    if (x1 > 308U) x1 = 308U;
+                    uint16_t scol = 0U;
+                    if (st->stripe_done[s] == OPT_STRIPE_DATA_OK)        scol = GREEN;
+                    else if (st->stripe_done[s] == OPT_STRIPE_CAUCHY_OK) scol = CYAN;
+                    else if (st->block_have[s] != 0U || (s == st->cur_stripe && st->cur_data_mask != 0U)) scol = YELLOW;
+                    else if (s < st->max_stripe_seen)                    scol = RED;
+                    if (scol != 0U)
+                    {
+                        opt_blend_span_50(line, x0, x1, scol);
+                    }
+                }
+            }
+        }
+        else if (y >= 226U && y < 238U)
+        {
+            uint8_t gr = (uint8_t)(y - 226U);
+            opt_overlay_text_row(line, 10U,  gr, h->bot_left, st->active ? YELLOW : 0x9CD3U);
+            opt_overlay_text_row(line, 264U, gr, "ASA:EXIT", CYAN);
+        }
     }
 
+    /* 3. Viewfinder framing brackets (always visible, full-screen) */
+    if (y == 28U || y == 199U)
+    {
+        for (uint16_t x = 28U; x <= 42U; x++) opt_put_px(line, x, CYAN);
+        for (uint16_t x = 277U; x <= 291U; x++) opt_put_px(line, x, CYAN);
+    }
+    else if ((y > 28U && y <= 42U) || (y >= 185U && y < 199U))
+    {
+        opt_put_px(line, 28U, CYAN);
+        opt_put_px(line, 291U, CYAN);
+    }
+
+    /* 4. Live GREEN corner lock crosshairs (drawn across full 0..239 even under translucent HUD!) */
+    for (uint8_t q = 0U; q < 4U; q++)
+    {
+        if ((last_c->found_mask & (1U << q)) == 0U) continue;
+        int16_t dy = (int16_t)y - cy_lcd[q];
+        if (dy == 0)
+        {
+            for (int16_t dx = -4; dx <= 4; dx++)
+            {
+                int16_t xx = cx_lcd[q] + dx;
+                if (xx >= 0 && xx < 320) opt_put_px(line, (uint16_t)xx, GREEN);
+            }
+        }
+        else if (dy >= -4 && dy <= 4)
+        {
+            if (cx_lcd[q] >= 0 && cx_lcd[q] < 320) opt_put_px(line, (uint16_t)cx_lcd[q], GREEN);
+        }
+    }
+}
+
+/*
+ * Ultra-fast 160-px single-G Bayer row sampler + doubled 320-px monochrome RGB565 renderer:
+ *   - Expects FIFO at byte 0 of an even GRBG row (644 B = 2 left pad + 640 active + 2 right pad).
+ *   - Skips 4 bytes (2 pad + G0 + R0), then reads 160 G bytes at x = 2, 6, 10, ..., 638 (center of
+ *     each 4-px cell!) while interleaving LUT lookup, 32-bit doubled LCD store, thumb[tx], and hist32
+ *     into the 3 skipped RCLK pulses per sample -> exact 4 + 160*4 = 644 bytes in ~49 us/row!
+ */
+static void __attribute__((optimize("O3"))) opt_rx_read_g_160_mono(
+    uint8_t *line_be, uint8_t *trow, uint16_t *hist32, const uint16_t *mono_be)
+{
+    GPIO_TypeDef *const rclk_port = OV7725_RCLK_GPIO_Port;
+    const uint32_t      rclk_pin  = OV7725_RCLK_Pin;
+    GPIO_TypeDef *const data_port = GPIOG;
+    uint32_t           *dst32     = (uint32_t *)(void *)line_be;
+
+    fifo_skip_4();
+    for (uint16_t tx = 0U; tx < 160U; tx++)
+    {
+        rclk_port->BRR  = rclk_pin;
+        uint32_t g      = (data_port->IDR >> 1) & 0xFFUL;
+        rclk_port->BSRR = rclk_pin;
+
+        uint32_t m      = (uint32_t)mono_be[g];
+        rclk_port->BRR  = rclk_pin;
+        uint32_t pair   = m | (m << 16);
+        rclk_port->BSRR = rclk_pin;
+
+        *dst32++        = pair;
+        rclk_port->BRR  = rclk_pin;
+        *trow++         = (uint8_t)g;
+        rclk_port->BSRR = rclk_pin;
+
+        hist32[g >> 3]++;
+        rclk_port->BRR  = rclk_pin;
+        rclk_port->BSRR = rclk_pin;
+    }
+}
+
+/* Compute 4-byte-aligned horizontal Bayer byte span [lo..hi) covering every cell bucketed on row vy */
+static inline void opt_rx_row_span(const c3opt_pass2_ws_t *ws, uint16_t vy, uint16_t *out_lo, uint16_t *out_hi)
+{
+    uint16_t idx    = ws->head[vy];
+    uint16_t min_cx = 636U;
+    uint16_t max_cx = 0U;
+    while (idx != 0xFFFFU)
+    {
+        uint16_t cx = (uint16_t)(ws->cell_sx[idx] & ~1U);
+        if (cx < min_cx) min_cx = cx;
+        if (cx > max_cx) max_cx = cx;
+        idx = ws->next[idx];
+    }
+    uint16_t lo = (uint16_t)((min_cx + 2U) & ~3U);
+    uint16_t hi = (uint16_t)((max_cx + 7U) & ~3U);
+    if (hi > 644U) hi = 644U;
+    *out_lo = lo;
+    *out_hi = hi;
+}
+
+/* Leading-edge instant short-press detector for ASA (KEYISO) inside Optical RX loop */
+static inline uint8_t opt_rx_asa_pressed(void)
+{
+    if (HAL_GPIO_ReadPin(KEYISO_GPIO_Port, KEYISO_Pin) == GPIO_PIN_RESET)
+    {
+        for (volatile uint32_t d = 0U; d < 150U; d++) { __NOP(); }
+        if (HAL_GPIO_ReadPin(KEYISO_GPIO_Port, KEYISO_Pin) == GPIO_PIN_RESET)
+        {
+            return 1U;
+        }
+    }
+    return 0U;
+}
+
+/*
+ * Fast Full-Screen 320x240 Monochrome Viewfinder Pass with inline 50% translucent HUD (~48 ms):
+ *   - Proven Version-A single-G 160x120 reader directly into thumb[160x120] + P95 histogram.
+ *   - Waits for previous line1 DMA before GPIOG read (zero FSMC/AL422B power-rail contention).
+ *   - Checks ASA short-press every 16 rows (~6 ms) for instant zero-lag exit.
+ */
+static void __attribute__((optimize("O2"))) opt_rx_vf_pass_mono(
+    uint8_t *thumb, const uint16_t *mono_be, const c3opt_corners_t *last_c,
+    const opt_rx_hud_t *hud, const opt_rx_state_t *st, uint8_t *out_p95, uint8_t *out_asa)
+{
     int16_t cx_lcd[4], cy_lcd[4];
     for (uint8_t q = 0U; q < 4U; q++)
     {
@@ -10231,154 +10748,238 @@ static void __attribute__((optimize("O2"))) opt_rx_pass1_vf_and_thumb(
         cy_lcd[q] = (int16_t)(last_c->y_q4[q] >> 5);
     }
 
-    uint16_t tacc[C3OPT_THUMB_W];
     uint16_t hist32[32];
     memset(hist32, 0, sizeof(hist32));
-    const uint8_t *const lr = s_lut_r6;
-    const uint8_t *const lg = s_lut_g6;
-    const uint8_t *const lb = s_lut_b6;
 
     lcd_set_window(0U, 0U, 320U, 240U);
     lcd_write_ram_prepare();
     fifo_prepare_read();
 
-    for (uint16_t vy = 0U; vy < 240U; vy++)
+    for (uint16_t vy = 0U; vy < 240U; vy += 2U)
     {
-        fifo_read_bytes(row_e, 644U);
-        fifo_read_bytes(row_o, 644U);
-
-        uint8_t *line = s_line_buf[vy & 1U];
-        uint8_t  odd_pair = (uint8_t)(vy & 1U);
-        uint8_t *trow = &thumb[(vy >> 1) * C3OPT_THUMB_W];
-
-        lcd_dma_wait(); /* Ensure previous DMA using this ping-pong slot finished */
-
-        for (uint16_t tx = 0U; tx < 160U; tx++)
+        uint8_t *line0 = s_line_buf[0];
+        uint8_t *line1 = s_line_buf[1];
+        lcd_dma_wait();
+        if (out_asa != NULL && (vy & 30U) == 0U && opt_rx_asa_pressed())
         {
-            uint16_t x0 = (uint16_t)(tx * 4U + 2U);
-            /* Pixel 0 (vx = 2*tx): apply camera white-balanced RGB6 LUTs so preview is color-neutral */
-            uint8_t g0 = row_e[x0];
-            uint8_t r0 = row_e[x0 + 1U];
-            uint8_t b0 = row_o[x0];
-            uint8_t g1 = row_o[x0 + 1U];
-            uint8_t gm0 = (uint8_t)(((uint16_t)g0 + (uint16_t)g1) >> 1);
-            uint16_t rgb0 = (uint16_t)(((uint16_t)(lr[r0] & 0x3EU) << 10) | ((uint16_t)lg[gm0] << 5) | (lb[b0] >> 1));
-            uint16_t o0 = (uint16_t)(tx * 4U);
-            line[o0]      = (uint8_t)(rgb0 >> 8);
-            line[o0 + 1U] = (uint8_t)(rgb0 & 0xFFU);
-
-            /* Pixel 1 (vx = 2*tx + 1) */
-            uint8_t g2 = row_e[x0 + 2U];
-            uint8_t r1 = row_e[x0 + 3U];
-            uint8_t b1 = row_o[x0 + 2U];
-            uint8_t g3 = row_o[x0 + 3U];
-            uint8_t gm1 = (uint8_t)(((uint16_t)g2 + (uint16_t)g3) >> 1);
-            uint16_t rgb1 = (uint16_t)(((uint16_t)(lr[r1] & 0x3EU) << 10) | ((uint16_t)lg[gm1] << 5) | (lb[b1] >> 1));
-            line[o0 + 2U] = (uint8_t)(rgb1 >> 8);
-            line[o0 + 3U] = (uint8_t)(rgb1 & 0xFFU);
-
-            /* True Bayer luminance sum over 4x2 = 8 raw samples -> accumulate across 2 vy rows = 16 samples */
-            uint16_t s8 = (uint16_t)g0 + r0 + b0 + g1 + g2 + r1 + b1 + g3;
-            if (!odd_pair)
-            {
-                tacc[tx] = s8;
-            }
-            else
-            {
-                uint8_t lum = (uint8_t)((tacc[tx] + s8 + 8U) >> 4);
-                trow[tx] = lum;
-                hist32[lum >> 3]++;
-            }
+            *out_asa = 1U;
+            return;
         }
 
-        /* Inline HUD overlays (zero flicker) */
-        if (vy < 20U)
-        {
-            opt_darken_span_50(line, 0U, 319U);
-            if (vy >= 4U && vy < 16U)
-            {
-                uint8_t gr = (uint8_t)(vy - 4U);
-                opt_overlay_text_row(line, 8U,   gr, "OPTICAL RX", YELLOW);
-                opt_overlay_text_row(line, 118U, gr, top_mid, top_mid_col);
-                opt_overlay_text_row(line, 286U, gr, s_exp_lbl[exp_mode % 3U], 0x9CD3U);
-            }
-        }
-        else if (vy >= 212U)
-        {
-            /* 28px bottom 50% translucent progress bar HUD */
-            opt_darken_span_50(line, 0U, 319U);
-            if (vy == 215U || vy == 223U)
-            {
-                for (uint16_t x = 10U; x <= 309U; x++) opt_put_px(line, x, CYAN);
-            }
-            else if (vy > 215U && vy < 223U)
-            {
-                opt_put_px(line, 10U, CYAN);
-                opt_put_px(line, 309U, CYAN);
-                if (fill_w > 0U)
-                {
-                    uint16_t fcol = (pct >= 100U) ? GREEN : CYAN;
-                    opt_blend_span_50(line, 11U, (uint16_t)(10U + fill_w), fcol);
-                }
-            }
-            else if (vy >= 226U && vy < 238U)
-            {
-                uint8_t gr = (uint8_t)(vy - 226U);
-                opt_overlay_text_row(line, 10U,  gr, bot_left, st->active ? YELLOW : 0x9CD3U);
-                opt_overlay_text_row(line, 262U, gr, "ASA:EXIT", CYAN);
-            }
-        }
-        else
-        {
-            /* Viewfinder framing brackets (28..291 x 28..203) */
-            if (vy == 28U || vy == 203U)
-            {
-                for (uint16_t x = 28U; x <= 42U; x++) opt_put_px(line, x, CYAN);
-                for (uint16_t x = 277U; x <= 291U; x++) opt_put_px(line, x, CYAN);
-            }
-            else if ((vy > 28U && vy <= 42U) || (vy >= 189U && vy < 203U))
-            {
-                opt_put_px(line, 28U, CYAN);
-                opt_put_px(line, 291U, CYAN);
-            }
+        opt_rx_read_g_160_mono(line0, &thumb[(vy >> 1) * C3OPT_THUMB_W], hist32, mono_be);
+        memcpy(line1, line0, 640U);
+        opt_overlay_row_translucent(line0, vy, hud, st, last_c, cx_lcd, cy_lcd);
+        lcd_dma_send(line0, 640U);
 
-            /* Live GREEN corner lock crosshairs */
-            for (uint8_t q = 0U; q < 4U; q++)
-            {
-                if ((last_c->found_mask & (1U << q)) == 0U) continue;
-                int16_t dy = (int16_t)vy - cy_lcd[q];
-                if (dy == 0)
-                {
-                    for (int16_t dx = -4; dx <= 4; dx++)
-                    {
-                        int16_t xx = cx_lcd[q] + dx;
-                        if (xx >= 0 && xx < 320) opt_put_px(line, (uint16_t)xx, GREEN);
-                    }
-                }
-                else if (dy >= -4 && dy <= 4)
-                {
-                    if (cx_lcd[q] >= 0 && cx_lcd[q] < 320) opt_put_px(line, (uint16_t)cx_lcd[q], GREEN);
-                }
-            }
+        /* Skip odd Bayer row + next odd VF pair (3 * 644 = 1,932 B) while line0 DMA runs! */
+        if (vy < 238U)
+        {
+            fifo_skip_bytes(3UL * 644UL);
         }
 
-        lcd_dma_send(line, 640U);
+        opt_overlay_row_translucent(line1, (uint16_t)(vy + 1U), hud, st, last_c, cx_lcd, cy_lcd);
+        lcd_dma_wait();
+        lcd_dma_send(line1, 640U);
     }
     lcd_dma_wait();
 
-    /* Compute exact P95 luminance (top 5% = 960 pixels out of 19,200) for clipping-free screen AEC */
-    uint32_t acc = 0UL;
-    uint8_t  p95 = 128U;
-    for (int8_t b = 31; b >= 0; b--)
+    if (out_p95 != NULL)
     {
-        acc += hist32[b];
-        if (acc >= 960UL)
+        uint32_t acc = 0UL;
+        uint8_t  p95 = 128U;
+        for (int8_t b = 31; b >= 0; b--)
         {
-            p95 = (uint8_t)((uint8_t)b * 8U + 4U);
-            break;
+            acc += hist32[b];
+            if (acc >= 960UL)
+            {
+                p95 = (uint8_t)((uint8_t)b * 8U + 4U);
+                break;
+            }
+        }
+        *out_p95 = p95;
+    }
+}
+
+/*
+ * Fast Decode-Only Pass 1 (~15-18 ms, ZERO LCD/FSMC traffic!):
+ *   - Populates ONLY the +/-14 thumb-row horizontal bands around prev_corners directly into thumb[160x120]
+ *     using the exact same G(4*tx+2, 4*ty) sampling as opt_rx_read_g_160_mono(), skipping all other rows
+ *     and stopping immediately after the lowest corner band!
+ */
+static void __attribute__((optimize("O3"))) opt_rx_sample_thumb_bands(
+    uint8_t *thumb, const c3opt_corners_t *prev)
+{
+    GPIO_TypeDef *const rclk_port = OV7725_RCLK_GPIO_Port;
+    const uint32_t      rclk_pin  = OV7725_RCLK_Pin;
+    GPIO_TypeDef *const data_port = GPIOG;
+
+    uint8_t row_need[C3OPT_THUMB_H];
+    memset(row_need, 0, sizeof(row_need));
+    for (uint8_t q = 0U; q < 4U; q++)
+    {
+        int16_t ty = (int16_t)(prev->y_q4[q] >> 6);
+        int16_t y0 = ty - 14;
+        int16_t y1 = ty + 14;
+        if (y0 < 2)   y0 = 2;
+        if (y1 > 117) y1 = 117;
+        for (int16_t y = y0; y <= y1; y++)
+        {
+            row_need[(uint16_t)y] = 1U;
         }
     }
-    if (out_p95 != NULL) *out_p95 = p95;
+
+    fifo_prepare_read();
+    uint32_t pending_skip = 0UL;
+    for (uint16_t ty = 0U; ty < C3OPT_THUMB_H; ty++)
+    {
+        if (row_need[ty] == 0U)
+        {
+            pending_skip += 4UL * 644UL;
+            continue;
+        }
+        if (pending_skip > 0UL)
+        {
+            fifo_skip_bytes(pending_skip);
+        }
+        fifo_skip_4();
+        uint8_t *trow = &thumb[ty * C3OPT_THUMB_W];
+        for (uint16_t tx = 0U; tx < C3OPT_THUMB_W; tx++)
+        {
+            rclk_port->BRR  = rclk_pin;
+            uint8_t g       = (uint8_t)(data_port->IDR >> 1);
+            rclk_port->BSRR = rclk_pin;
+            *trow++         = g;
+            FIFO_SKIP_1(rclk_port, rclk_pin);
+            FIFO_SKIP_1(rclk_port, rclk_pin);
+            FIFO_SKIP_1(rclk_port, rclk_pin);
+        }
+        pending_skip = 3UL * 644UL;
+    }
+}
+
+/* Single-pass sparse FIFO sampler: skips all non-bucket rows AND horizontal margins outside [lo..hi] */
+static void __attribute__((optimize("O2"))) opt_rx_sparse_sample(c3opt_pass2_ws_t *ws, uint8_t *row_e, uint8_t *row_o)
+{
+    fifo_prepare_read();
+    uint32_t pending_skip = 0UL;
+    for (uint16_t y = 0U; y < 480U; y += 2U)
+    {
+        uint16_t vy = (uint16_t)(y >> 1);
+        if (ws->head[vy] == 0xFFFFU)
+        {
+            pending_skip += 2UL * 644UL;
+            continue;
+        }
+        uint16_t lo, hi;
+        opt_rx_row_span(ws, vy, &lo, &hi);
+        uint16_t span = (uint16_t)(hi - lo);
+
+        fifo_skip_bytes(pending_skip + (uint32_t)lo);
+        fifo_read_bytes(&row_e[lo], span);
+        fifo_skip_bytes((uint32_t)(644U - hi) + (uint32_t)lo);
+        fifo_read_bytes(&row_o[lo], span);
+        pending_skip = (uint32_t)(644U - hi);
+
+        c3opt_sample_bayer_pair(y, row_e, row_o, ws);
+    }
+}
+
+typedef struct
+{
+    FIL     *f_in;
+    FIL     *f_out;
+    uint8_t  last_pct;
+} opt_rx_dec_io_t;
+
+static uint32_t opt_rx_dec_read_cb(void *user, uint8_t *dst, uint32_t max_len)
+{
+    opt_rx_dec_io_t *io = (opt_rx_dec_io_t *)user;
+    UINT br = 0U;
+    if (f_read(io->f_in, dst, max_len, &br) != FR_OK)
+    {
+        return 0UL;
+    }
+    return (uint32_t)br;
+}
+
+static uint8_t opt_rx_dec_write_cb(void *user, const uint8_t *src, uint32_t len,
+                                   uint32_t done, uint32_t total)
+{
+    opt_rx_dec_io_t *io = (opt_rx_dec_io_t *)user;
+    UINT bw = 0U;
+    if (f_write(io->f_out, src, len, &bw) != FR_OK || bw != len)
+    {
+        return 0U;
+    }
+    if (total > 0UL)
+    {
+        uint8_t pct = (uint8_t)((done >= total) ? 100U : ((done * 100UL) / total));
+        if (pct == 100U || (uint8_t)(pct - io->last_pct) >= 4U)
+        {
+            io->last_pct = pct;
+            uint16_t fill_w = (uint16_t)(((uint32_t)pct * 216UL) / 100UL);
+            if (fill_w > 0U)
+            {
+                lcd_fill(52U, 152U, (uint16_t)(52U + fill_w - 1U), 163U, CYAN);
+            }
+            char ptxt[12];
+            snprintf(ptxt, sizeof(ptxt), "%3u%%", (unsigned int)pct);
+            g_back_color = 0x1082U;
+            lcd_show_string(148U, 170U, 30U, 12U, 12U, ptxt, WHITE);
+        }
+    }
+    return 1U;
+}
+
+/* Stream-decompress in_path -> out_path using caller scratch (0 B .bss), then replace in_path */
+static uint8_t __attribute__((noinline)) opt_rx_decompress_sd_file(
+    uint8_t *scratch, uint32_t scratch_sz,
+    const char *in_path, const char *out_path, uint8_t use_bcj)
+{
+    if (scratch == NULL || scratch_sz < (C3OPT_LZMA_SCRATCH_MIN + (uint32_t)sizeof(FIL)))
+    {
+        return 0U;
+    }
+
+    fw_upd_draw_msg_box("DECOMPRESSING...",
+                        use_bcj ? "LZMA1 + THUMB-2 BCJ" : "LZMA1 STREAM",
+                        "PLEASE WAIT (DO NOT POWER OFF)", CYAN);
+    lcd_draw_rectangle(50U, 150U, 269U, 165U, WHITE);
+    lcd_fill(52U, 152U, 267U, 163U, BLACK);
+
+    /* Place second FIL handle in idle tail of 32.2 KB scratch (offset 30320 + ~556 <= 32200) */
+    FIL *f_out = (FIL *)(void *)(scratch + C3OPT_LZMA_SCRATCH_MIN);
+    if (f_open(&file, in_path, FA_READ) != FR_OK)
+    {
+        return 0U;
+    }
+    if (f_open(f_out, out_path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK)
+    {
+        f_close(&file);
+        return 0U;
+    }
+
+    opt_rx_dec_io_t io = { .f_in = &file, .f_out = f_out, .last_pct = 0U };
+    uint32_t orig_size = 0UL;
+    uint8_t ok = c3opt_lzma_decompress(scratch, C3OPT_LZMA_SCRATCH_MIN, use_bcj,
+                                       opt_rx_dec_read_cb, opt_rx_dec_write_cb, &io, &orig_size);
+    FRESULT cr_out = f_close(f_out);
+    f_close(&file);
+
+    if (!ok || cr_out != FR_OK || orig_size == 0UL)
+    {
+        (void)f_unlink(in_path);
+        (void)f_unlink(out_path);
+        return 0U;
+    }
+
+    (void)f_unlink(in_path);
+    if (f_rename(out_path, in_path) != FR_OK)
+    {
+        (void)f_unlink(out_path);
+        return 0U;
+    }
+    return 1U;
 }
 
 /* Returns: 0 = cancelled/error, 1 = FW .c3fw saved to /CAYE_FW/c3m1_app.c3fw, 2 = LUT .c3f saved */
@@ -10399,50 +11000,84 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
     }
     key_init_state();
 
-    /* Ensure viewfinder WB LUTs are built at 1x neutral boost (fixes yellow tint on raw preview) */
+    /* Build neutral 1x gamma LUTs and 256-entry BE RGB565 monochrome LUT in scratch */
     raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, 256U, 1U, 100U, 16U);
 
-    uint8_t *const st_data = scratch + OPT_RX_ST_DATA_OFF;
-    uint8_t *const st_par  = scratch + OPT_RX_ST_PAR_OFF;
-    uint8_t *const thumb   = scratch + OPT_RX_THUMB_OFF;
-    uint8_t *const row_e   = scratch + OPT_RX_ROW0_OFF;
-    uint8_t *const row_o   = scratch + OPT_RX_ROW1_OFF;
-    uint8_t *const raw_buf = scratch + OPT_RX_RAW_OFF;
+    uint8_t *const  st_data = scratch + OPT_RX_ST_DATA_OFF;
+    uint8_t *const  st_par  = scratch + OPT_RX_ST_PAR_OFF;
+    uint8_t *const  thumb   = scratch + OPT_RX_THUMB_OFF;
+    uint8_t *const  row_e   = scratch + OPT_RX_ROW0_OFF;
+    uint8_t *const  row_o   = scratch + OPT_RX_ROW1_OFF;
+    uint8_t *const  raw_buf = scratch + OPT_RX_RAW_OFF;
+    uint16_t *const mono_be = (uint16_t *)(void *)(scratch + OPT_RX_MONO_LUT_OFF);
     c3opt_pass2_ws_t *const ws = (c3opt_pass2_ws_t *)(void *)(scratch + OPT_RX_THUMB_OFF);
+
+    for (uint16_t i = 0U; i < 256U; i++)
+    {
+        uint16_t g6 = (uint16_t)s_lut_g6[i];
+        uint16_t c  = (uint16_t)(((g6 & 0x3EU) << 10) | (g6 << 5) | (g6 >> 1));
+        mono_be[i]  = (uint16_t)((c >> 8) | ((c & 0xFFU) << 8));
+    }
 
     opt_rx_state_t st;
     memset(&st, 0, sizeof(st));
     st.cur_stripe = 0xFFFFU;
 
     c3opt_corners_t corners;
+    c3opt_corners_t prev_corners;
     memset(&corners, 0, sizeof(corners));
+    memset(&prev_corners, 0, sizeof(prev_corners));
     c3opt_frame_t rx_frame;
+    opt_rx_hud_t  hud;
 
     /* Closed-loop screen exposure:
-     *   exp_mode 0 = AUTO (AEC 4..459 lines + GAIN 1x..8x targeting P95 white ~198 DN -> zero highlight clip!)
+     *   exp_mode 0 = AUTO (AEC 4..459 lines + GAIN 1x..8x targeting white ~198 DN -> zero highlight clip!)
      *   exp_mode 1 = 60HZ (locked 1/60s=383 lines + GAIN)
      *   exp_mode 2 = 50HZ (locked 1/50s=459 lines + GAIN) */
     uint8_t  exp_mode    = 0U;
     uint32_t cur_aec     = 64UL;  /* Start near ~1/360s @ 1x gain (ideal for bright laptop/phone screens) */
     uint16_t cur_gain_q4 = 16U;   /* 1.0x gain */
+    uint8_t  ae_settle   = 2U;    /* Skip 2 OV7725 latch frames after every AEC/GAIN write (zero hunting) */
     ov7725_apply_exact_lines(cur_aec, ov7725_gain_q4_to_reg(cur_gain_q4), NULL);
     vsync_reset_idle();
     (void)wait_vsync_state(2U, 300UL);
 
-    /* Auto-barrel distortion lock: starts with configured lens_distort (or -36 for stock 6mm F1.6),
-     * cycles through {-36, 0, -24} if 3 consecutive locked frames fail RS/CRC */
-    int8_t  k1_candidates[3] = {
-        (g_cfg.lens_distort != 0) ? g_cfg.lens_distort : -36,
-        (g_cfg.lens_distort != 0) ? (int8_t)-36 : (int8_t)0,
-        (g_cfg.lens_distort != 0) ? (int8_t)0   : (int8_t)-24
+    /* Deduplicated barrel distortion candidates (uses configured lens_distort + calibrated optical center) */
+    int8_t k1_first = (g_cfg.lens_distort != 0) ? g_cfg.lens_distort : (int8_t)-36;
+    int8_t k1_candidates[3] = {
+        k1_first,
+        (k1_first != (int8_t)-36) ? (int8_t)-36 : (int8_t)-24,
+        (int8_t)0
     };
     uint8_t k1_idx      = 0U;
     uint8_t k1_fails    = 0U;
 
-    uint8_t result      = 0U;
-    uint8_t last_p95    = 128U;
-    uint8_t last_dec_rc = 2U;
-    uint8_t last_fixed  = 0U;
+    uint8_t  dbg_en      = (g_cfg.debug_info != 0U) ? 1U : 0U;
+    uint8_t  track_state = 0U;
+    uint8_t  vf_div      = 0U;
+    uint8_t  vsync_armed = 0U;
+    uint8_t  result      = 0U;
+    uint8_t  last_w      = 128U;
+    uint8_t  last_dec_rc = 2U;
+    uint8_t  last_fixed  = 0U;
+
+    uint16_t prof_vf_ms  = 0U;
+    uint16_t prof_dec_ms = 0U;
+    uint16_t prof_vs_ms  = 0U;
+    uint16_t lock_vf_ms  = 0U;
+    uint16_t lock_dec_ms = 0U;
+    uint16_t lock_vs_ms  = 0U;
+    uint16_t fast_ok     = 0U;
+    uint16_t fast_tot    = 0U;
+    uint16_t vf_ok       = 0U;
+    uint16_t vf_tot      = 0U;
+    uint8_t  foc_cur     = 0U;
+    uint8_t  foc_peak    = 0U;
+    uint32_t foc_decay_t = HAL_GetTick();
+
+    uint32_t fps_t0      = HAL_GetTick();
+    uint16_t fps_frames  = 0U;
+    uint16_t rx_fps_x10  = 0U;
 
     while (1)
     {
@@ -10462,7 +11097,7 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
         {
             *last_act_tick = HAL_GetTick();
         }
-        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+        if ((evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG)) || opt_rx_asa_pressed())
         {
             break;
         }
@@ -10473,30 +11108,196 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
             else if (exp_mode == 2U) { cur_aec = 459UL; cur_gain_q4 = 16U; }
             else                     { cur_aec = 64UL;  cur_gain_q4 = 16U; }
             ov7725_apply_exact_lines(cur_aec, ov7725_gain_q4_to_reg(cur_gain_q4), NULL);
+            ae_settle = 2U;
+            vf_div    = 0U; /* Immediately refresh HUD to show new exposure mode */
         }
 
-        /* Latch 1 fresh sensor frame into AL422B */
-        vsync_reset_idle();
-        if (!wait_vsync_state(2U, 250UL))
+        /* Pipelined VSYNC wait with instant short-press ASA polling */
+        uint32_t t_vs0 = HAL_GetTick();
+        if (!vsync_armed)
+        {
+            vsync_reset_idle();
+        }
+        vsync_armed = 0U;
+        uint8_t asa_hit = 0U;
+        uint8_t vs_ok   = 1U;
+        while (g_vsync_state != 2U)
+        {
+            if (opt_rx_asa_pressed())
+            {
+                asa_hit = 1U;
+                break;
+            }
+            if ((HAL_GetTick() - t_vs0) >= 250UL)
+            {
+                __disable_irq();
+                OV7725_WEN(0);
+                g_vsync_state = 0U;
+                __enable_irq();
+                vs_ok = 0U;
+                break;
+            }
+        }
+        if (asa_hit)
+        {
+            break;
+        }
+        if (!vs_ok)
         {
             continue;
         }
+        prof_vs_ms = (uint16_t)(HAL_GetTick() - t_vs0);
 
-        /* Pass 1: White-balanced live viewfinder + 50% translucent progress HUD + 160x120 luma thumb */
-        uint8_t p95 = 128U;
-        opt_rx_pass1_vf_and_thumb(thumb, row_e, row_o, &corners, &st,
-                                  exp_mode, last_p95, last_dec_rc, last_fixed, &p95);
-        last_p95 = p95;
+        uint8_t w_meas  = last_w;
+        uint8_t decoded = 0U;
+        uint8_t drc     = 2U;
 
-        /* Closed-loop screen AE targeting P95 white = 198 DN (prevents Cyan/Yellow/Magenta clipping!) */
-        if (p95 < 176U || p95 > 220U)
+        /*
+         * Proven Version-A Fresh-Corner Tracker + Decimated-VF Speedup (~11-13 FPS handheld decode!):
+         *   - Every decoded frame uses 100% FRESH SAME-FRAME corners via proven c3opt_track_corners().
+         *   - When aiming (!prev_corners.valid): draws full 320x240 mono VF every frame + full search.
+         *   - When locked (prev_corners.valid):
+         *       * 3 of 4 frames (vf_div=1..3): ZERO LCD paint! Populates ONLY +/-14 thumb-row bands into
+         *         thumb[160x120] (~15-18 ms) -> c3opt_track_corners(local) -> build ws -> sparse sample
+         *         -> arm AL422B -> parallel decode + RS + Cauchy + SD write!
+         *       * 1 of 4 frames (vf_div=0, ~3 Hz): refreshes full 320x240 mono VF + 50% translucent HUD +
+         *         progress bar + green crosshairs while also decoding the same frame!
+         */
+        uint32_t t_vf0 = HAL_GetTick();
+        uint32_t t_dec0;
+        uint8_t  found_now   = 0U;
+        uint8_t  did_full_vf = 1U;
+        uint16_t show_vf     = (lock_dec_ms > 0U) ? lock_vf_ms  : prof_vf_ms;
+        uint16_t show_dec    = (lock_dec_ms > 0U) ? lock_dec_ms : prof_dec_ms;
+        uint16_t show_vs     = (lock_dec_ms > 0U) ? lock_vs_ms  : prof_vs_ms;
+
+        if (prev_corners.valid)
+        {
+            did_full_vf = 0U;
+            if (vf_div == 0U)
+            {
+                opt_rx_prepare_hud(&hud, &st, track_state, dbg_en, exp_mode, last_w, last_dec_rc,
+                                   last_fixed, rx_fps_x10, k1_candidates[k1_idx], foc_cur, foc_peak,
+                                   show_vf, show_dec, show_vs, fast_ok, fast_tot, vf_ok, vf_tot);
+                opt_rx_vf_pass_mono(thumb, mono_be, &prev_corners, &hud, &st, &w_meas, &asa_hit);
+                did_full_vf = 1U;
+            }
+            else
+            {
+                opt_rx_sample_thumb_bands(thumb, &prev_corners);
+            }
+            if (asa_hit || opt_rx_asa_pressed())
+            {
+                break;
+            }
+            vf_div = (uint8_t)((vf_div + 1U) & 3U);
+
+            t_dec0     = HAL_GetTick();
+            prof_vf_ms = (uint16_t)(t_dec0 - t_vf0);
+            if (did_full_vf)
+            {
+                uint8_t raw_f = opt_rx_focus_score(thumb);
+                foc_cur = (foc_cur == 0U) ? raw_f : (uint8_t)(((uint16_t)foc_cur + (uint16_t)raw_f + 1U) >> 1);
+                if (foc_cur >= foc_peak) { foc_peak = foc_cur; foc_decay_t = t_dec0; }
+                else if ((t_dec0 - foc_decay_t) >= 300UL)
+                {
+                    if (foc_peak > foc_cur) foc_peak--;
+                    foc_decay_t = t_dec0;
+                }
+            }
+            found_now  = c3opt_track_corners(thumb, &prev_corners, did_full_vf, &corners);
+        }
+        else
+        {
+            opt_rx_prepare_hud(&hud, &st, track_state, dbg_en, exp_mode, last_w, last_dec_rc,
+                               last_fixed, rx_fps_x10, k1_candidates[k1_idx], foc_cur, foc_peak,
+                               show_vf, show_dec, show_vs, fast_ok, fast_tot, vf_ok, vf_tot);
+            opt_rx_vf_pass_mono(thumb, mono_be, &corners, &hud, &st, &w_meas, &asa_hit);
+            if (asa_hit || opt_rx_asa_pressed())
+            {
+                break;
+            }
+            t_dec0     = HAL_GetTick();
+            prof_vf_ms = (uint16_t)(t_dec0 - t_vf0);
+            {
+                uint8_t raw_f = opt_rx_focus_score(thumb);
+                foc_cur = (foc_cur == 0U) ? raw_f : (uint8_t)(((uint16_t)foc_cur + (uint16_t)raw_f + 1U) >> 1);
+                if (foc_cur >= foc_peak) { foc_peak = foc_cur; foc_decay_t = t_dec0; }
+                else if ((t_dec0 - foc_decay_t) >= 250UL)
+                {
+                    uint8_t step = (foc_cur < 8U && foc_peak > 4U) ? 4U : 1U;
+                    foc_peak = (foc_peak > foc_cur + step) ? (uint8_t)(foc_peak - step) : foc_cur;
+                    foc_decay_t = t_dec0;
+                }
+            }
+            found_now  = c3opt_find_corners(thumb, &corners);
+            vf_div     = 1U; /* Next frame after fresh acquisition immediately takes fast decode path */
+        }
+
+        if (found_now &&
+            c3opt_build_pass2_buckets(&corners, k1_candidates[k1_idx],
+                                      g_cfg.lens_cx_off, g_cfg.lens_cy_off, ws))
+        {
+            prev_corners = corners;
+            opt_rx_sparse_sample(ws, row_e, row_o);
+            vsync_reset_idle();
+            vsync_armed = 1U;
+            if (opt_rx_asa_pressed())
+            {
+                break;
+            }
+
+            uint8_t w_cal = w_meas;
+            drc = c3opt_decode_pass2(ws, raw_buf, &rx_frame, &w_cal);
+            if (drc != 0U) w_meas = w_cal;
+            decoded     = 1U;
+            track_state = (drc == 1U) ? 2U : 1U;
+            if (did_full_vf)
+            {
+                vf_tot++;
+                if (drc == 1U) vf_ok++;
+            }
+            else
+            {
+                fast_tot++;
+                if (drc == 1U) fast_ok++;
+            }
+            if (drc != 1U)
+            {
+                if (drc == 0U) st.fail_cal++;
+                else           st.fail_rs++;
+                /* Stay sticky on calibrated k1_candidates[0] once active; bounce quickly off fallback k1! */
+                uint8_t k1_lim = (k1_idx == 0U && st.active) ? 12U : 2U;
+                if (++k1_fails >= k1_lim)
+                {
+                    k1_fails = 0U;
+                    k1_idx   = (uint8_t)((k1_idx + 1U) % 3U);
+                }
+            }
+        }
+        else
+        {
+            vsync_reset_idle();
+            vsync_armed        = 1U;
+            prev_corners.valid = 0U;
+            track_state        = 0U;
+            vf_div             = 0U; /* Lost corners: paint live VF immediately on next frame */
+        }
+
+        last_w = w_meas;
+
+        /* Closed-loop screen AE targeting white = 198 DN with 2-frame OV7725 latch settle guard */
+        if (ae_settle > 0U)
+        {
+            ae_settle--;
+        }
+        else if (w_meas < 176U || w_meas > 220U)
         {
             uint32_t cur_ev = cur_aec * (uint32_t)cur_gain_q4;
-            uint32_t meas   = (p95 < 16U) ? 16UL : (uint32_t)p95;
-            /* Damped step (halfway to target EV) for smooth flicker-free convergence */
+            uint32_t meas   = (w_meas < 16U) ? 16UL : (uint32_t)w_meas;
             uint32_t tgt_ev = (cur_ev * 198UL) / meas;
             uint32_t new_ev = (cur_ev + tgt_ev + 1UL) >> 1;
-            if (p95 >= 246U) new_ev = (cur_ev * 65UL) / 100UL; /* Fast drop when clipped */
+            if (w_meas >= 246U) new_ev = (cur_ev * 65UL) / 100UL;
 
             if (exp_mode == 0U)
             {
@@ -10522,28 +11323,11 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
                 cur_gain_q4 = (uint16_t)gq4;
             }
             ov7725_apply_exact_lines(cur_aec, ov7725_gain_q4_to_reg(cur_gain_q4), NULL);
+            ae_settle = 2U;
         }
 
-        /* Detect 4 corners -> Pass 2 barrel-compensated Bayer RGB sample -> RS(204,176) + Cauchy FEC */
-        if (c3opt_find_corners(thumb, &corners) &&
-            c3opt_build_pass2_buckets(&corners, k1_candidates[k1_idx], ws))
+        if (decoded)
         {
-            fifo_prepare_read();
-            for (uint16_t y = 0U; y < 480U; y += 2U)
-            {
-                if (ws->head[y >> 1] == 0xFFFFU)
-                {
-                    fifo_skip_bytes(2UL * 644UL);
-                }
-                else
-                {
-                    fifo_read_bytes(row_e, 644U);
-                    fifo_read_bytes(row_o, 644U);
-                    c3opt_sample_bayer_pair(y, row_e, row_o, ws);
-                }
-            }
-
-            uint8_t drc = c3opt_decode_pass2(ws, raw_buf, &rx_frame);
             last_dec_rc = drc;
             if (drc == 1U)
             {
@@ -10552,9 +11336,32 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
                 *last_act_tick = HAL_GetTick();
                 if (opt_rx_ingest_frame(&st, &rx_frame, st_data, st_par))
                 {
-                    /* Entire file completed! Finalize temp file -> target path */
+                    /* Entire file completed! Decompress if compressed, then validate & rename */
                     f_close(&file);
                     st.file_open = 0U;
+                    uint8_t comp_mode = (uint8_t)(st.flags & C3OPT_FLAG_COMP_MASK);
+                    if (comp_mode != C3OPT_COMP_NONE)
+                    {
+                        const char *in_p  = ((st.flags & 7U) == C3OPT_TYPE_LUT) ? OPT_RX_LUT_TMP_PATH : OPT_RX_FW_TMP_PATH;
+                        const char *out_p = ((st.flags & 7U) == C3OPT_TYPE_LUT) ? OPT_RX_LUT_OUT_PATH : OPT_RX_FW_OUT_PATH;
+                        uint8_t dec_ok = 0U;
+                        if (comp_mode == C3OPT_COMP_LZMA || comp_mode == C3OPT_COMP_BCJ_LZMA)
+                        {
+                            dec_ok = opt_rx_decompress_sd_file(scratch, scratch_sz, in_p, out_p,
+                                                               (comp_mode == C3OPT_COMP_BCJ_LZMA) ? 1U : 0U);
+                        }
+                        else
+                        {
+                            (void)f_unlink(in_p);
+                        }
+                        if (!dec_ok)
+                        {
+                            fw_upd_draw_msg_box("DECOMPRESS ERROR!", "CORRUPT LZMA OR CRC FAIL", "EXISTING FW PRESERVED", RED);
+                            delay_ms(1600);
+                            break;
+                        }
+                        *last_act_tick = HAL_GetTick();
+                    }
                     if ((st.flags & 7U) == C3OPT_TYPE_LUT)
                     {
                         /* Derive clean 8.3 LUT filename from C3F1 header name field (offset 8..23) */
@@ -10592,23 +11399,76 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
                             delay_ms(1600);
                             result = 2U;
                         }
+                        else
+                        {
+                            (void)f_unlink(OPT_RX_LUT_TMP_PATH);
+                            fw_upd_draw_msg_box("SD SAVE ERROR!", "COULD NOT RENAME LUT", dst_path, RED);
+                            delay_ms(1600);
+                        }
                     }
                     else
                     {
-                        (void)f_unlink(C3M1_FW_SD_PATH);
-                        if (f_rename(OPT_RX_FW_TMP_PATH, C3M1_FW_SD_PATH) == FR_OK)
+                        /* Pre-validate C3FW header & size BEFORE removing any existing valid firmware package */
+                        uint8_t fw_valid = 0U;
+                        if (f_open(&file, OPT_RX_FW_TMP_PATH, FA_READ) == FR_OK)
                         {
-                            result = 1U;
+                            c3m1_fw_pkg_hdr_t pkg_chk;
+                            UINT br = 0U;
+                            uint64_t tsz = (uint64_t)f_size(&file);
+                            if (f_read(&file, &pkg_chk, sizeof(pkg_chk), &br) == FR_OK &&
+                                br == sizeof(pkg_chk) &&
+                                pkg_chk.magic == C3M1_FW_PKG_MAGIC &&
+                                pkg_chk.pkg_version == C3M1_FW_PKG_VERSION &&
+                                pkg_chk.target_addr == C3M1_FLASH_APP_BASE &&
+                                c3m1_crc32_calc(0UL, (const uint8_t *)&pkg_chk, sizeof(pkg_chk) - 4U) == pkg_chk.hdr_crc32 &&
+                                tsz == (uint64_t)sizeof(pkg_chk) + (uint64_t)pkg_chk.payload_size)
+                            {
+                                fw_valid = 1U;
+                            }
+                            f_close(&file);
+                        }
+                        if (!fw_valid)
+                        {
+                            (void)f_unlink(OPT_RX_FW_TMP_PATH);
+                            fw_upd_draw_msg_box("INVALID C3FW RX!", "HEADER OR CRC MISMATCH", "EXISTING FW PRESERVED", RED);
+                            delay_ms(1600);
+                        }
+                        else
+                        {
+                            (void)f_unlink(C3M1_FW_SD_PATH);
+                            if (f_rename(OPT_RX_FW_TMP_PATH, C3M1_FW_SD_PATH) == FR_OK)
+                            {
+                                result = 1U;
+                            }
+                            else
+                            {
+                                (void)f_unlink(OPT_RX_FW_TMP_PATH);
+                                fw_upd_draw_msg_box("SD SAVE ERROR!", "COULD NOT RENAME FW", C3M1_FW_SD_PATH, RED);
+                                delay_ms(1600);
+                            }
                         }
                     }
                     break;
                 }
             }
-            else if (++k1_fails >= 3U)
-            {
-                k1_fails = 0U;
-                k1_idx   = (uint8_t)((k1_idx + 1U) % 3U);
-            }
+        }
+
+        /* Record non-VF decode/track/ingest duration and latch locked fast-frame timing */
+        uint32_t now_ms = HAL_GetTick();
+        prof_dec_ms = (uint16_t)(now_ms - t_dec0);
+        if (decoded && !did_full_vf)
+        {
+            lock_vf_ms  = prof_vf_ms;
+            lock_dec_ms = prof_dec_ms;
+            lock_vs_ms  = prof_vs_ms;
+        }
+        fps_frames++;
+        uint32_t dt_ms  = now_ms - fps_t0;
+        if (dt_ms >= 500UL)
+        {
+            rx_fps_x10 = (uint16_t)(((uint32_t)fps_frames * 10000UL + (dt_ms >> 1)) / dt_ms);
+            fps_frames = 0U;
+            fps_t0     = now_ms;
         }
     }
 
@@ -10639,36 +11499,30 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(c3m1_menu_ctx_t *ctx, 
     return result;
 }
 
-static uint8_t fw_upd_wait_or_optical(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+static void fw_upd_wait_back(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
 {
-    /* Wait on NO FILE / INVALID FILE screen: ASA/SHOT returns 0, long film lever opens Optical RX! */
+    /* Wait on NO FILE / INVALID FILE screen until ASA or SHOT returns to menu */
     *last_act_tick = HAL_GetTick();
     for (;;)
     {
         if (had_sd && !sd_card_is_present())
         {
             ctx->sd_removed_in_menu = 1U;
-            return 0U;
+            return;
         }
         if (c3m1_power_service_modal(last_act_tick))
         {
             ctx->woke_from_sleep = 1U;
-            return 0U;
+            return;
         }
         uint8_t evts = key_poll_events();
         if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
         {
             *last_act_tick = HAL_GetTick();
         }
-        if (evts & BTN_EVT_FILM_LONG)
-        {
-            uint8_t rx = opt_rx_run_modal(ctx, had_sd, last_act_tick);
-            if (rx == 1U) return 1U; /* New .c3fw received -> reload confirmation screen */
-            return 0U;
-        }
         if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG | BTN_EVT_SHOT))
         {
-            return 0U;
+            return;
         }
         delay_ms(10);
     }
@@ -10691,7 +11545,6 @@ static void __attribute__((noinline)) fw_update_run_modal(c3m1_menu_ctx_t *ctx, 
         return;
     }
 
-reload_pkg:
     g_bat_mv = adc_battery_get_mv();
     if (g_bat_mv >= BAT_PRESENT_MIN_MV && g_bat_mv < C3M1_FW_MIN_BAT_MV)
     {
@@ -10711,11 +11564,8 @@ reload_pkg:
         lcd_fill(0U, 218U, 319U, 239U, BLACK);
         lcd_draw_hline(0U, 218U, 320U, 0x4208U);
         g_back_color = BLACK;
-        lcd_show_string(24U, 223U, 280U, 12U, 12U, "[HOLD LEVER] OPTICAL RX   [ASA] BACK", CYAN);
-        if (fw_upd_wait_or_optical(ctx, had_sd, last_act_tick))
-        {
-            goto reload_pkg;
-        }
+        lcd_show_string(124U, 223U, 80U, 12U, 12U, "[ASA] BACK", CYAN);
+        fw_upd_wait_back(ctx, had_sd, last_act_tick);
         return;
     }
 
@@ -10752,11 +11602,8 @@ reload_pkg:
         lcd_fill(0U, 218U, 319U, 239U, BLACK);
         lcd_draw_hline(0U, 218U, 320U, 0x4208U);
         g_back_color = BLACK;
-        lcd_show_string(24U, 223U, 280U, 12U, 12U, "[HOLD LEVER] OPTICAL RX   [ASA] BACK", CYAN);
-        if (fw_upd_wait_or_optical(ctx, had_sd, last_act_tick))
-        {
-            goto reload_pkg;
-        }
+        lcd_show_string(124U, 223U, 80U, 12U, 12U, "[ASA] BACK", CYAN);
+        fw_upd_wait_back(ctx, had_sd, last_act_tick);
         return;
     }
 
@@ -10823,15 +11670,6 @@ reload_pkg:
         if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
         {
             return;
-        }
-        if (evts & BTN_EVT_FILM_LONG)
-        {
-            (void)opt_rx_run_modal(ctx, had_sd, last_act_tick);
-            if (ctx->sd_removed_in_menu || ctx->woke_from_sleep)
-            {
-                return;
-            }
-            goto reload_pkg;
         }
         if (evts & BTN_EVT_SHOT)
         {

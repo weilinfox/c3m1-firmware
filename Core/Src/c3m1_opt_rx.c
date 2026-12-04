@@ -89,9 +89,8 @@ static inline uint8_t gf_div(uint8_t a, uint8_t b)
 }
 
 /* IEEE 802.3 CRC-32 (self-contained so c3m1_opt_rx.c compiles standalone on host & MCU) */
-static uint32_t opt_crc32(const uint8_t *data, size_t len)
+static uint32_t opt_crc32_update(uint32_t crc, const uint8_t *data, size_t len)
 {
-    uint32_t crc = 0xFFFFFFFFUL;
     for (size_t i = 0U; i < len; i++)
     {
         crc ^= (uint32_t)data[i];
@@ -100,7 +99,12 @@ static uint32_t opt_crc32(const uint8_t *data, size_t len)
             crc = (crc & 1UL) ? ((crc >> 1) ^ 0xEDB88320UL) : (crc >> 1);
         }
     }
-    return crc ^ 0xFFFFFFFFUL;
+    return crc;
+}
+
+static uint32_t opt_crc32(const uint8_t *data, size_t len)
+{
+    return opt_crc32_update(0xFFFFFFFFUL, data, len) ^ 0xFFFFFFFFUL;
 }
 
 /* ---------------- Inner Spatial FEC: RS(204, 176) (t = 14) ---------------- */
@@ -580,10 +584,11 @@ static uint8_t find_one_corner(const uint8_t *thumb, uint8_t q, uint8_t x0, uint
 {
     uint8_t qmin = 255U;
     uint8_t qmax = 0U;
-    for (uint8_t y = y0; y <= y1; y++)
+    /* 2x2 subsampled quadrant range probe (4x faster, identical range on 4-cell finders) */
+    for (uint8_t y = y0; y <= y1; y = (uint8_t)(y + 2U))
     {
         const uint8_t *row = &thumb[(uint32_t)y * C3OPT_THUMB_W];
-        for (uint8_t x = x0; x <= x1; x++)
+        for (uint8_t x = x0; x <= x1; x = (uint8_t)(x + 2U))
         {
             uint8_t v = row[x];
             if (v < qmin) qmin = v;
@@ -606,60 +611,64 @@ static uint8_t find_one_corner(const uint8_t *thumb, uint8_t q, uint8_t x0, uint
 
     for (uint8_t y = (uint8_t)(y0 + 2U); y + 2U <= y1; y++)
     {
+        const uint8_t *const row = &thumb[(uint32_t)y * C3OPT_THUMB_W];
         for (uint8_t x = (uint8_t)(x0 + 2U); x + 2U <= x1; x++)
         {
-            uint8_t vc = thumb[(uint32_t)y * C3OPT_THUMB_W + x];
+            uint8_t vc = row[x];
             if (vc < thr_mid) continue;
 
             /* Local threshold adapted to this candidate's vignetted brightness and gamma-lifted screen black */
             uint8_t lthr = (uint8_t)(((uint16_t)vc * 5U + (uint16_t)qmin * 3U) >> 3);
 
-            /* Measure bright center extent */
-            uint8_t wl = 0U, wr = 0U, wu = 0U, wd = 0U;
-            while (wl < 6U && x > (uint8_t)(x0 + wl) &&
-                   thumb[(uint32_t)y * C3OPT_THUMB_W + (x - wl - 1U)] >= lthr) wl++;
-            while (wr < 6U && (uint8_t)(x + wr + 1U) <= x1 &&
-                   thumb[(uint32_t)y * C3OPT_THUMB_W + (x + wr + 1U)] >= lthr) wr++;
-            while (wu < 6U && y > (uint8_t)(y0 + wu) &&
-                   thumb[(uint32_t)(y - wu - 1U) * C3OPT_THUMB_W + x] >= lthr) wu++;
-            while (wd < 6U && (uint8_t)(y + wd + 1U) <= y1 &&
-                   thumb[(uint32_t)(y + wd + 1U) * C3OPT_THUMB_W + x] >= lthr) wd++;
-
+            /* Horizontal early-out on same row[] (rejects >99% of white border/cells before touching other rows!) */
+            uint8_t wl = 0U, wr = 0U;
+            while (wl < 6U && x > (uint8_t)(x0 + wl) && row[x - wl - 1U] >= lthr) wl++;
+            if (wl > 4U) continue;
+            while (wr < 6U && (uint8_t)(x + wr + 1U) <= x1 && row[x + wr + 1U] >= lthr) wr++;
             uint8_t ww = (uint8_t)(wl + wr + 1U);
-            uint8_t wh = (uint8_t)(wu + wd + 1U);
-            if (ww > 6U || wh > 6U) continue;
+            if (ww > 6U) continue;
             int8_t dlr = (int8_t)wl - (int8_t)wr; if (dlr < 0) dlr = (int8_t)-dlr;
-            int8_t dud = (int8_t)wu - (int8_t)wd; if (dud < 0) dud = (int8_t)-dud;
-            if (dlr > 2 || dud > 2) continue;
+            if (dlr > 2) continue;
 
-            /* Measure black moat thickness immediately past the white center */
             int16_t lx = (int16_t)x - (int16_t)wl - 1;
             int16_t rx = (int16_t)x + (int16_t)wr + 1;
+            if (lx <= (int16_t)x0 || rx >= (int16_t)x1) continue;
+
+            uint8_t bl = 0U, br = 0U;
+            while (bl < 8U && (lx - (int16_t)bl) >= (int16_t)x0 && row[(uint16_t)(lx - (int16_t)bl)] < lthr) bl++;
+            if (bl == 0U || bl >= 8U || (lx - (int16_t)bl) < (int16_t)x0) continue;
+            if (row[(uint16_t)(lx - (int16_t)bl)] < lthr) continue;
+
+            while (br < 8U && (rx + (int16_t)br) <= (int16_t)x1 && row[(uint16_t)(rx + (int16_t)br)] < lthr) br++;
+            if (br == 0U || br >= 8U || (rx + (int16_t)br) > (int16_t)x1) continue;
+            if (row[(uint16_t)(rx + (int16_t)br)] < lthr) continue;
+
+            /* Only horizontal finder cross-sections (~0.2% of pixels) reach vertical & diagonal checks */
+            uint8_t wu = 0U, wd = 0U;
+            while (wu < 6U && y > (uint8_t)(y0 + wu) &&
+                   thumb[(uint32_t)(y - wu - 1U) * C3OPT_THUMB_W + x] >= lthr) wu++;
+            if (wu > 4U) continue;
+            while (wd < 6U && (uint8_t)(y + wd + 1U) <= y1 &&
+                   thumb[(uint32_t)(y + wd + 1U) * C3OPT_THUMB_W + x] >= lthr) wd++;
+            uint8_t wh = (uint8_t)(wu + wd + 1U);
+            if (wh > 6U) continue;
+            int8_t dud = (int8_t)wu - (int8_t)wd; if (dud < 0) dud = (int8_t)-dud;
+            if (dud > 2) continue;
+
             int16_t uy = (int16_t)y - (int16_t)wu - 1;
             int16_t dy = (int16_t)y + (int16_t)wd + 1;
-            if (lx <= (int16_t)x0 || rx >= (int16_t)x1 || uy <= (int16_t)y0 || dy >= (int16_t)y1) continue;
+            if (uy <= (int16_t)y0 || dy >= (int16_t)y1) continue;
 
-            uint8_t bl = 0U, br = 0U, bu = 0U, bd = 0U;
-            while (bl < 8U && (lx - (int16_t)bl) >= (int16_t)x0 &&
-                   thumb[(uint32_t)y * C3OPT_THUMB_W + (uint16_t)(lx - (int16_t)bl)] < lthr) bl++;
-            while (br < 8U && (rx + (int16_t)br) <= (int16_t)x1 &&
-                   thumb[(uint32_t)y * C3OPT_THUMB_W + (uint16_t)(rx + (int16_t)br)] < lthr) br++;
+            uint8_t bu = 0U, bd = 0U;
             while (bu < 8U && (uy - (int16_t)bu) >= (int16_t)y0 &&
                    thumb[(uint32_t)(uint16_t)(uy - (int16_t)bu) * C3OPT_THUMB_W + x] < lthr) bu++;
+            if (bu == 0U || bu >= 8U || (uy - (int16_t)bu) < (int16_t)y0) continue;
+            if (thumb[(uint32_t)(uint16_t)(uy - (int16_t)bu) * C3OPT_THUMB_W + x] < lthr) continue;
+
             while (bd < 8U && (dy + (int16_t)bd) <= (int16_t)y1 &&
                    thumb[(uint32_t)(uint16_t)(dy + (int16_t)bd) * C3OPT_THUMB_W + x] < lthr) bd++;
-
-            if (bl == 0U || br == 0U || bu == 0U || bd == 0U ||
-                bl >= 8U || br >= 8U || bu >= 8U || bd >= 8U) continue;
-
-            /* Verify outer pixels beyond all 4 sides of the black moat are bright (>= lthr) */
-            if ((lx - (int16_t)bl) < (int16_t)x0 || (rx + (int16_t)br) > (int16_t)x1 ||
-                (uy - (int16_t)bu) < (int16_t)y0 || (dy + (int16_t)bd) > (int16_t)y1) continue;
-            uint8_t ol = thumb[(uint32_t)y * C3OPT_THUMB_W + (uint16_t)(lx - (int16_t)bl)];
-            uint8_t or_ = thumb[(uint32_t)y * C3OPT_THUMB_W + (uint16_t)(rx + (int16_t)br)];
-            uint8_t ou = thumb[(uint32_t)(uint16_t)(uy - (int16_t)bu) * C3OPT_THUMB_W + x];
-            uint8_t od = thumb[(uint32_t)(uint16_t)(dy + (int16_t)bd) * C3OPT_THUMB_W + x];
-            if (ol < lthr || or_ < lthr || ou < lthr || od < lthr) continue;
+            if (bd == 0U || bd >= 8U || (dy + (int16_t)bd) > (int16_t)y1) continue;
+            if (thumb[(uint32_t)(uint16_t)(dy + (int16_t)bd) * C3OPT_THUMB_W + x] < lthr) continue;
 
             /* Verify 4 cardinal moat midpoints AND 4 diagonal moat corners are all deeply dark */
             int16_t dlx = lx - (int16_t)(bl >> 1);
@@ -667,8 +676,8 @@ static uint8_t find_one_corner(const uint8_t *thumb, uint8_t q, uint8_t x0, uint
             int16_t duy = uy - (int16_t)(bu >> 1);
             int16_t ddy = dy + (int16_t)(bd >> 1);
             uint8_t moat[8];
-            moat[0] = thumb[(uint32_t)y * C3OPT_THUMB_W + (uint16_t)dlx];
-            moat[1] = thumb[(uint32_t)y * C3OPT_THUMB_W + (uint16_t)drx];
+            moat[0] = row[(uint16_t)dlx];
+            moat[1] = row[(uint16_t)drx];
             moat[2] = thumb[(uint32_t)(uint16_t)duy * C3OPT_THUMB_W + x];
             moat[3] = thumb[(uint32_t)(uint16_t)ddy * C3OPT_THUMB_W + x];
             moat[4] = thumb[(uint32_t)(uint16_t)duy * C3OPT_THUMB_W + (uint16_t)dlx];
@@ -743,30 +752,14 @@ static uint8_t find_one_corner(const uint8_t *thumb, uint8_t q, uint8_t x0, uint
         return 0U;
     }
 
-    /* Each thumb pixel (tx,ty) represents center (4*tx + 1.5, 4*ty + 1.5) -> Q4 (*16) = 64*tx + 24 */
-    *out_x_q4 = (int16_t)((sum_x * 64 + (sum_w >> 1)) / sum_w + 24);
-    *out_y_q4 = (int16_t)((sum_y * 64 + (sum_w >> 1)) / sum_w + 24);
+    /* Pass 1 single-G thumb pixel (tx,ty) samples exact sensor pixel (4*tx + 2, 4*ty) -> Q4 (*16) */
+    *out_x_q4 = (int16_t)((sum_x * 64 + (sum_w >> 1)) / sum_w + 32);
+    *out_y_q4 = (int16_t)((sum_y * 64 + (sum_w >> 1)) / sum_w);
     return 1U;
 }
 
-uint8_t c3opt_find_corners(const uint8_t *thumb, c3opt_corners_t *out)
+static uint8_t opt_validate_quad(c3opt_corners_t *out)
 {
-    static const uint8_t s_qbox[4][4] = {
-        {  2U,  77U,  2U,  57U }, /* TL */
-        { 82U, 157U,  2U,  57U }, /* TR */
-        {  2U,  77U, 62U, 117U }, /* BL */
-        { 82U, 157U, 62U, 117U }, /* BR */
-    };
-
-    memset(out, 0, sizeof(*out));
-    for (uint8_t q = 0U; q < 4U; q++)
-    {
-        if (find_one_corner(thumb, q, s_qbox[q][0], s_qbox[q][1], s_qbox[q][2], s_qbox[q][3],
-                            &out->x_q4[q], &out->y_q4[q]))
-        {
-            out->found_mask |= (uint8_t)(1U << q);
-        }
-    }
     if (out->found_mask != 0x0FU)
     {
         return 0U;
@@ -801,33 +794,96 @@ uint8_t c3opt_find_corners(const uint8_t *thumb, c3opt_corners_t *out)
     return 1U;
 }
 
-/* Radial barrel/pincushion distortion helpers matching C3M1 lens_distort (k1 = i8 * 0.002 at r0 = 400 px).
- * Forward (rectilinear Q4 -> sensor Q4):  p_s = c + (p_u - c) * (1 + k1 * (r_u / 400)^2)
- * Inverse (sensor Q4 -> rectilinear Q4):  3-step fixed-point iteration solving Forward(p_u) = p_s */
-static void opt_distort_fwd_q4(int64_t ux_q4, int64_t uy_q4, int32_t k1_q16,
-                               int32_t *out_sx, int32_t *out_sy)
+uint8_t c3opt_find_corners(const uint8_t *thumb, c3opt_corners_t *out)
 {
-    int64_t dx = ux_q4 - (320LL * 16LL);
-    int64_t dy = uy_q4 - (240LL * 16LL);
-    if (k1_q16 != 0)
+    static const uint8_t s_qbox[4][4] = {
+        {  2U,  77U,  2U,  57U }, /* TL */
+        { 82U, 157U,  2U,  57U }, /* TR */
+        {  2U,  77U, 62U, 117U }, /* BL */
+        { 82U, 157U, 62U, 117U }, /* BR */
+    };
+
+    memset(out, 0, sizeof(*out));
+    for (uint8_t q = 0U; q < 4U; q++)
     {
-        /* r2_norm_q16 = (dx^2 + dy^2) * 2^16 / (400*16)^2 = (dx^2 + dy^2) / 625 (exact!) */
-        int64_t r2_q16    = (dx * dx + dy * dy) / 625LL;
-        int64_t scale_q16 = 65536LL + ((k1_q16 * r2_q16) >> 16);
-        if (scale_q16 < 32768LL) scale_q16 = 32768LL;
-        if (scale_q16 > 98304LL) scale_q16 = 98304LL;
-        dx = (dx * scale_q16 + 32768LL) >> 16;
-        dy = (dy * scale_q16 + 32768LL) >> 16;
+        if (find_one_corner(thumb, q, s_qbox[q][0], s_qbox[q][1], s_qbox[q][2], s_qbox[q][3],
+                            &out->x_q4[q], &out->y_q4[q]))
+        {
+            out->found_mask |= (uint8_t)(1U << q);
+        }
     }
-    *out_sx = (int32_t)(((dx + 320LL * 16LL) + 8LL) >> 4);
-    *out_sy = (int32_t)(((dy + 240LL * 16LL) + 8LL) >> 4);
+    return opt_validate_quad(out);
 }
 
-static void opt_undistort_q4(int64_t sx_q4, int64_t sy_q4, int32_t k1_q16,
-                             int64_t *out_ux_q4, int64_t *out_uy_q4)
+uint8_t c3opt_track_corners(const uint8_t *thumb, const c3opt_corners_t *prev,
+                            uint8_t allow_fallback, c3opt_corners_t *out)
 {
-    int64_t dxs = sx_q4 - (320LL * 16LL);
-    int64_t dys = sy_q4 - (240LL * 16LL);
+    if (prev != NULL && prev->valid)
+    {
+        memset(out, 0, sizeof(*out));
+        for (uint8_t q = 0U; q < 4U; q++)
+        {
+            int16_t tx = (int16_t)(prev->x_q4[q] >> 6);
+            int16_t ty = (int16_t)(prev->y_q4[q] >> 6);
+            int16_t x0 = tx - 16, x1 = tx + 16;
+            int16_t y0 = ty - 14, y1 = ty + 14;
+            if (x0 < 2)   x0 = 2;
+            if (x1 > 157) x1 = 157;
+            if (y0 < 2)   y0 = 2;
+            if (y1 > 117) y1 = 117;
+            if (x0 + 8 <= x1 && y0 + 8 <= y1 &&
+                find_one_corner(thumb, q, (uint8_t)x0, (uint8_t)x1, (uint8_t)y0, (uint8_t)y1,
+                                &out->x_q4[q], &out->y_q4[q]))
+            {
+                out->found_mask |= (uint8_t)(1U << q);
+            }
+        }
+        if (opt_validate_quad(out))
+        {
+            return 1U;
+        }
+        if (!allow_fallback)
+        {
+            return 0U;
+        }
+    }
+    return c3opt_find_corners(thumb, out);
+}
+
+/* Radial barrel/pincushion distortion helpers matching C3M1 lens_distort (k1 = i8 * 0.002 at r0 = 400 px)
+ * and calibrated optical center (320 + cx_off, 240 + cy_off).
+ * Forward (rectilinear Q4 -> sensor Q4):  p_s = c + (p_u - c) * (1 + k1 * (r_u / 400)^2)
+ * Inverse (sensor Q4 -> rectilinear Q4):  3-step fixed-point iteration solving Forward(p_u) = p_s */
+static void opt_distort_fwd_q4(int32_t ux_q4, int32_t uy_q4, int32_t cx_q4, int32_t cy_q4,
+                               int32_t k1_q16, int32_t *out_sx, int32_t *out_sy)
+{
+    int32_t dx = ux_q4 - cx_q4;
+    int32_t dy = uy_q4 - cy_q4;
+    if (k1_q16 != 0)
+    {
+        if (dx < -16383L) dx = -16383L;
+        else if (dx > 16383L) dx = 16383L;
+        if (dy < -16383L) dy = -16383L;
+        else if (dy > 16383L) dy = 16383L;
+        /* Pure 32-bit hardware UDIV/MUL: r2_q12 = (dx^2 + dy^2) / 10000 (at r=400px: 4096) */
+        uint32_t adx       = (dx < 0) ? (uint32_t)(-dx) : (uint32_t)dx;
+        uint32_t ady       = (dy < 0) ? (uint32_t)(-dy) : (uint32_t)dy;
+        int32_t  r2_q12    = (int32_t)((adx * adx + ady * ady) / 10000UL);
+        int32_t  scale_q16 = 65536L + ((k1_q16 * r2_q12) >> 12);
+        if (scale_q16 < 32768L) scale_q16 = 32768L;
+        if (scale_q16 > 98304L) scale_q16 = 98304L;
+        dx = (dx * scale_q16 + 32768L) >> 16;
+        dy = (dy * scale_q16 + 32768L) >> 16;
+    }
+    *out_sx = ((dx + cx_q4) + 8L) >> 4;
+    *out_sy = ((dy + cy_q4) + 8L) >> 4;
+}
+
+static void opt_undistort_q4(int64_t sx_q4, int64_t sy_q4, int64_t cx_q4, int64_t cy_q4,
+                             int32_t k1_q16, int64_t *out_ux_q4, int64_t *out_uy_q4)
+{
+    int64_t dxs = sx_q4 - cx_q4;
+    int64_t dys = sy_q4 - cy_q4;
     int64_t dxu = dxs;
     int64_t dyu = dys;
     if (k1_q16 != 0)
@@ -841,27 +897,34 @@ static void opt_undistort_q4(int64_t sx_q4, int64_t sy_q4, int32_t k1_q16,
             dyu = (dys * 65536LL) / scale_q16;
         }
     }
-    *out_ux_q4 = dxu + (320LL * 16LL);
-    *out_uy_q4 = dyu + (240LL * 16LL);
+    *out_ux_q4 = dxu + cx_q4;
+    *out_uy_q4 = dyu + cy_q4;
 }
 
 uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, int8_t lens_distort_i8,
-                                  c3opt_pass2_ws_t *ws)
+                                  int8_t cx_off_i8, int8_t cy_off_i8, c3opt_pass2_ws_t *ws)
 {
     if (!corners->valid)
     {
         return 0U;
     }
 
+    if (cx_off_i8 < -64) cx_off_i8 = -64;
+    if (cx_off_i8 >  64) cx_off_i8 =  64;
+    if (cy_off_i8 < -64) cy_off_i8 = -64;
+    if (cy_off_i8 >  64) cy_off_i8 =  64;
+    int32_t cx_q4 = (320L + (int32_t)cx_off_i8) * 16L;
+    int32_t cy_q4 = (240L + (int32_t)cy_off_i8) * 16L;
+
     /* k1_q16 = lens_distort_i8 * 0.002 * 65536 = lens_distort_i8 * 131.072 */
     int32_t k1_q16 = ((int32_t)lens_distort_i8 * 131072 + ((lens_distort_i8 >= 0) ? 500 : -500)) / 1000;
 
     /* Undistort the 4 detected sensor corners into rectilinear space before projective homography */
     int64_t x0, y0, x1, y1, x2, y2, x3, y3;
-    opt_undistort_q4(corners->x_q4[0], corners->y_q4[0], k1_q16, &x0, &y0); /* TL */
-    opt_undistort_q4(corners->x_q4[1], corners->y_q4[1], k1_q16, &x1, &y1); /* TR */
-    opt_undistort_q4(corners->x_q4[3], corners->y_q4[3], k1_q16, &x2, &y2); /* BR */
-    opt_undistort_q4(corners->x_q4[2], corners->y_q4[2], k1_q16, &x3, &y3); /* BL */
+    opt_undistort_q4(corners->x_q4[0], corners->y_q4[0], cx_q4, cy_q4, k1_q16, &x0, &y0); /* TL */
+    opt_undistort_q4(corners->x_q4[1], corners->y_q4[1], cx_q4, cy_q4, k1_q16, &x1, &y1); /* TR */
+    opt_undistort_q4(corners->x_q4[3], corners->y_q4[3], cx_q4, cy_q4, k1_q16, &x2, &y2); /* BR */
+    opt_undistort_q4(corners->x_q4[2], corners->y_q4[2], cx_q4, cy_q4, k1_q16, &x3, &y3); /* BL */
 
     int64_t dx1 = x1 - x2, dy1 = y1 - y2;
     int64_t dx2 = x3 - x2, dy2 = y3 - y2;
@@ -883,6 +946,11 @@ uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, int8_t lens_di
     int64_t e_q24 = (y3 - y0) * 1048576LL + h_q20 * y3;
     int64_t f_q24 = y0 * 1048576LL;
 
+    /* Precompute per-column incremental steps (zero 64-bit mul/div inside the 1728-cell loop!) */
+    int64_t d_den = (g_q20 * 65536LL) / 45LL;
+    int64_t d_nx  = (a_q24 * 65536LL) / 45LL;
+    int64_t d_ny  = (d_q24 * 65536LL) / 45LL;
+
     for (uint16_t i = 0U; i < 240U; i++)
     {
         ws->head[i] = 0xFFFFU;
@@ -890,37 +958,42 @@ uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, int8_t lens_di
 
     for (uint8_t r = 0U; r < C3OPT_GRID_ROWS; r++)
     {
-        /* v = (r - 1) / 33 in Q16 (corners at r=1 and r=34) */
-        int64_t v_q16 = ((int64_t)((int16_t)r - 1) * 65536LL) / 33;
+        /* v = (r - 1) / 33 in Q16 (corners at r=1 and r=34); u starts at -1/45 for c=0 */
+        int64_t v_q16   = ((int64_t)((int16_t)r - 1) * 65536LL) / 33;
+        int64_t den_cur = h_q20 * v_q16 + (1LL << 36) - d_den;
+        int64_t nx_cur  = b_q24 * v_q16 + c_q24 * 65536LL - d_nx;
+        int64_t ny_cur  = e_q24 * v_q16 + f_q24 * 65536LL - d_ny;
         for (uint8_t c = 0U; c < C3OPT_GRID_COLS; c++)
         {
-            if (c3opt_cell_role(r, c, NULL, NULL) == 0U)
+            if (c3opt_cell_role(r, c, NULL, NULL) != 0U)
             {
-                continue;
+                /* Shift right by 21 (Q20->Q15, Q24->Q19) -> exact 32-bit hardware SDIV (~1.5 ms total!) */
+                int32_t den_q15 = (int32_t)(den_cur >> 21);
+                if (den_q15 <= 0L)
+                {
+                    return 0U;
+                }
+                int32_t nx_q19 = (int32_t)(nx_cur >> 21);
+                int32_t ny_q19 = (int32_t)(ny_cur >> 21);
+
+                int32_t px, py;
+                opt_distort_fwd_q4(nx_q19 / den_q15, ny_q19 / den_q15, cx_q4, cy_q4, k1_q16, &px, &py);
+                if (px < 2)   px = 2;
+                if (px > 637) px = 637;
+                /* Exact even Bayer pair (py_e, py_e+1) has center py_e+0.5 (<= 0.5 px error for any py!) */
+                if (py < 0)   py = 0;
+                if (py > 478) py = 478;
+                py &= ~1;
+
+                uint16_t idx = (uint16_t)((uint16_t)r * C3OPT_GRID_COLS + c);
+                uint16_t bkt = (uint16_t)(py >> 1);
+                ws->cell_sx[idx] = (uint16_t)px;
+                ws->next[idx]    = ws->head[bkt];
+                ws->head[bkt]    = idx;
             }
-            /* u = (c - 1) / 45 in Q16 (corners at c=1 and c=46) */
-            int64_t u_q16 = ((int64_t)((int16_t)c - 1) * 65536LL) / 45;
-
-            int64_t den = (g_q20 * u_q16 + h_q20 * v_q16 + (1LL << 36)) >> 16; /* Q20 */
-            if (den <= 0)
-            {
-                return 0U;
-            }
-            int64_t nx = (a_q24 * u_q16 + b_q24 * v_q16 + c_q24 * 65536LL) >> 16; /* Q24 */
-            int64_t ny = (d_q24 * u_q16 + e_q24 * v_q16 + f_q24 * 65536LL) >> 16; /* Q24 */
-
-            int32_t px, py;
-            opt_distort_fwd_q4(nx / den, ny / den, k1_q16, &px, &py);
-            if (px < 2)   px = 2;
-            if (px > 637) px = 637;
-            if (py < 0)   py = 0;
-            if (py > 478) py = 478;
-
-            uint16_t idx = (uint16_t)((uint16_t)r * C3OPT_GRID_COLS + c);
-            uint16_t bkt = (uint16_t)(py >> 1);
-            ws->cell_sx[idx] = (uint16_t)px;
-            ws->next[idx]    = ws->head[bkt];
-            ws->head[bkt]    = idx;
+            den_cur += d_den;
+            nx_cur  += d_nx;
+            ny_cur  += d_ny;
         }
     }
     return 1U;
@@ -944,7 +1017,7 @@ void c3opt_sample_bayer_pair(uint16_t y_even, const uint8_t *row_even_644,
 }
 
 uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRAME_RAW_BYTES],
-                           c3opt_frame_t *out)
+                           c3opt_frame_t *out, uint8_t *out_white_dn)
 {
     /* 1. Gather 4-edge 8-color calibration swatches (top, bottom, left, right) */
     int16_t cal[4][8][3];
@@ -965,7 +1038,7 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
 
     int16_t mean[8][3];
     int16_t dy[8][3];
-    int16_t dx[8][3];
+    int16_t dx_q8[8][3];
     for (uint8_t k = 0U; k < 8U; k++)
     {
         for (uint8_t ch = 0U; ch < 3U; ch++)
@@ -980,7 +1053,7 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
             int16_t med = (int16_t)((v1 + v2) >> 1);
             mean[k][ch] = med;
 
-            /* Only apply directional slope when both opposing edges are sane (within 60 DN of median) */
+            /* Only apply directional slope when both opposing edges are sane (within 50 DN of median) */
             int16_t d_y = 0;
             int16_t d_x = 0;
             int16_t dt0 = cal[0][k][ch] - med; if (dt0 < 0) dt0 = (int16_t)-dt0;
@@ -989,9 +1062,17 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
             int16_t dl1 = cal[3][k][ch] - med; if (dl1 < 0) dl1 = (int16_t)-dl1;
             if (dt0 <= 50 && dt1 <= 50) d_y = (int16_t)(cal[1][k][ch] - cal[0][k][ch]);
             if (dl0 <= 50 && dl1 <= 50) d_x = (int16_t)(cal[3][k][ch] - cal[2][k][ch]);
-            dy[k][ch] = d_y;
-            dx[k][ch] = d_x;
+            dy[k][ch]    = d_y;
+            dx_q8[k][ch] = (int16_t)(((int32_t)d_x * 256L) / 94L);
         }
+    }
+
+    if (out_white_dn != NULL)
+    {
+        int32_t wl = ((int32_t)mean[7][0] + 2L * (int32_t)mean[7][1] + (int32_t)mean[7][2] + 2L) >> 2;
+        if (wl < 0L)   wl = 0L;
+        if (wl > 255L) wl = 255L;
+        *out_white_dn = (uint8_t)wl;
     }
 
     /* Basic contrast check between WHITE(7) and BLACK(0) calibration swatches */
@@ -1001,21 +1082,28 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
         return 0U; /* Calibration contrast too low */
     }
 
-    /* 2. Classify all 1,632 data cells using 2D spatially-calibrated 8-prototype nearest neighbor */
+    /* 2. Classify all 1,632 data cells using 2D spatially-calibrated 8-prototype nearest neighbor (0 inner divisions!) */
     uint8_t  sym8[8];
     uint8_t  sym_cnt = 0U;
     uint16_t byte_o  = 0U;
+    int16_t  row_base[8][3];
 
     for (uint8_t r = 0U; r < C3OPT_GRID_ROWS; r++)
     {
         int32_t wy = (int32_t)(2 * (int16_t)r - 35); /* -35 .. +35 over 70 */
+        for (uint8_t k = 0U; k < 8U; k++)
+        {
+            row_base[k][0] = (int16_t)(mean[k][0] + (wy * (int32_t)dy[k][0]) / 70L);
+            row_base[k][1] = (int16_t)(mean[k][1] + (wy * (int32_t)dy[k][1]) / 70L);
+            row_base[k][2] = (int16_t)(mean[k][2] + (wy * (int32_t)dy[k][2]) / 70L);
+        }
         for (uint8_t c = 0U; c < C3OPT_GRID_COLS; c++)
         {
             if (c3opt_cell_role(r, c, NULL, NULL) != 2U)
             {
                 continue;
             }
-            int32_t  wx  = (int32_t)(2 * (int16_t)c - 47); /* -47 .. +47 over 94 */
+            int32_t  wx  = (int32_t)(2 * (int16_t)c - 47); /* -47 .. +47 */
             uint16_t idx = (uint16_t)((uint16_t)r * C3OPT_GRID_COLS + c);
             int32_t  cr  = ws->cell_rgb[idx][0];
             int32_t  cg  = ws->cell_rgb[idx][1];
@@ -1025,9 +1113,9 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
             int32_t  best_d = 0x7FFFFFFFL;
             for (uint8_t k = 0U; k < 8U; k++)
             {
-                int32_t pr = mean[k][0] + (wy * dy[k][0]) / 70 + (wx * dx[k][0]) / 94;
-                int32_t pg = mean[k][1] + (wy * dy[k][1]) / 70 + (wx * dx[k][1]) / 94;
-                int32_t pb = mean[k][2] + (wy * dy[k][2]) / 70 + (wx * dx[k][2]) / 94;
+                int32_t pr = (int32_t)row_base[k][0] + ((wx * (int32_t)dx_q8[k][0]) >> 8);
+                int32_t pg = (int32_t)row_base[k][1] + ((wx * (int32_t)dx_q8[k][1]) >> 8);
+                int32_t pb = (int32_t)row_base[k][2] + ((wx * (int32_t)dx_q8[k][2]) >> 8);
                 int32_t dr = cr - pr;
                 int32_t dg = cg - pg;
                 int32_t db = cb - pb;
@@ -1055,4 +1143,467 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
         return 2U;
     }
     return c3opt_unpack_frame(raw_buf, out) ? 1U : 2U;
+}
+
+/* ==================== Streaming LZMA1 + ARM Thumb-2 BCJ Decompressor ====================
+ * Fixed parameters: dict = 16 KB (power-of-2 ring), lc = 2, lp = 0, pb = 2.
+ * Zero heap, zero .bss, zero floating-point; runs entirely in caller-supplied scratch (>= 30,320 B).
+ */
+
+#define LZMA_IO_BUF_SZ          2048U
+#define LZMA_DICT_MASK          (C3OPT_LZMA_DICT_SIZE - 1U)
+#define LZMA_TOP_VALUE          0x01000000UL
+#define LZMA_PROB_INIT          1024U
+#define LZMA_PROB_IS_MATCH      0U
+#define LZMA_PROB_IS_REP        192U
+#define LZMA_PROB_IS_REP_G0     204U
+#define LZMA_PROB_IS_REP_G1     216U
+#define LZMA_PROB_IS_REP_G2     228U
+#define LZMA_PROB_IS_REP0_LONG  240U
+#define LZMA_PROB_POS_SLOT      432U
+#define LZMA_PROB_SPEC_POS      688U
+#define LZMA_PROB_ALIGN         802U
+#define LZMA_PROB_LEN           818U
+#define LZMA_PROB_REP_LEN       1332U
+#define LZMA_PROB_LITERAL       1846U
+
+typedef struct
+{
+    uint8_t         *buf;
+    uint32_t         pos;
+    uint32_t         len;
+    uint32_t         range;
+    uint32_t         code;
+    uint8_t          eof_err;
+    c3opt_io_read_fn read_fn;
+    void            *user;
+} opt_lzma_rc_t;
+
+typedef struct
+{
+    uint8_t          *buf;
+    uint32_t          buf_len;
+    uint32_t          stream_pos;
+    uint32_t          written;
+    uint32_t          orig_size;
+    uint32_t          crc;
+    uint8_t           use_bcj;
+    c3opt_io_write_fn write_fn;
+    void             *user;
+} opt_lzma_out_t;
+
+static inline uint8_t lzma_rc_get_byte(opt_lzma_rc_t *rc)
+{
+    if (rc->pos >= rc->len)
+    {
+        rc->len = rc->read_fn(rc->user, rc->buf, LZMA_IO_BUF_SZ);
+        rc->pos = 0U;
+        if (rc->len == 0U)
+        {
+            rc->eof_err = 1U;
+            return 0U;
+        }
+    }
+    return rc->buf[rc->pos++];
+}
+
+static inline void lzma_rc_norm(opt_lzma_rc_t *rc)
+{
+    if (rc->range < LZMA_TOP_VALUE)
+    {
+        rc->range <<= 8;
+        rc->code = (rc->code << 8) | (uint32_t)lzma_rc_get_byte(rc);
+    }
+}
+
+static inline uint32_t lzma_rc_bit(opt_lzma_rc_t *rc, uint16_t *prob_p)
+{
+    uint32_t prob  = *prob_p;
+    uint32_t bound = (rc->range >> 11) * prob;
+    uint32_t bit;
+    if (rc->code < bound)
+    {
+        rc->range = bound;
+        *prob_p   = (uint16_t)(prob + ((2048UL - prob) >> 5));
+        bit       = 0UL;
+    }
+    else
+    {
+        rc->range -= bound;
+        rc->code  -= bound;
+        *prob_p    = (uint16_t)(prob - (prob >> 5));
+        bit        = 1UL;
+    }
+    lzma_rc_norm(rc);
+    return bit;
+}
+
+static uint32_t lzma_rc_bit_tree(opt_lzma_rc_t *rc, uint16_t *probs, uint32_t num_bits)
+{
+    uint32_t m = 1UL;
+    for (uint32_t i = 0U; i < num_bits; i++)
+    {
+        m = (m << 1) | lzma_rc_bit(rc, &probs[m]);
+    }
+    return m - (1UL << num_bits);
+}
+
+static uint32_t lzma_rc_bit_tree_rev(opt_lzma_rc_t *rc, uint16_t *probs, uint32_t num_bits)
+{
+    uint32_t m = 1UL, sym = 0UL;
+    for (uint32_t i = 0U; i < num_bits; i++)
+    {
+        uint32_t bit = lzma_rc_bit(rc, &probs[m]);
+        m = (m << 1) | bit;
+        sym |= (bit << i);
+    }
+    return sym;
+}
+
+static uint32_t lzma_rc_direct_bits(opt_lzma_rc_t *rc, uint32_t num_bits)
+{
+    uint32_t v = 0UL;
+    for (; num_bits > 0U; num_bits--)
+    {
+        rc->range >>= 1;
+        v <<= 1;
+        if (rc->code >= rc->range)
+        {
+            rc->code -= rc->range;
+            v |= 1UL;
+        }
+        lzma_rc_norm(rc);
+    }
+    return v;
+}
+
+static uint32_t lzma_decode_len(opt_lzma_rc_t *rc, uint16_t *lp, uint32_t pos_state)
+{
+    if (lzma_rc_bit(rc, &lp[0]) == 0UL)
+    {
+        return lzma_rc_bit_tree(rc, &lp[2U + (pos_state << 3)], 3U);
+    }
+    if (lzma_rc_bit(rc, &lp[1]) == 0UL)
+    {
+        return 8UL + lzma_rc_bit_tree(rc, &lp[130U + (pos_state << 3)], 3U);
+    }
+    return 16UL + lzma_rc_bit_tree(rc, &lp[258U], 8U);
+}
+
+static uint8_t lzma_out_flush(opt_lzma_out_t *out, uint8_t is_eof)
+{
+    uint32_t emit = out->buf_len;
+    if (emit == 0UL)
+    {
+        return 1U;
+    }
+
+    if (out->use_bcj)
+    {
+        uint8_t *b = out->buf;
+        uint32_t i = 0UL;
+        while (i + 4UL <= out->buf_len)
+        {
+            if ((b[i + 1U] & 0xF8U) == 0xF0U && (b[i + 3U] & 0xF8U) == 0xF8U)
+            {
+                uint32_t src = (((uint32_t)(b[i + 1U] & 7U) << 19) |
+                                ((uint32_t)b[i] << 11) |
+                                ((uint32_t)(b[i + 3U] & 7U) << 8) |
+                                (uint32_t)b[i + 2U]) << 1;
+                uint32_t dest = (src - (out->stream_pos + i + 4UL)) >> 1;
+                b[i + 1U] = (uint8_t)(0xF0U | ((dest >> 19) & 7U));
+                b[i]      = (uint8_t)((dest >> 11) & 0xFFU);
+                b[i + 3U] = (uint8_t)(0xF8U | ((dest >> 8) & 7U));
+                b[i + 2U] = (uint8_t)(dest & 0xFFU);
+                i += 4UL;
+            }
+            else
+            {
+                i += 2UL;
+            }
+        }
+        emit = is_eof ? out->buf_len : i;
+    }
+
+    if (emit > 0UL)
+    {
+        out->crc = opt_crc32_update(out->crc, out->buf, emit);
+        out->written += emit;
+        if (!out->write_fn(out->user, out->buf, emit, out->written, out->orig_size))
+        {
+            return 0U;
+        }
+        out->stream_pos += emit;
+        uint32_t rem = out->buf_len - emit;
+        if (rem > 0UL)
+        {
+            memmove(out->buf, &out->buf[emit], rem);
+        }
+        out->buf_len = rem;
+    }
+    return 1U;
+}
+
+static inline uint8_t lzma_emit_byte(uint8_t *dict, uint32_t *dict_pos, opt_lzma_out_t *out, uint8_t b)
+{
+    dict[*dict_pos] = b;
+    *dict_pos = (*dict_pos + 1UL) & LZMA_DICT_MASK;
+    out->buf[out->buf_len++] = b;
+    if (out->buf_len >= LZMA_IO_BUF_SZ)
+    {
+        return lzma_out_flush(out, 0U);
+    }
+    return 1U;
+}
+
+uint8_t c3opt_lzma_decompress(uint8_t *scratch, uint32_t scratch_sz,
+                              uint8_t use_bcj,
+                              c3opt_io_read_fn read_fn, c3opt_io_write_fn write_fn, void *user,
+                              uint32_t *out_orig_size)
+{
+    if (scratch == NULL || scratch_sz < C3OPT_LZMA_SCRATCH_MIN ||
+        read_fn == NULL || write_fn == NULL)
+    {
+        return 0U;
+    }
+
+    /* Partition caller scratch (total 30,316 B <= 32,200 B):
+     *   [0..16383]      16,384 B ring dictionary
+     *   [16384..26219]   9,836 B uint16_t probs[4918] (4-byte aligned)
+     *   [26220..28267]   2,048 B SD input buffer
+     *   [28268..30315]   2,048 B BCJ + SD output buffer */
+    uint8_t  *const dict   = scratch;
+    uint16_t *const probs  = (uint16_t *)(void *)(scratch + C3OPT_LZMA_DICT_SIZE);
+    uint8_t  *const in_buf = scratch + C3OPT_LZMA_DICT_SIZE + (C3OPT_LZMA_NUM_PROBS * 2U);
+    uint8_t  *const out_b  = in_buf + LZMA_IO_BUF_SZ;
+
+    opt_lzma_rc_t rc;
+    rc.buf     = in_buf;
+    rc.pos     = 0UL;
+    rc.len     = 0UL;
+    rc.range   = 0xFFFFFFFFUL;
+    rc.code    = 0UL;
+    rc.eof_err = 0U;
+    rc.read_fn = read_fn;
+    rc.user    = user;
+
+    /* Read & validate 12-byte C3Z1 header */
+    uint8_t hdr[C3OPT_COMP_HDR_SIZE];
+    for (uint8_t i = 0U; i < C3OPT_COMP_HDR_SIZE; i++)
+    {
+        hdr[i] = lzma_rc_get_byte(&rc);
+    }
+    if (rc.eof_err)
+    {
+        return 0U;
+    }
+    uint32_t magic     = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) |
+                         ((uint32_t)hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
+    uint32_t orig_size = (uint32_t)hdr[4] | ((uint32_t)hdr[5] << 8) |
+                         ((uint32_t)hdr[6] << 16) | ((uint32_t)hdr[7] << 24);
+    uint32_t orig_crc  = (uint32_t)hdr[8] | ((uint32_t)hdr[9] << 8) |
+                         ((uint32_t)hdr[10] << 16) | ((uint32_t)hdr[11] << 24);
+    if (magic != C3OPT_COMP_MAGIC || orig_size == 0UL || orig_size > C3OPT_MAX_FILE_BYTES)
+    {
+        return 0U;
+    }
+
+    /* Read 5-byte LZMA1 range coder header (byte 0 must be 0x00) */
+    uint8_t rc0 = lzma_rc_get_byte(&rc);
+    if (rc0 != 0U)
+    {
+        return 0U;
+    }
+    for (uint8_t i = 0U; i < 4U; i++)
+    {
+        rc.code = (rc.code << 8) | (uint32_t)lzma_rc_get_byte(&rc);
+    }
+    if (rc.eof_err)
+    {
+        return 0U;
+    }
+
+    for (uint32_t i = 0UL; i < C3OPT_LZMA_NUM_PROBS; i++)
+    {
+        probs[i] = LZMA_PROB_INIT;
+    }
+
+    opt_lzma_out_t out;
+    out.buf        = out_b;
+    out.buf_len    = 0UL;
+    out.stream_pos = 0UL;
+    out.written    = 0UL;
+    out.orig_size  = orig_size;
+    out.crc        = 0xFFFFFFFFUL;
+    out.use_bcj    = use_bcj;
+    out.write_fn   = write_fn;
+    out.user       = user;
+
+    uint32_t dict_pos  = 0UL;
+    uint32_t total_out = 0UL;
+    uint32_t state     = 0UL;
+    uint32_t rep0 = 0UL, rep1 = 0UL, rep2 = 0UL, rep3 = 0UL;
+    uint8_t  prev_byte = 0U;
+
+    while (total_out < orig_size)
+    {
+        uint32_t pos_state = total_out & 3UL; /* pb = 2 */
+        if (lzma_rc_bit(&rc, &probs[LZMA_PROB_IS_MATCH + (state << 4) + pos_state]) == 0UL)
+        {
+            /* Literal (lc = 2, lp = 0 -> lit_state = prev_byte >> 6) */
+            uint16_t *lit_p = &probs[LZMA_PROB_LITERAL + (768UL * (uint32_t)(prev_byte >> 6))];
+            uint32_t  sym   = 1UL;
+            if (state >= 7UL)
+            {
+                if (rep0 >= total_out || rep0 >= C3OPT_LZMA_DICT_SIZE)
+                {
+                    return 0U;
+                }
+                uint8_t match_b = dict[(dict_pos - rep0 - 1UL) & LZMA_DICT_MASK];
+                do
+                {
+                    uint32_t mbit = (uint32_t)((match_b >> 7) & 1U);
+                    match_b <<= 1;
+                    uint32_t bit = lzma_rc_bit(&rc, &lit_p[((1UL + mbit) << 8) + sym]);
+                    sym = (sym << 1) | bit;
+                    if (mbit != bit)
+                    {
+                        break;
+                    }
+                } while (sym < 0x100UL);
+            }
+            while (sym < 0x100UL)
+            {
+                sym = (sym << 1) | lzma_rc_bit(&rc, &lit_p[sym]);
+            }
+            if (rc.eof_err)
+            {
+                return 0U;
+            }
+            prev_byte = (uint8_t)sym;
+            if (!lzma_emit_byte(dict, &dict_pos, &out, prev_byte))
+            {
+                return 0U;
+            }
+            total_out++;
+            if (state < 4UL)       state = 0UL;
+            else if (state < 10UL) state -= 3UL;
+            else                   state -= 6UL;
+        }
+        else
+        {
+            uint32_t len;
+            if (lzma_rc_bit(&rc, &probs[LZMA_PROB_IS_REP + state]) != 0UL)
+            {
+                if (lzma_rc_bit(&rc, &probs[LZMA_PROB_IS_REP_G0 + state]) == 0UL)
+                {
+                    if (lzma_rc_bit(&rc, &probs[LZMA_PROB_IS_REP0_LONG + (state << 4) + pos_state]) == 0UL)
+                    {
+                        /* ShortRep (len = 1) */
+                        if (rc.eof_err || rep0 >= total_out || rep0 >= C3OPT_LZMA_DICT_SIZE)
+                        {
+                            return 0U;
+                        }
+                        prev_byte = dict[(dict_pos - rep0 - 1UL) & LZMA_DICT_MASK];
+                        if (!lzma_emit_byte(dict, &dict_pos, &out, prev_byte))
+                        {
+                            return 0U;
+                        }
+                        total_out++;
+                        state = (state < 7UL) ? 9UL : 11UL;
+                        continue;
+                    }
+                }
+                else
+                {
+                    uint32_t dist;
+                    if (lzma_rc_bit(&rc, &probs[LZMA_PROB_IS_REP_G1 + state]) == 0UL)
+                    {
+                        dist = rep1;
+                    }
+                    else
+                    {
+                        if (lzma_rc_bit(&rc, &probs[LZMA_PROB_IS_REP_G2 + state]) == 0UL)
+                        {
+                            dist = rep2;
+                        }
+                        else
+                        {
+                            dist = rep3;
+                            rep3 = rep2;
+                        }
+                        rep2 = rep1;
+                    }
+                    rep1 = rep0;
+                    rep0 = dist;
+                }
+                len   = 2UL + lzma_decode_len(&rc, &probs[LZMA_PROB_REP_LEN], pos_state);
+                state = (state < 7UL) ? 8UL : 11UL;
+            }
+            else
+            {
+                rep3  = rep2;
+                rep2  = rep1;
+                rep1  = rep0;
+                len   = 2UL + lzma_decode_len(&rc, &probs[LZMA_PROB_LEN], pos_state);
+                state = (state < 7UL) ? 7UL : 10UL;
+
+                uint32_t len_state = (len - 2UL < 4UL) ? (len - 2UL) : 3UL;
+                uint32_t pos_slot  = lzma_rc_bit_tree(&rc, &probs[LZMA_PROB_POS_SLOT + (len_state << 6)], 6U);
+                if (pos_slot >= 4UL)
+                {
+                    uint32_t num_dir = (pos_slot >> 1) - 1UL;
+                    rep0 = (2UL | (pos_slot & 1UL)) << num_dir;
+                    if (pos_slot < 14UL)
+                    {
+                        rep0 += lzma_rc_bit_tree_rev(&rc, &probs[LZMA_PROB_SPEC_POS + rep0 - pos_slot - 1UL], num_dir);
+                    }
+                    else
+                    {
+                        rep0 += lzma_rc_direct_bits(&rc, num_dir - 4UL) << 4;
+                        rep0 += lzma_rc_bit_tree_rev(&rc, &probs[LZMA_PROB_ALIGN], 4U);
+                    }
+                }
+                else
+                {
+                    rep0 = pos_slot;
+                }
+
+                if (rep0 == 0xFFFFFFFFUL)
+                {
+                    /* End-of-stream marker */
+                    break;
+                }
+            }
+
+            if (rc.eof_err || rep0 >= total_out || rep0 >= C3OPT_LZMA_DICT_SIZE ||
+                total_out + len > orig_size)
+            {
+                return 0U;
+            }
+            for (uint32_t i = 0UL; i < len; i++)
+            {
+                prev_byte = dict[(dict_pos - rep0 - 1UL) & LZMA_DICT_MASK];
+                if (!lzma_emit_byte(dict, &dict_pos, &out, prev_byte))
+                {
+                    return 0U;
+                }
+            }
+            total_out += len;
+        }
+    }
+
+    if (total_out != orig_size || !lzma_out_flush(&out, 1U))
+    {
+        return 0U;
+    }
+    if ((out.crc ^ 0xFFFFFFFFUL) != orig_crc)
+    {
+        return 0U;
+    }
+    if (out_orig_size != NULL)
+    {
+        *out_orig_size = orig_size;
+    }
+    return 1U;
 }

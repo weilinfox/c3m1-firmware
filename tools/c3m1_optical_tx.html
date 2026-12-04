@@ -112,20 +112,31 @@
   <input id="fileInput" type="file" accept=".c3fw,.c3f,*/*">
   <button id="btnPlay" class="btn" disabled>Start</button>
   <button id="btnFs" class="btn" disabled>Fullscreen (F)</button>
-  <span class="pill">FPS: <b id="fpsVal">6</b>
-    <input id="fpsSlider" type="range" min="2" max="12" step="1" value="6" style="width:90px;vertical-align:middle">
+  <span class="pill">FPS: <b id="fpsVal">8</b>
+    <input id="fpsSlider" type="range" min="1" max="12" step="1" value="8" style="width:90px;vertical-align:middle">
   </span>
   <span class="pill">Temporal FEC (M):
     <select id="fecSelect">
       <option value="0">0 (None)</option>
       <option value="2">2 (12.5%)</option>
       <option value="4" selected>4 (25%, Rec)</option>
-      <option value="6">6 (37.5%)</option>
-      <option value="8">8 (50%)</option>
+      <option value="6">6 (37.5%, 4-blk RX buf)</option>
+      <option value="8">8 (50%, 4-blk RX buf)</option>
+    </select>
+  </span>
+  <span class="pill">Compress:
+    <select id="compSelect">
+      <option value="auto" selected>Auto (BCJ+LZMA)</option>
+      <option value="off">Off (Raw)</option>
     </select>
   </span>
   <span class="pill">Stripe:
     <select id="stripeJump" disabled><option>--</option></select>
+  </span>
+  <span class="pill">Only Stripes:
+    <input id="stripeFilter" type="text" placeholder="all (e.g. 3,17)" disabled style="width:116px;background:var(--navy);color:var(--yellow);border:1px solid #2b4c72;border-radius:3px;font-family:inherit;padding:2px 6px;font-size:12px">
+    <button id="btnFilterApply" class="btn" style="padding:2px 7px;font-size:12px" disabled>Set</button>
+    <button id="btnFilterClear" class="btn" style="padding:2px 7px;font-size:12px" disabled>All</button>
   </span>
   <span id="fileBadge" class="pill">No file loaded</span>
 </div>
@@ -134,9 +145,9 @@
   <div id="dropHint">
     <h2>Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here</h2>
     <p>
-      1. On C3M1: open <b>CAMERA SETTINGS &gt; FIRMWARE UPDATE</b>, then <b>long-pull the film lever (&ge; 600 ms)</b>.<br>
-      2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b>.<br>
-      3. Hold steady until the translucent progress bar hits <b>100%</b>. Dual-layer RS FEC automatically heals glare, noise, and dropped frames.
+      1. On C3M1: open <b>CAMERA SETTINGS &gt; SWD PC LINK</b>, then <b>long-pull the film lever (&ge; 600 ms)</b>.<br>
+      2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b> (enable <b>Debug Info</b> in camera menu for live FEC/sync diagnostics).<br>
+      3. Hold steady until the segmented progress bar hits <b>100%</b> (<b style="color:var(--green)">Green</b>=data, <b style="color:var(--cyan)">Cyan</b>=Cauchy FEC rescued). If any holes remain (e.g. <code>MISS:3,17</code>), type <code>3,17</code> into <b>Only Stripes</b> to retransmit only those stripes without resetting the session.
     </p>
   </div>
   <div id="stageWrap">
@@ -166,6 +177,11 @@
   const BLOCK_BYTES      = 512;
   const STRIPE_MAX_K     = 16;
   const FRAME_RAW_BYTES  = 612;
+  const COMP_NONE        = 0x00;
+  const COMP_LZMA        = 0x08;
+  const COMP_BCJ_LZMA    = 0x10;
+  const COMP_MAGIC       = 0x315A3343; /* "C3Z1" LE */
+  const LZMA_DICT_SIZE   = 16384;
   const COLORS_8 = [
     '#000000', // 0: 000 Black
     '#0000FF', // 1: 001 Blue
@@ -238,6 +254,492 @@
       }
     }
     return out;
+  }
+
+  /* ==================== ARM Thumb-2 BL BCJ + LZMA1 (d=16KB, lc=2, lp=0, pb=2) ==================== */
+  function armThumbBcjEncode(src) {
+    const b = new Uint8Array(src);
+    const end = b.length - 4;
+    let i = 0;
+    while (i <= end) {
+      if ((b[i + 1] & 0xF8) === 0xF0 && (b[i + 3] & 0xF8) === 0xF8) {
+        const rel = (((b[i + 1] & 7) << 19) | (b[i] << 11) | ((b[i + 3] & 7) << 8) | b[i + 2]) << 1;
+        const abs = ((rel + i + 4) >>> 1);
+        b[i + 1] = 0xF0 | ((abs >>> 19) & 7);
+        b[i]     = (abs >>> 11) & 0xFF;
+        b[i + 3] = 0xF8 | ((abs >>> 8) & 7);
+        b[i + 2] = abs & 0xFF;
+        i += 4;
+      } else {
+        i += 2;
+      }
+    }
+    return b;
+  }
+
+  /* Exact LZMA bit-price table in 1/16-bit units (kNumBitPriceShiftBits = 4) */
+  const PROB_PRICE = new Uint16Array(512);
+  for (let i = 0; i < 512; i++) {
+    const p = Math.max(1, i * 4 + 2);
+    PROB_PRICE[i] = Math.round(-Math.log2(p / 2048) * 16);
+  }
+  const bitPrice0 = (p) => PROB_PRICE[p >>> 2];
+  const bitPrice1 = (p) => PROB_PRICE[(2048 - p) >>> 2];
+  const bitPrice  = (p, b) => b ? bitPrice1(p) : bitPrice0(p);
+
+  function getPosSlot(dist) {
+    if (dist < 4) return dist;
+    const msb = 31 - Math.clz32(dist);
+    return (msb << 1) + ((dist >>> (msb - 1)) & 1);
+  }
+
+  /* Pure-JS spec-compliant LZMA1 encoder (fixed dict=16KB, lc=2, lp=0, pb=2) */
+  function lzma1EncodeRaw(data) {
+    const n = data.length;
+    const P_IS_MATCH     = 0;
+    const P_IS_REP       = 192;
+    const P_IS_REP_G0    = 204;
+    const P_IS_REP_G1    = 216;
+    const P_IS_REP_G2    = 228;
+    const P_IS_REP0_LONG = 240;
+    const P_POS_SLOT     = 432;
+    const P_SPEC_POS     = 688;
+    const P_ALIGN        = 802;
+    const P_LEN          = 818;
+    const P_REP_LEN      = 1332;
+    const P_LITERAL      = 1846;
+    const probs = new Uint16Array(1846 + (768 << 2));
+    probs.fill(1024);
+
+    /* Range coder state (low uses exact JS 53-bit integer to avoid 32-bit shift truncation) */
+    let low = 0;
+    let range = 0xFFFFFFFF;
+    let cache = 0;
+    let cacheSize = 1;
+    const out = [];
+
+    function shiftLow() {
+      const lowHi = Math.floor(low / 0x100000000);
+      const lowLo = low - lowHi * 0x100000000;
+      if (lowHi !== 0 || lowLo < 0xFF000000) {
+        let temp = cache;
+        do {
+          out.push((temp + lowHi) & 0xFF);
+          temp = 0xFF;
+        } while (--cacheSize > 0);
+        cache = (lowLo >>> 24) & 0xFF;
+      }
+      cacheSize++;
+      low = (lowLo << 8) >>> 0;
+    }
+
+    function encBit(idx, bit) {
+      const p = probs[idx];
+      const bound = (range >>> 11) * p;
+      if (bit === 0) {
+        range = bound;
+        probs[idx] = p + ((2048 - p) >>> 5);
+      } else {
+        low += bound;
+        range = (range - bound) >>> 0;
+        probs[idx] = p - (p >>> 5);
+      }
+      if (range < 0x01000000) {
+        range = (range << 8) >>> 0;
+        shiftLow();
+      }
+    }
+
+    function encBitTree(base, numBits, sym) {
+      let m = 1;
+      for (let i = numBits - 1; i >= 0; i--) {
+        const bit = (sym >>> i) & 1;
+        encBit(base + m, bit);
+        m = (m << 1) | bit;
+      }
+    }
+
+    function encBitTreeRev(base, numBits, sym) {
+      let m = 1;
+      for (let i = 0; i < numBits; i++) {
+        const bit = sym & 1;
+        encBit(base + m, bit);
+        m = (m << 1) | bit;
+        sym >>>= 1;
+      }
+    }
+
+    function encDirectBits(val, numBits) {
+      for (let i = numBits - 1; i >= 0; i--) {
+        range >>>= 1;
+        if ((val >>> i) & 1) low += range;
+        if (range < 0x01000000) {
+          range = (range << 8) >>> 0;
+          shiftLow();
+        }
+      }
+    }
+
+    function encLen(lp, len, posState) {
+      const s = len - 2;
+      if (s < 8) {
+        encBit(lp, 0);
+        encBitTree(lp + 2 + (posState << 3), 3, s);
+      } else if (s < 16) {
+        encBit(lp, 1);
+        encBit(lp + 1, 0);
+        encBitTree(lp + 130 + (posState << 3), 3, s - 8);
+      } else {
+        encBit(lp, 1);
+        encBit(lp + 1, 1);
+        encBitTree(lp + 258, 8, s - 16);
+      }
+    }
+
+    function priceBitTree(base, numBits, sym) {
+      let price = 0, m = 1;
+      for (let i = numBits - 1; i >= 0; i--) {
+        const bit = (sym >>> i) & 1;
+        price += bitPrice(probs[base + m], bit);
+        m = (m << 1) | bit;
+      }
+      return price;
+    }
+
+    function priceBitTreeRev(base, numBits, sym) {
+      let price = 0, m = 1;
+      for (let i = 0; i < numBits; i++) {
+        const bit = sym & 1;
+        price += bitPrice(probs[base + m], bit);
+        m = (m << 1) | bit;
+        sym >>>= 1;
+      }
+      return price;
+    }
+
+    function priceLen(lp, len, posState) {
+      const s = len - 2;
+      if (s < 8) {
+        return bitPrice0(probs[lp]) + priceBitTree(lp + 2 + (posState << 3), 3, s);
+      }
+      if (s < 16) {
+        return bitPrice1(probs[lp]) + bitPrice0(probs[lp + 1]) +
+               priceBitTree(lp + 130 + (posState << 3), 3, s - 8);
+      }
+      return bitPrice1(probs[lp]) + bitPrice1(probs[lp + 1]) + priceBitTree(lp + 258, 8, s - 16);
+    }
+
+    function priceDist(dist, len) {
+      const lenState = len - 2 < 4 ? len - 2 : 3;
+      const slot = getPosSlot(dist);
+      let price = priceBitTree(P_POS_SLOT + (lenState << 6), 6, slot);
+      if (slot >= 4) {
+        const numDir = (slot >>> 1) - 1;
+        const base = (2 | (slot & 1)) << numDir;
+        const rem = dist - base;
+        if (slot < 14) {
+          price += priceBitTreeRev(P_SPEC_POS + base - slot - 1, numDir, rem);
+        } else {
+          price += ((numDir - 4) << 4) + priceBitTreeRev(P_ALIGN, 4, rem & 15);
+        }
+      }
+      return price;
+    }
+
+    function priceLit(pos, state, rep0) {
+      const prev = pos > 0 ? data[pos - 1] : 0;
+      const litBase = P_LITERAL + 768 * (prev >>> 6);
+      const cur = data[pos];
+      let price = 0, sym = 1;
+      if (state >= 7) {
+        let mb = data[pos - rep0 - 1];
+        for (let i = 7; i >= 0; i--) {
+          const mbit = (mb >>> 7) & 1;
+          mb = (mb << 1) & 0xFF;
+          const bit = (cur >>> i) & 1;
+          price += bitPrice(probs[litBase + ((1 + mbit) << 8) + sym], bit);
+          sym = (sym << 1) | bit;
+          if (mbit !== bit) {
+            for (let j = i - 1; j >= 0; j--) {
+              const b2 = (cur >>> j) & 1;
+              price += bitPrice(probs[litBase + sym], b2);
+              sym = (sym << 1) | b2;
+            }
+            return price;
+          }
+        }
+        return price;
+      }
+      for (let i = 7; i >= 0; i--) {
+        const bit = (cur >>> i) & 1;
+        price += bitPrice(probs[litBase + sym], bit);
+        sym = (sym << 1) | bit;
+      }
+      return price;
+    }
+
+    /* 2-byte + 3-byte hash-chain match finder (16 KB window) */
+    const HASH2_SZ = 1 << 12;
+    const HASH3_SZ = 1 << 15;
+    const head2 = new Int32Array(HASH2_SZ).fill(-1);
+    const head3 = new Int32Array(HASH3_SZ).fill(-1);
+    const prev3 = new Int32Array(LZMA_DICT_SIZE).fill(-1);
+    const DICT_MASK = LZMA_DICT_SIZE - 1;
+    let insertedUpTo = -1;
+
+    function insertPos(p) {
+      while (insertedUpTo < p) {
+        insertedUpTo++;
+        const i = insertedUpTo;
+        if (i + 1 < n) {
+          const h2 = ((data[i] << 4) ^ data[i + 1]) & (HASH2_SZ - 1);
+          head2[h2] = i;
+        }
+        if (i + 2 < n) {
+          const h3 = (((data[i] << 10) ^ (data[i + 1] << 5) ^ data[i + 2]) * 0x9E3779B1 >>> 17) & (HASH3_SZ - 1);
+          prev3[i & DICT_MASK] = head3[h3];
+          head3[h3] = i;
+        }
+      }
+    }
+
+    /* Find best action at pos: returns { kind, len, dist, repIdx, save } where save = litCostEstimate - actionCost */
+    const matchDistByLen = new Int32Array(274);
+    function findBest(pos, state, reps) {
+      const posState = pos & 3;
+      const maxLen = Math.min(273, n - pos);
+      const isMatchP = probs[P_IS_MATCH + (state << 4) + posState];
+      const litPrice = bitPrice0(isMatchP) + priceLit(pos, state, reps[0]);
+      const matchBaseP = bitPrice1(isMatchP);
+      const isRepP = probs[P_IS_REP + state];
+      const repBaseP = matchBaseP + bitPrice1(isRepP);
+      const normBaseP = matchBaseP + bitPrice0(isRepP);
+
+      /* Default: Literal (baseline value = 0 savings per byte vs literal) */
+      let best = { kind: 0, len: 1, dist: 0, repIdx: 0, cost: litPrice, score: -litPrice };
+
+      /* 1. Check ShortRep & Rep0..3 */
+      const repG0P = probs[P_IS_REP_G0 + state];
+      const repG1P = probs[P_IS_REP_G1 + state];
+      const repG2P = probs[P_IS_REP_G2 + state];
+      for (let r = 0; r < 4; r++) {
+        const d = reps[r];
+        if (d >= pos) continue;
+        const ref = pos - d - 1;
+        if (data[ref] !== data[pos]) continue;
+        let rl = 1;
+        while (rl < maxLen && data[ref + rl] === data[pos + rl]) rl++;
+        if (r === 0) {
+          /* ShortRep (len = 1) */
+          const srCost = repBaseP + bitPrice0(repG0P) + bitPrice0(probs[P_IS_REP0_LONG + (state << 4) + posState]);
+          if (srCost < best.cost) {
+            best = { kind: 1, len: 1, dist: d, repIdx: 0, cost: srCost, score: litPrice - srCost };
+          }
+        }
+        if (rl >= 2) {
+          let rp = repBaseP;
+          if (r === 0) {
+            rp += bitPrice0(repG0P) + bitPrice1(probs[P_IS_REP0_LONG + (state << 4) + posState]);
+          } else if (r === 1) {
+            rp += bitPrice1(repG0P) + bitPrice0(repG1P);
+          } else if (r === 2) {
+            rp += bitPrice1(repG0P) + bitPrice1(repG1P) + bitPrice0(repG2P);
+          } else {
+            rp += bitPrice1(repG0P) + bitPrice1(repG1P) + bitPrice1(repG2P);
+          }
+          const c = rp + priceLen(P_REP_LEN, rl, posState);
+          const sc = (rl - 1) * 112 + litPrice - c; /* ~7 bits/byte avg literal cost */
+          if (sc > best.score) {
+            best = { kind: 2, len: rl, dist: d, repIdx: r, cost: c, score: sc };
+          }
+        }
+      }
+
+      if (maxLen < 2) return best;
+
+      /* 2. Check 2-byte match + 3+ byte hash chain */
+      let topLen = 1;
+      const h2 = ((data[pos] << 4) ^ data[pos + 1]) & (HASH2_SZ - 1);
+      const p2 = head2[h2];
+      if (p2 >= 0) {
+        const d2 = pos - p2 - 1;
+        if (d2 >= 0 && d2 < 128 && data[p2] === data[pos] && data[p2 + 1] === data[pos + 1]) {
+          matchDistByLen[2] = d2;
+          topLen = 2;
+        }
+      }
+
+      if (maxLen >= 3) {
+        const h3 = (((data[pos] << 10) ^ (data[pos + 1] << 5) ^ data[pos + 2]) * 0x9E3779B1 >>> 17) & (HASH3_SZ - 1);
+        let cur = head3[h3];
+        let steps = 48;
+        const minPos = Math.max(0, pos - LZMA_DICT_SIZE);
+        while (cur >= minPos && steps-- > 0) {
+          if (data[cur + topLen] === data[pos + topLen] &&
+              data[cur] === data[pos] && data[cur + 1] === data[pos + 1] && data[cur + 2] === data[pos + 2]) {
+            let ml = 3;
+            while (ml < maxLen && data[cur + ml] === data[pos + ml]) ml++;
+            const d = pos - cur - 1;
+            for (let k = topLen + 1; k <= ml; k++) matchDistByLen[k] = d;
+            topLen = ml;
+            if (ml >= 128 || ml === maxLen) break;
+          }
+          const nxt = prev3[cur & DICT_MASK];
+          if (nxt >= cur) break;
+          cur = nxt;
+        }
+      }
+
+      for (let ml = 2; ml <= topLen; ml++) {
+        const d = matchDistByLen[ml];
+        const c = normBaseP + priceLen(P_LEN, ml, posState) + priceDist(d, ml);
+        const sc = (ml - 1) * 112 + litPrice - c;
+        if (sc > best.score) {
+          best = { kind: 3, len: ml, dist: d, repIdx: 0, cost: c, score: sc };
+        }
+      }
+      return best;
+    }
+
+    let state = 0;
+    const reps = [0, 0, 0, 0];
+    let pos = 0;
+
+    while (pos < n) {
+      let act = findBest(pos, state, reps);
+      insertPos(pos);
+
+      /* 1-step lazy evaluation: if a match of modest length is beat by literal + next match, emit literal */
+      if (act.kind >= 2 && act.len < 48 && pos + 1 < n) {
+        const nextState = state < 4 ? 0 : (state < 10 ? state - 3 : state - 6);
+        const nxt = findBest(pos + 1, nextState, reps);
+        if (nxt.kind >= 2 && nxt.score > act.score + 24) {
+          act = { kind: 0, len: 1, dist: 0, repIdx: 0 };
+        }
+      }
+
+      const posState = pos & 3;
+      if (act.kind === 0) {
+        /* Literal */
+        encBit(P_IS_MATCH + (state << 4) + posState, 0);
+        const prev = pos > 0 ? data[pos - 1] : 0;
+        const litBase = P_LITERAL + 768 * (prev >>> 6);
+        const cur = data[pos];
+        let sym = 1;
+        if (state >= 7) {
+          let mb = data[pos - reps[0] - 1];
+          let matched = true;
+          for (let i = 7; i >= 0; i--) {
+            const bit = (cur >>> i) & 1;
+            if (matched) {
+              const mbit = (mb >>> 7) & 1;
+              mb = (mb << 1) & 0xFF;
+              encBit(litBase + ((1 + mbit) << 8) + sym, bit);
+              if (mbit !== bit) matched = false;
+            } else {
+              encBit(litBase + sym, bit);
+            }
+            sym = (sym << 1) | bit;
+          }
+        } else {
+          for (let i = 7; i >= 0; i--) {
+            const bit = (cur >>> i) & 1;
+            encBit(litBase + sym, bit);
+            sym = (sym << 1) | bit;
+          }
+        }
+        state = state < 4 ? 0 : (state < 10 ? state - 3 : state - 6);
+        pos++;
+      } else if (act.kind === 1) {
+        /* ShortRep (len = 1) */
+        encBit(P_IS_MATCH + (state << 4) + posState, 1);
+        encBit(P_IS_REP + state, 1);
+        encBit(P_IS_REP_G0 + state, 0);
+        encBit(P_IS_REP0_LONG + (state << 4) + posState, 0);
+        state = state < 7 ? 9 : 11;
+        pos++;
+      } else if (act.kind === 2) {
+        /* Rep0..3 */
+        encBit(P_IS_MATCH + (state << 4) + posState, 1);
+        encBit(P_IS_REP + state, 1);
+        const r = act.repIdx;
+        if (r === 0) {
+          encBit(P_IS_REP_G0 + state, 0);
+          encBit(P_IS_REP0_LONG + (state << 4) + posState, 1);
+        } else {
+          encBit(P_IS_REP_G0 + state, 1);
+          const d = reps[r];
+          if (r === 1) {
+            encBit(P_IS_REP_G1 + state, 0);
+          } else {
+            encBit(P_IS_REP_G1 + state, 1);
+            if (r === 2) {
+              encBit(P_IS_REP_G2 + state, 0);
+            } else {
+              encBit(P_IS_REP_G2 + state, 1);
+              reps[3] = reps[2];
+            }
+            reps[2] = reps[1];
+          }
+          reps[1] = reps[0];
+          reps[0] = d;
+        }
+        encLen(P_REP_LEN, act.len, posState);
+        state = state < 7 ? 8 : 11;
+        pos += act.len;
+        if (pos > 0) insertPos(pos - 1);
+      } else {
+        /* Normal Match */
+        encBit(P_IS_MATCH + (state << 4) + posState, 1);
+        encBit(P_IS_REP + state, 0);
+        reps[3] = reps[2];
+        reps[2] = reps[1];
+        reps[1] = reps[0];
+        reps[0] = act.dist;
+        encLen(P_LEN, act.len, posState);
+        state = state < 7 ? 7 : 10;
+
+        const lenState = act.len - 2 < 4 ? act.len - 2 : 3;
+        const slot = getPosSlot(act.dist);
+        encBitTree(P_POS_SLOT + (lenState << 6), 6, slot);
+        if (slot >= 4) {
+          const numDir = (slot >>> 1) - 1;
+          const base = (2 | (slot & 1)) << numDir;
+          const rem = act.dist - base;
+          if (slot < 14) {
+            encBitTreeRev(P_SPEC_POS + base - slot - 1, numDir, rem);
+          } else {
+            encDirectBits(rem >>> 4, numDir - 4);
+            encBitTreeRev(P_ALIGN, 4, rem & 15);
+          }
+        }
+        pos += act.len;
+        if (pos > 0) insertPos(pos - 1);
+      }
+    }
+
+    for (let i = 0; i < 5; i++) shiftLow();
+    return new Uint8Array(out);
+  }
+
+  /* Pack 12B C3Z1 header + raw LZMA1 stream (auto-selects BCJ for FW, falls back to raw if no savings) */
+  function compressPayload(origBytes, typeFlag, enableComp) {
+    if (!enableComp || origBytes.length < 128) {
+      return { bytes: origBytes, flags: typeFlag | COMP_NONE };
+    }
+    const useBcj = (typeFlag === 0); /* ARM Thumb-2 BCJ for FW .c3fw */
+    const pre = useBcj ? armThumbBcjEncode(origBytes) : origBytes;
+    const lz = lzma1EncodeRaw(pre);
+    if (12 + lz.length >= origBytes.length) {
+      return { bytes: origBytes, flags: typeFlag | COMP_NONE };
+    }
+    const out = new Uint8Array(12 + lz.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, COMP_MAGIC, true);
+    dv.setUint32(4, origBytes.length >>> 0, true);
+    dv.setUint32(8, crc32(origBytes, origBytes.length), true);
+    out.set(lz, 12);
+    return { bytes: out, flags: typeFlag | (useBcj ? COMP_BCJ_LZMA : COMP_LZMA) };
   }
 
   /* Pack 1 C3OPT v1 frame (528 B plain -> 3-way interleaved RS(204,176) = 612 B) */
@@ -343,29 +845,76 @@
   }
 
   /* ==================== Pre-Build Transfer Schedule ==================== */
-  let fileBytes = null;
-  let fileName  = '';
-  let fileFlags = 0;
-  let sessionId = 1;
-  let frames    = []; // Array of { stripe, sym, k, m, raw }
-  let framePos  = 0;
-  let playing   = false;
-  let timerId   = null;
+  let origFileBytes = null;
+  let fileBytes     = null;
+  let fileName      = '';
+  let fileTypeFlag  = 0;
+  let fileFlags     = 0;
+  let sessionId     = 1;
+  let frames        = []; // Array of { stripe, sym, k, m, raw }
+  let playIndices   = []; // Active frame indices (all frames or selective missing-stripe subset)
+  let filterLabel   = '';
+  let playPos       = 0;
+  let playing       = false;
+  let timerId       = null;
 
-  const btnPlay     = document.getElementById('btnPlay');
-  const btnFs       = document.getElementById('btnFs');
-  const fpsSlider   = document.getElementById('fpsSlider');
-  const fpsVal      = document.getElementById('fpsVal');
-  const fecSelect   = document.getElementById('fecSelect');
-  const stripeJump  = document.getElementById('stripeJump');
-  const fileBadge   = document.getElementById('fileBadge');
-  const statusLeft  = document.getElementById('statusLeft');
-  const fsHud       = document.getElementById('fsHud');
-  const dropHint    = document.getElementById('dropHint');
-  const stageWrap   = document.getElementById('stageWrap');
+  const btnPlay        = document.getElementById('btnPlay');
+  const btnFs          = document.getElementById('btnFs');
+  const fpsSlider      = document.getElementById('fpsSlider');
+  const fpsVal         = document.getElementById('fpsVal');
+  const fecSelect      = document.getElementById('fecSelect');
+  const compSelect     = document.getElementById('compSelect');
+  const stripeJump     = document.getElementById('stripeJump');
+  const stripeFilter   = document.getElementById('stripeFilter');
+  const btnFilterApply = document.getElementById('btnFilterApply');
+  const btnFilterClear = document.getElementById('btnFilterClear');
+  const fileBadge      = document.getElementById('fileBadge');
+  const statusLeft     = document.getElementById('statusLeft');
+  const fsHud          = document.getElementById('fsHud');
+  const dropHint       = document.getElementById('dropHint');
+  const stageWrap      = document.getElementById('stageWrap');
+
+  function applyStripeFilter(rawText) {
+    if (!frames.length) return;
+    const txt = (rawText || '').trim();
+    if (!txt) {
+      playIndices = frames.map((_, i) => i);
+      filterLabel = '';
+      playPos = 0;
+      renderCurrent();
+      return;
+    }
+    const want = new Set();
+    for (const part of txt.split(/[\s,;]+/)) {
+      if (!part) continue;
+      const rm = part.match(/^(\d+)-(\d+)$/);
+      if (rm) {
+        const a = parseInt(rm[1], 10), b = parseInt(rm[2], 10);
+        for (let s = Math.min(a, b); s <= Math.max(a, b); s++) want.add(s);
+      } else if (/^\d+$/.test(part)) {
+        want.add(parseInt(part, 10));
+      }
+    }
+    const subset = [];
+    for (let i = 0; i < frames.length; i++) {
+      if (want.has(frames[i].stripe)) subset.push(i);
+    }
+    if (!subset.length) {
+      alert('No matching stripes found. Enter stripe numbers like "3,17" or "3-5,17".');
+      return;
+    }
+    /* Keeps exact same sessionId so C3M1 seamlessly fills only the missing stripes! */
+    playIndices = subset;
+    filterLabel = `ONLY S[${Array.from(want).sort((a,b) => a - b).join(',')}]`;
+    playPos = 0;
+    renderCurrent();
+  }
 
   function rebuildFrames() {
-    if (!fileBytes) return;
+    if (!origFileBytes) return;
+    const comp = compressPayload(origFileBytes, fileTypeFlag, compSelect.value !== 'off');
+    fileBytes = comp.bytes;
+    fileFlags = comp.flags;
     const mPar = parseInt(fecSelect.value, 10) || 0;
     const totalBlocks = Math.ceil(fileBytes.length / BLOCK_BYTES);
     const numStripes  = Math.ceil(totalBlocks / STRIPE_MAX_K);
@@ -402,8 +951,14 @@
       }
     }
 
-    framePos = 0;
+    playIndices = frames.map((_, i) => i);
+    filterLabel = '';
+    stripeFilter.value = '';
+    playPos = 0;
     stripeJump.disabled = false;
+    stripeFilter.disabled = false;
+    btnFilterApply.disabled = false;
+    btnFilterClear.disabled = false;
     btnPlay.disabled = false;
     btnFs.disabled = false;
     dropHint.style.display = 'none';
@@ -413,34 +968,47 @@
   }
 
   function renderCurrent() {
-    if (!frames.length) return;
-    const f = frames[framePos];
+    if (!playIndices.length) return;
+    const f = frames[playIndices[playPos]];
     drawFrame(f.raw);
     const kind = f.sym < f.k ? `DATA ${f.sym + 1}/${f.k}` : `FEC ${f.sym - f.k + 1}/${f.m}`;
     const fps  = parseInt(fpsSlider.value, 10);
-    const passSec = (frames.length / fps).toFixed(0);
-    const txt = `Frame ${framePos + 1}/${frames.length} | Stripe ${f.stripe} (${kind}) | SID 0x${sessionId.toString(16).padStart(2,'0')} | ~${passSec}s/pass @ ${fps} fps`;
+    const passSec = (playIndices.length / fps).toFixed(1);
+    const filtTag = filterLabel ? ` | ${filterLabel}` : '';
+    const txt = `Frame ${playPos + 1}/${playIndices.length} | Stripe ${f.stripe} (${kind}) | SID 0x${sessionId.toString(16).padStart(2,'0')} | ~${passSec}s/pass @ ${fps} fps${filtTag}`;
     statusLeft.textContent = txt;
-    fsHud.textContent = `${framePos + 1}/${frames.length}  S${f.stripe} ${kind}`;
+    fsHud.textContent = `${playPos + 1}/${playIndices.length}  S${f.stripe} ${kind}${filterLabel ? '  ' + filterLabel : ''}`;
   }
 
   function updateStats() {
-    if (!fileBytes) return;
-    const kb = (fileBytes.length / 1024).toFixed(1);
-    const typeStr = (fileFlags & 7) === 0 ? 'FW .c3fw' : 'LUT .c3f';
-    fileBadge.innerHTML = `<b>${fileName}</b> (${typeStr}, ${kb} KB, ${frames.length} frames)`;
+    if (!origFileBytes || !fileBytes) return;
+    const origKb = (origFileBytes.length / 1024).toFixed(1);
+    const txKb   = (fileBytes.length / 1024).toFixed(1);
+    const typeStr = (fileFlags & 7) === 0 ? 'FW' : 'LUT';
+    const compMode = fileFlags & 0x18;
+    const numStripes = Math.ceil(Math.ceil(fileBytes.length / BLOCK_BYTES) / STRIPE_MAX_K);
+    let sizeStr = `${origKb} KB`;
+    if (compMode !== COMP_NONE) {
+      const pct = Math.round((1 - fileBytes.length / origFileBytes.length) * 100);
+      sizeStr = `${origKb}->${txKb} KB (-${pct}% ${compMode === COMP_BCJ_LZMA ? 'BCJ+LZMA' : 'LZMA'})`;
+    }
+    fileBadge.textContent = '';
+    const b = document.createElement('b');
+    b.textContent = fileName;
+    fileBadge.appendChild(b);
+    fileBadge.appendChild(document.createTextNode(` (${typeStr}, ${sizeStr}, ${numStripes}S/${frames.length}f)`));
   }
 
   function stepFrame() {
-    if (!frames.length) return;
-    framePos = (framePos + 1) % frames.length;
+    if (!playIndices.length) return;
+    playPos = (playPos + 1) % playIndices.length;
     renderCurrent();
   }
 
   function setPlaying(on) {
     playing = on;
     if (timerId) { clearInterval(timerId); timerId = null; }
-    if (playing && frames.length) {
+    if (playing && playIndices.length) {
       const ms = Math.round(1000 / parseInt(fpsSlider.value, 10));
       timerId = setInterval(stepFrame, ms);
       btnPlay.textContent = 'Pause';
@@ -460,15 +1028,17 @@
         alert('File must be between 1 B and 512 KB.');
         return;
       }
+      origFileBytes = buf;
       fileBytes = buf;
       fileName  = file.name;
       /* Auto-detect C3FW vs C3F1 LUT magic */
       const m0 = (buf.length >= 4) ? String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) : '';
       if (m0 === 'C3F1' || file.name.toLowerCase().endsWith('.c3f')) {
-        fileFlags = 1; /* C3OPT_TYPE_LUT */
+        fileTypeFlag = 1; /* C3OPT_TYPE_LUT */
       } else {
-        fileFlags = 0; /* C3OPT_TYPE_FW */
+        fileTypeFlag = 0; /* C3OPT_TYPE_FW */
       }
+      fileFlags = fileTypeFlag;
       setPlaying(false);
       rebuildFrames();
       setPlaying(true);
@@ -489,9 +1059,26 @@
     rebuildFrames();
     if (wasPlaying) setPlaying(true);
   });
+  compSelect.addEventListener('change', () => {
+    const wasPlaying = playing;
+    setPlaying(false);
+    rebuildFrames();
+    if (wasPlaying) setPlaying(true);
+  });
   stripeJump.addEventListener('change', () => {
-    framePos = parseInt(stripeJump.value, 10) || 0;
+    const targetIdx = parseInt(stripeJump.value, 10) || 0;
+    if (filterLabel) {
+      stripeFilter.value = '';
+      applyStripeFilter('');
+    }
+    playPos = targetIdx;
     renderCurrent();
+  });
+  btnFilterApply.addEventListener('click', () => applyStripeFilter(stripeFilter.value));
+  btnFilterClear.addEventListener('click', () => { stripeFilter.value = ''; applyStripeFilter(''); });
+  stripeFilter.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') applyStripeFilter(stripeFilter.value);
   });
 
   function toggleFs() {
@@ -508,6 +1095,7 @@
     if (!document.fullscreenElement) document.body.classList.remove('fs');
   });
   document.addEventListener('keydown', (e) => {
+    if (document.activeElement === stripeFilter) return;
     if (e.key === 'f' || e.key === 'F') { if (frames.length) toggleFs(); }
     else if (e.key === ' ') { e.preventDefault(); if (frames.length) setPlaying(!playing); }
     else if (e.key === 'Escape') { document.body.classList.remove('fs'); }
