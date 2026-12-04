@@ -7967,6 +7967,26 @@ static void camera_open_playback(void)
         sd_refresh_free_kb();
     }
 
+    /* Restore active shooting LUT if Playback borrowed idle s_lut.lut for embedded DNG rendering */
+    if (c3m1_lut_pb_clear_borrowed())
+    {
+        if (g_cfg.color_mode == C3M1_COLOR_CANDY)
+        {
+            c3m1_lut_load_builtin_candy();
+        }
+        else if (g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_file[0] != '\0' && g_sd_ready)
+        {
+            if (!c3m1_lut_load_file(g_cfg.lut_file))
+            {
+                c3m1_lut_unload();
+            }
+        }
+        else
+        {
+            c3m1_lut_unload();
+        }
+    }
+
     uint8_t prev_dial = g_dial_pos;
     g_dial_pos = camera_sync_dial_on_resume();
     ae_seed_on_mode_transition(prev_dial, g_iso_idx);

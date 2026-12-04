@@ -12,6 +12,7 @@
 #include "c3m1_dng.h"
 #include "c3m1_jdec.h"
 #include "c3m1_jpeg.h"
+#include "c3m1_lut.h"
 #include "fatfs.h"
 #include "../../BSP/KEY/key.h"
 #include "../../BSP/LCD/lcd.h"
@@ -134,7 +135,15 @@ typedef struct
     uint8_t  has_fnum;
     uint8_t  has_iso;
     uint8_t  has_ev;
-    uint8_t  color_mode;    /* 0:COLOR, 1:B&W, 2:B&W HI, 3:B&W RED (from IFD0 0x010E) */
+    uint8_t  color_mode;    /* 0:COLOR, 1:B&W, 2:B&W HI, 3:B&W RED, 4:CANDY (from IFD0 0x010E) */
+    uint8_t  priv_kind;     /* 0:none, 1:C3M1_DNG_LOOK_MONO, 2:C3M1_DNG_LOOK_COLOR3D (from IFD0 0xC634) */
+    uint8_t  priv_str;      /* Embedded LUT strength_idx (0..3) */
+    uint16_t mono_wr;       /* Embedded Mono linear R weight (wr+wg+wb == 256) */
+    uint16_t mono_wg;       /* Embedded Mono linear G weight */
+    uint16_t mono_wb;       /* Embedded Mono linear B weight */
+    uint32_t priv_off;      /* IFD0 0xC634 DNGPrivateData file offset */
+    uint32_t priv_len;      /* IFD0 0xC634 DNGPrivateData byte count */
+    uint32_t priv_payload_off; /* File offset of embedded mono_tone[256] or color_lut[2187] */
     char     datetime[20];  /* "YYYY-MM-DD HH:MM:SS" if present in TIFF 0x0132 */
 } dng_info_t;
 
@@ -1039,12 +1048,13 @@ static void dng_parse_ifd(const uint8_t *hdr, uint32_t hdr_len, uint32_t ifd_off
                 else if (tiff_range_ok(val, 2U, hdr_len)) bps = rd16(hdr, val);
                 break;
             case 0x0106U: photo = (uint16_t)tiff_read_val_u32(hdr, hdr_len, type, val); break;
-            case 0x010EU: /* ImageDescription ("C3M1 B&W", "C3M1 B&W HI", "C3M1 B&W RED") */
+            case 0x010EU: /* ImageDescription ("C3M1 B&W", "C3M1 B&W HI", "C3M1 B&W RED", "C3M1 CANDY") */
                 if (!is_subifd && type == 2U && count >= 8U && tiff_range_ok(val, count, hdr_len))
                 {
                     const char *s = (const char *)&hdr[val];
                     if (count >= 12U && memcmp(s, "C3M1 B&W RED", 12U) == 0)      info->color_mode = 3U;
                     else if (count >= 11U && memcmp(s, "C3M1 B&W HI", 11U) == 0)  info->color_mode = 2U;
+                    else if (count >= 10U && memcmp(s, "C3M1 CANDY", 10U) == 0)   info->color_mode = 4U;
                     else if (memcmp(s, "C3M1 B&W", 8U) == 0)                      info->color_mode = 1U;
                 }
                 break;
@@ -1137,6 +1147,13 @@ static void dng_parse_ifd(const uint8_t *hdr, uint32_t hdr_len, uint32_t ifd_off
                     }
                 }
                 break;
+            case 0xC634U: /* DNGPrivateData ("CAYE C3M1\0C3PL" embedded look tail) */
+                if (!is_subifd && (type == 1U || type == 7U) && count >= C3M1_DNG_PRIV_HDR_BYTES)
+                {
+                    info->priv_off = val;
+                    info->priv_len = count;
+                }
+                break;
             case 0xC74EU: /* OpcodeList3 (Lens Vignette + WarpRectilinear) */
                 if (type == 7U && count >= 4U && tiff_range_ok(val, count, hdr_len))
                 {
@@ -1218,6 +1235,49 @@ static uint8_t dng_parse_header(FIL *fp, uint8_t *hdr_buf, uint16_t hdr_buf_sz,
         }
     }
     if (info->white_level == 0U) info->white_level = 4095U;
+
+    /* Probe optional C3PL embedded look header in tail appendix (does not borrow s_lut.lut during 1X browse) */
+    if (info->priv_off > 0UL && info->priv_len >= C3M1_DNG_PRIV_HDR_BYTES)
+    {
+        FSIZE_t fsz = f_size(fp);
+        if ((FSIZE_t)info->priv_off <= fsz && (FSIZE_t)info->priv_len <= (fsz - (FSIZE_t)info->priv_off))
+        {
+            uint8_t  phdr[28];
+            uint32_t to_read = (info->priv_len >= sizeof(phdr)) ? (uint32_t)sizeof(phdr) : C3M1_DNG_PRIV_HDR_BYTES;
+            UINT     pbr     = 0U;
+            if (f_lseek(fp, info->priv_off) == FR_OK &&
+                f_read(fp, phdr, to_read, &pbr) == FR_OK &&
+                pbr >= C3M1_DNG_PRIV_HDR_BYTES &&
+                memcmp(phdr, C3M1_DNG_PRIV_PREFIX, sizeof(C3M1_DNG_PRIV_PREFIX)) == 0 &&
+                rd32(phdr, 10U) == C3M1_DNG_PRIV_MAGIC &&
+                phdr[14] == C3M1_DNG_PRIV_VERSION)
+            {
+                uint8_t kind = phdr[15];
+                uint8_t str  = (phdr[16] <= 3U) ? phdr[16] : 0U;
+                if (kind == C3M1_DNG_LOOK_MONO && info->priv_len >= C3M1_DNG_PRIV_MONO_BYTES && pbr >= 28U)
+                {
+                    uint16_t wr = rd16(phdr, 20U);
+                    uint16_t wg = rd16(phdr, 22U);
+                    uint16_t wb = rd16(phdr, 24U);
+                    if (((uint32_t)wr + (uint32_t)wg + (uint32_t)wb) == 256UL)
+                    {
+                        info->priv_kind        = C3M1_DNG_LOOK_MONO;
+                        info->priv_str         = str;
+                        info->mono_wr          = wr;
+                        info->mono_wg          = wg;
+                        info->mono_wb          = wb;
+                        info->priv_payload_off = info->priv_off + C3M1_DNG_PRIV_HDR_BYTES + 8UL;
+                    }
+                }
+                else if (kind == C3M1_DNG_LOOK_COLOR3D && info->priv_len >= C3M1_DNG_PRIV_LUT_BYTES)
+                {
+                    info->priv_kind        = C3M1_DNG_LOOK_COLOR3D;
+                    info->priv_str         = str;
+                    info->priv_payload_off = info->priv_off + C3M1_DNG_PRIV_HDR_BYTES;
+                }
+            }
+        }
+    }
     return (info->valid || info->has_thumb) ? 1U : 0U;
 }
 
@@ -1623,6 +1683,8 @@ typedef struct
     int8_t           tmp_y0[PB_SCR_W];
     uint8_t         *dma_buf[2];
     const uint8_t  (*bar_buf)[160];
+    const uint8_t   *lut_tbl;
+    uint8_t          lut_str;
     uint8_t          buf_idx;
 } pb_zoom_nr_t;
 
@@ -1709,6 +1771,17 @@ static inline __attribute__((always_inline)) void pb_put_rgb666_ycbcr_d(
     dst[0] = (uint8_t)(__USAT(y8_d + dr, 8) & 0xFCU);
     dst[1] = (uint8_t)(__USAT(y8_d - dg, 8) & 0xFCU);
     dst[2] = (uint8_t)(__USAT(y8_d + db, 8) & 0xFCU);
+}
+
+static inline void pb_put_rgb666_ycbcr_lut(
+    uint8_t *dst, int32_t y8, int32_t dr, int32_t dg, int32_t db,
+    uint16_t dx, uint16_t dy, const uint8_t *lut_tbl, uint8_t lut_str)
+{
+    uint8_t r8 = (uint8_t)__USAT(y8 + dr, 8);
+    uint8_t g8 = (uint8_t)__USAT(y8 - dg, 8);
+    uint8_t b8 = (uint8_t)__USAT(y8 + db, 8);
+    c3m1_lut_eval_table_rgb8(lut_tbl, &r8, &g8, &b8, lut_str);
+    pb_put_rgb666_dither(dst, r8, g8, b8, dx, dy);
 }
 
 /* Exact fast v % 5 for v in [0..255] (zero hardware udiv) */
@@ -2137,6 +2210,8 @@ static void __attribute__((noinline, optimize("O2"))) pb_zoom_nr_emit_luma_row(
     const int8_t *y_dn,
     const int8_t *cb_v,
     const int8_t *cr_v,
+    const uint8_t *lut_tbl,
+    uint8_t lut_str,
     uint8_t *out)
 {
     const int32_t d0 = (dy & 1U) ? 131 : 128; /* 128 + s_dither2x2[dy & 1][0] */
@@ -2164,7 +2239,6 @@ static void __attribute__((noinline, optimize("O2"))) pb_zoom_nr_emit_luma_row(
             int32_t a0 = 8;
             if (au0 < 64U) a0 += (int32_t)wl0[au0] * du0;
             if (ad0 < 64U) a0 += (int32_t)wl0[ad0] * dd0;
-            pb_put_rgb666_ycbcr_d(out, y0 + (a0 >> 4) + d0, dr, dg, db);
 
             uint16_t dx1 = (uint16_t)(dx0 + 1U);
             int32_t y1 = y_c[dx1];
@@ -2176,7 +2250,17 @@ static void __attribute__((noinline, optimize("O2"))) pb_zoom_nr_emit_luma_row(
             int32_t a1 = 8;
             if (au1 < 64U) a1 += (int32_t)wl1[au1] * du1;
             if (ad1 < 64U) a1 += (int32_t)wl1[ad1] * dd1;
-            pb_put_rgb666_ycbcr_d(out + 3U, y1 + (a1 >> 4) + d1, dr, dg, db);
+
+            if (lut_tbl != NULL)
+            {
+                pb_put_rgb666_ycbcr_lut(out,      y0 + (a0 >> 4) + 128, dr, dg, db, dx0, dy, lut_tbl, lut_str);
+                pb_put_rgb666_ycbcr_lut(out + 3U, y1 + (a1 >> 4) + 128, dr, dg, db, dx1, dy, lut_tbl, lut_str);
+            }
+            else
+            {
+                pb_put_rgb666_ycbcr_d(out,      y0 + (a0 >> 4) + d0, dr, dg, db);
+                pb_put_rgb666_ycbcr_d(out + 3U, y1 + (a1 >> 4) + d1, dr, dg, db);
+            }
             out += 6U;
         }
     }
@@ -2191,8 +2275,16 @@ static void __attribute__((noinline, optimize("O2"))) pb_zoom_nr_emit_luma_row(
             int32_t db = (454 * cb + 128) >> 8;
 
             uint16_t dx0 = (uint16_t)(cx << 1);
-            pb_put_rgb666_ycbcr_d(out,      (int32_t)y_c[dx0]      + d0, dr, dg, db);
-            pb_put_rgb666_ycbcr_d(out + 3U, (int32_t)y_c[dx0 + 1U] + d1, dr, dg, db);
+            if (lut_tbl != NULL)
+            {
+                pb_put_rgb666_ycbcr_lut(out,      (int32_t)y_c[dx0]      + 128, dr, dg, db, dx0,                  dy, lut_tbl, lut_str);
+                pb_put_rgb666_ycbcr_lut(out + 3U, (int32_t)y_c[dx0 + 1U] + 128, dr, dg, db, (uint16_t)(dx0 + 1U), dy, lut_tbl, lut_str);
+            }
+            else
+            {
+                pb_put_rgb666_ycbcr_d(out,      (int32_t)y_c[dx0]      + d0, dr, dg, db);
+                pb_put_rgb666_ycbcr_d(out + 3U, (int32_t)y_c[dx0 + 1U] + d1, dr, dg, db);
+            }
             out += 6U;
         }
     }
@@ -2228,6 +2320,7 @@ static void __attribute__((noinline, optimize("O2"))) pb_zoom_nr_emit_pair(pb_zo
                                  znr->y_h[pb_nr_mod5(dy)],
                                  znr->y_h[pb_nr_mod5(r_dn)],
                                  cb_v, cr_v,
+                                 znr->lut_tbl, znr->lut_str,
                                  znr->dma_buf[znr->buf_idx]);
         if (dy >= PB_BAR_Y && znr->bar_buf != NULL)
         {
@@ -2592,6 +2685,72 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_thumb(FIL *fp, uint
     return 1U;
 }
 
+typedef struct
+{
+    const uint8_t *bw_tone;    /* Non-NULL => monochrome skip-CCM pipeline */
+    uint16_t       bw_wr;
+    uint16_t       bw_wg;
+    uint16_t       bw_wb;
+    const uint8_t *color_lut;  /* Non-NULL => 9x9x9 RGB8 3D LUT applied to sRGB8 */
+    uint8_t        color_str;
+} pb_dng_look_t;
+
+/*
+ * Resolve embedded C3PL DNG look (or legacy 0x010E fallback) for raw 4X/1X renderers.
+ * Borrows idle s_lut.lut (0 B extra .bss) only when loading embedded Mono tone or 3D LUT payloads;
+ * caller must invoke before seeking fp to info->raw_off.
+ */
+static void dng_resolve_pb_look(FIL *fp, const dng_info_t *info, pb_dng_look_t *lk)
+{
+    memset(lk, 0, sizeof(*lk));
+    lk->bw_wr = 64U;
+    lk->bw_wg = 174U;
+    lk->bw_wb = 18U;
+
+    if (info->priv_kind == C3M1_DNG_LOOK_MONO && info->priv_payload_off > 0UL)
+    {
+        uint8_t *dst = c3m1_lut_pb_borrow_buf();
+        UINT br = 0U;
+        if (dst != NULL &&
+            f_lseek(fp, info->priv_payload_off) == FR_OK &&
+            f_read(fp, dst, C3M1_LUT_MONO_BYTES, &br) == FR_OK &&
+            br == C3M1_LUT_MONO_BYTES)
+        {
+            lk->bw_tone = dst;
+            lk->bw_wr   = info->mono_wr;
+            lk->bw_wg   = info->mono_wg;
+            lk->bw_wb   = info->mono_wb;
+            return;
+        }
+    }
+    else if (info->priv_kind == C3M1_DNG_LOOK_COLOR3D && info->priv_payload_off > 0UL)
+    {
+        uint8_t *dst = c3m1_lut_pb_borrow_buf();
+        UINT br = 0U;
+        if (dst != NULL &&
+            f_lseek(fp, info->priv_payload_off) == FR_OK &&
+            f_read(fp, dst, C3M1_LUT_DATA_BYTES, &br) == FR_OK &&
+            br == C3M1_LUT_DATA_BYTES)
+        {
+            lk->color_lut = dst;
+            lk->color_str = info->priv_str;
+            return;
+        }
+    }
+
+    if (info->color_mode >= 1U && info->color_mode <= 3U)
+    {
+        lk->bw_tone = c3m1_color_bw_tone_lut(info->color_mode);
+        c3m1_color_bw_weights(info->color_mode, &lk->bw_wr, &lk->bw_wg, &lk->bw_wb);
+        return;
+    }
+    if (info->color_mode == 4U)
+    {
+        lk->color_lut = c3m1_lut_get_builtin_candy_table();
+        lk->color_str = 0U;
+    }
+}
+
 /* Fallback 1X path for legacy/external DNGs without embedded preview (18-bit RGB666 + dither + B&W/HDR) */
 static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const dng_info_t *info,
                                                                   const uint16_t *lin_tbl,
@@ -2603,6 +2762,9 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
     uint32_t bpp        = (info->raw_bps == 16U) ? 2U : 1U;
     uint32_t row_bytes  = (uint32_t)info->raw_w * bpp;
     if (row_bytes > 1300U) return 0U;
+
+    pb_dng_look_t lk;
+    dng_resolve_pb_look(fp, info, &lk);
 
     uint8_t *pair_buf = scratch_after_idx + 512U; /* Preserve lin_tbl at +0..511 */
     uint16_t bl_g  = (uint16_t)(((uint32_t)info->bl4[0] + info->bl4[3] + 1UL) >> 1);
@@ -2624,10 +2786,12 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
         bl_b = (uint16_t)(((uint32_t)bl_b * 4095UL) / wl);
     }
 
-    const uint8_t        bw_mode = info->color_mode;
-    const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
-    uint16_t bw_wr, bw_wg, bw_wb;
-    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
+    const uint8_t *const bw_tone   = lk.bw_tone;
+    const uint16_t       bw_wr     = lk.bw_wr;
+    const uint16_t       bw_wg     = lk.bw_wg;
+    const uint16_t       bw_wb     = lk.bw_wb;
+    const uint8_t *const color_lut = lk.color_lut;
+    const uint8_t        color_str = lk.color_str;
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t ccm;
@@ -2677,14 +2841,18 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
                 uint16_t b16 = (b0 > bl_b) ? (uint16_t)(b0 - bl_b) : 0U;
                 if (bw_tone != NULL)
                 {
-                    uint8_t y8 = c3m1_color_hdr_to_bw_y8(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
-                                                         ref_white, (uint32_t)wl, bw_mode, srgb_lut);
+                    uint8_t y8 = c3m1_color_hdr_to_bw_y8_w(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
+                                                           ref_white, (uint32_t)wl, bw_wr, bw_wg, bw_wb, srgb_lut);
                     r8 = bw_tone[y8]; g8 = r8; b8 = r8;
                 }
                 else
                 {
                     c3m1_color_hdr_to_srgb8_ccm(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
                                                 ref_white, (uint32_t)wl, &ccm, srgb_lut, &r8, &g8, &b8);
+                    if (color_lut != NULL)
+                    {
+                        c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                    }
                 }
             }
             else
@@ -2706,6 +2874,10 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
                 else
                 {
                     pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
+                    if (color_lut != NULL)
+                    {
+                        c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                    }
                 }
             }
             if (dy >= PB_BAR_Y && bar_buf != NULL)
@@ -2779,6 +2951,9 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
     uint32_t row_bytes = (uint32_t)info->raw_w * bpp;
     if (row_bytes > 1300U) return 0U;
 
+    pb_dng_look_t lk;
+    dng_resolve_pb_look(fp, info, &lk);
+
     uint8_t *pair_buf = scratch_after_idx + 512U; /* Preserve lin_tbl at +0..511 */
     uint16_t bl_g  = (uint16_t)(((uint32_t)info->bl4[0] + info->bl4[3] + 1UL) >> 1);
     uint16_t bl_r  = info->bl4[1];
@@ -2799,10 +2974,12 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
         bl_b = (uint16_t)(((uint32_t)bl_b * 4095UL) / wl);
     }
 
-    const uint8_t        bw_mode = info->color_mode;
-    const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
-    uint16_t bw_wr, bw_wg, bw_wb;
-    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
+    const uint8_t *const bw_tone   = lk.bw_tone;
+    const uint16_t       bw_wr     = lk.bw_wr;
+    const uint16_t       bw_wg     = lk.bw_wg;
+    const uint16_t       bw_wb     = lk.bw_wb;
+    const uint8_t *const color_lut = lk.color_lut;
+    const uint8_t        color_str = lk.color_str;
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
     c3m1_ccm_q8_t ccm;
@@ -2847,14 +3024,18 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
                 uint16_t b16 = (b0 > bl_b) ? (uint16_t)(b0 - bl_b) : 0U;
                 if (bw_tone != NULL)
                 {
-                    uint8_t y8 = c3m1_color_hdr_to_bw_y8(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
-                                                         ref_white, (uint32_t)wl, bw_mode, srgb_lut);
+                    uint8_t y8 = c3m1_color_hdr_to_bw_y8_w(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
+                                                           ref_white, (uint32_t)wl, bw_wr, bw_wg, bw_wb, srgb_lut);
                     r8 = bw_tone[y8]; g8 = r8; b8 = r8;
                 }
                 else
                 {
                     c3m1_color_hdr_to_srgb8_ccm(r16, g16, b16, info->wb_r_q8, info->wb_b_q8,
                                                 ref_white, (uint32_t)wl, &ccm, srgb_lut, &r8, &g8, &b8);
+                    if (color_lut != NULL)
+                    {
+                        c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                    }
                 }
             }
             else
@@ -2876,6 +3057,10 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
                 else
                 {
                     pb_color_cam12_to_srgb8_norm(r12, g12, b12, wbr_n, wbg_n, wbb_n, &ccm, srgb_lut, &r8, &g8, &b8);
+                    if (color_lut != NULL)
+                    {
+                        c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                    }
                 }
             }
             pb_hist_add_rgb8(hist, r8, g8, b8);
@@ -2969,16 +3154,23 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     uint32_t crop_w   = (uint32_t)(crop_x1 - crop_x0 + 1L);
     if (crop_w > 340UL) return 0U; /* Fallback safety guard */
 
+    pb_dng_look_t lk;
+    dng_resolve_pb_look(fp, info, &lk);
+
     int32_t first_row = (min_sy > 1L) ? (min_sy - 1L) : 0L;
     int32_t last_row  = (max_sy + 1L < (int32_t)raw_h) ? (max_sy + 1L) : ((int32_t)raw_h - 1L);
     if (f_lseek(fp, info->raw_off + (uint32_t)first_row * row_bytes) != FR_OK) return 0U;
 
-    const uint8_t        bw_mode = info->color_mode;
-    const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
-    uint16_t bw_wr, bw_wg, bw_wb;
-    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
+    const uint8_t *const bw_tone   = lk.bw_tone;
+    const uint16_t       bw_wr     = lk.bw_wr;
+    const uint16_t       bw_wg     = lk.bw_wg;
+    const uint16_t       bw_wb     = lk.bw_wb;
+    const uint8_t *const color_lut = lk.color_lut;
+    const uint8_t        color_str = lk.color_str;
 
     pb_zoom_nr_t znr;
+    znr.lut_tbl = color_lut;
+    znr.lut_str = color_str;
     if (bw_tone != NULL)
     {
         pb_nr_init_params_bw(&znr.nr, nr_iso);
@@ -3334,9 +3526,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     }
                     if (bw_tone != NULL)
                     {
-                        r8 = c3m1_color_hdr_to_bw_y8((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
-                                                     wb_r, wb_b, ref_white, (uint32_t)wl,
-                                                     bw_mode, srgb_lut);
+                        r8 = c3m1_color_hdr_to_bw_y8_w((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
+                                                       wb_r, wb_b, ref_white, (uint32_t)wl,
+                                                       bw_wr, bw_wg, bw_wb, srgb_lut);
                         g8 = r8;
                         b8 = r8;
                     }
@@ -3439,6 +3631,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                 }
                 else
                 {
+                    if (color_lut != NULL)
+                    {
+                        c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                    }
                     pb_put_rgb666_dither(out, r8, g8, b8, (uint16_t)(dx_base + i), dy);
                 }
                 out += 3U;
@@ -3498,12 +3694,19 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
     const uint32_t row_bytes = (uint32_t)info->raw_w * bpp;
     const uint8_t  is_8bit   = (info->raw_bps == 8U) ? 1U : 0U;
 
-    const uint8_t        bw_mode = info->color_mode;
-    const uint8_t *const bw_tone = c3m1_color_bw_tone_lut(bw_mode);
-    uint16_t bw_wr, bw_wg, bw_wb;
-    c3m1_color_bw_weights(bw_mode, &bw_wr, &bw_wg, &bw_wb);
+    pb_dng_look_t lk;
+    dng_resolve_pb_look(fp, info, &lk);
+
+    const uint8_t *const bw_tone   = lk.bw_tone;
+    const uint16_t       bw_wr     = lk.bw_wr;
+    const uint16_t       bw_wg     = lk.bw_wg;
+    const uint16_t       bw_wb     = lk.bw_wb;
+    const uint8_t *const color_lut = lk.color_lut;
+    const uint8_t        color_str = lk.color_str;
 
     pb_zoom_nr_t znr;
+    znr.lut_tbl = color_lut;
+    znr.lut_str = color_str;
     if (bw_tone != NULL)
     {
         pb_nr_init_params_bw(&znr.nr, nr_iso);
@@ -3718,6 +3921,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                         }
                         else
                         {
+                            if (color_lut != NULL)
+                            {
+                                c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                            }
                             pb_put_rgb666_dither(out, r8, g8, b8, dx, dy);
                         }
                     }
@@ -3796,6 +4003,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                         }
                         else
                         {
+                            if (color_lut != NULL)
+                            {
+                                c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                            }
                             pb_put_rgb666_dither(out, r8, g8, b8, dx, dy);
                         }
                     }
@@ -3877,9 +4088,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 uint8_t r8, g8, b8;
                 if (bw_tone != NULL)
                 {
-                    r8 = c3m1_color_hdr_to_bw_y8((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
-                                                 wb_r, wb_b, ref_white, (uint32_t)wl,
-                                                 bw_mode, srgb_lut);
+                    r8 = c3m1_color_hdr_to_bw_y8_w((uint16_t)r16, (uint16_t)g16, (uint16_t)b16,
+                                                   wb_r, wb_b, ref_white, (uint32_t)wl,
+                                                   bw_wr, bw_wg, bw_wb, srgb_lut);
                     if (nr_on)
                     {
                         znr.tmp_y0[dx] = (int8_t)((int32_t)r8 - 128);
@@ -3903,6 +4114,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     }
                     else
                     {
+                        if (color_lut != NULL)
+                        {
+                            c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                        }
                         pb_put_rgb666_dither(out, r8, g8, b8, dx, dy);
                     }
                 }
@@ -4004,6 +4219,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     }
                     else
                     {
+                        if (color_lut != NULL)
+                        {
+                            c3m1_lut_eval_table_rgb8(color_lut, &r8, &g8, &b8, color_str);
+                        }
                         pb_put_rgb666_dither(out, r8, g8, b8, dx, dy);
                     }
                 }
@@ -5411,7 +5630,9 @@ static void pb_render_current(c3m1_pb_ctx_t *ctx, const pb_entry_t *e,
                         bar_ready = 1U;
                     }
                     uint16_t nr_iso = (ctx->high_iso_nr && info.has_iso) ? info.iso : 0U;
-                    if (info.color_mode != 0U && nr_iso < 800U)
+                    if ((info.priv_kind == C3M1_DNG_LOOK_MONO ||
+                         (info.color_mode >= 1U && info.color_mode <= 3U)) &&
+                        nr_iso < 800U)
                     {
                         nr_iso = 0U; /* B&W 4x4 embedded thumb has no chroma noise; skip NR below ISO 800 */
                     }
