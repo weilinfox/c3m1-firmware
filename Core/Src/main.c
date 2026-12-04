@@ -3130,32 +3130,96 @@ static void vf_hist_finalize(const uint16_t *bins, uint32_t clip_cnt, uint32_t s
     s_hist_clipped = (sample_cnt > 0U && (clip_cnt * 50U) >= sample_cnt) ? 1U : 0U;
 }
 
+static inline int32_t vf_iabs32(int32_t v)
+{
+    int32_t m = v >> 31;
+    return (v ^ m) - m;
+}
+
 static void __attribute__((optimize("O3"), noinline)) vf_peak_slow4(
-    uint16_t *lp16, const uint8_t *cg, const uint8_t *pg,
-    int32_t thresh_x, int32_t ty_m1, uint32_t ty_hi,
-    uint16_t peak_be, intptr_t d1)
+    uint16_t *lp16, const uint8_t *cg, const uint8_t *pg, const uint8_t *ng,
+    int32_t thresh_x, int32_t ty_m1, uint32_t ty_hi, uint16_t peak_be, intptr_t d1)
 {
     int32_t g_cur   = cg[0];
-    int32_t gx_prev = (int32_t)cg[-1] - (int32_t)cg[-2];
-    if (gx_prev < 0) gx_prev = -gx_prev;
-    int32_t gx_cur  = g_cur - (int32_t)cg[-1];
-    if (gx_cur < 0) gx_cur = -gx_cur;
+    int32_t gx_prev = vf_iabs32((int32_t)cg[-1] - (int32_t)cg[-2]);
+    int32_t gx_cur  = vf_iabs32(g_cur - (int32_t)cg[-1]);
 
     for (uint32_t k = 0U; k < 4U; k++)
     {
-        int32_t  gn  = cg[k + 1U];
-        int32_t  dx  = gn - g_cur;
-        int32_t  gxn = (dx ^ (dx >> 31)) - (dx >> 31);
-        uint32_t dv  = (uint32_t)((g_cur - (int32_t)pg[k]) + ty_m1);
+        int32_t  gn   = cg[k + 1U];
+        int32_t  gxn  = vf_iabs32(gn - g_cur);
+        int32_t  u    = g_cur - (int32_t)pg[k];
+        uint32_t dv_u = (uint32_t)(u + ty_m1);
+
         if (__builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= gxn, 0))
         {
-            lp16[k] = peak_be;
-            *(uint16_t *)((uint8_t *)&lp16[k] + d1) = peak_be;
+            int32_t dv = vf_iabs32(u);
+            if (ng != NULL)
+            {
+                if ((gx_cur * 2 + 2) >= dv)
+                {
+                    /* 1X AA diagonal y1 shift using only 2 loads (ng[k-1], ng[k]), zero abs */
+                    int32_t cm1 = (int32_t)cg[(int32_t)k - 1];
+                    int32_t sL  = (int32_t)ng[(int32_t)k - 1] - cm1;
+                    int32_t sR  = g_cur - (int32_t)ng[k];
+                    if (g_cur < cm1)
+                    {
+                        sL = -sL;
+                        sR = -sR;
+                    }
+                    int32_t   thr = (gx_cur * 3) >> 2;
+                    uint16_t *lp1 = (uint16_t *)((uint8_t *)&lp16[k] + d1);
+                    lp16[k] = peak_be;
+                    if (sL > thr && sL >= sR)      lp1[-1] = peak_be;
+                    else if (sR > thr && sR > sL)  lp1[1]  = peak_be;
+                    else                           lp1[0]  = peak_be;
+                }
+            }
+            else if (gx_cur >= dv)
+            {
+                lp16[k] = peak_be;
+                *(uint16_t *)((uint8_t *)&lp16[k] + d1) = peak_be;
+            }
         }
-        else if (__builtin_expect(dv >= ty_hi, 0))
+        else if (__builtin_expect(dv_u >= ty_hi, 0))
         {
-            lp16[k] = peak_be;
+            int32_t dv    = vf_iabs32(u);
+            int32_t p0    = (int32_t)pg[k];
+            int32_t pgx_l = vf_iabs32(p0 - (int32_t)pg[(int32_t)k - 1]);
+            int32_t pgx_r = vf_iabs32((int32_t)pg[k + 1U] - p0);
+            int32_t mgx   = (gx_cur > gxn) ? gx_cur : gxn;
+            if (pgx_l > mgx) mgx = pgx_l;
+            if (pgx_r > mgx) mgx = pgx_r;
+
+            if (ng != NULL)
+            {
+                if (dv > (mgx * 2 + 2))
+                {
+                    if ((gx_cur + gxn) >= 3)
+                    {
+                        int32_t d  = (int32_t)ng[k] - g_cur;
+                        int32_t ad = vf_iabs32(d);
+                        if (((u > 0 && d > 0) || (u < 0 && d < 0)) && (ad * 2 >= dv))
+                        {
+                            *(uint16_t *)((uint8_t *)&lp16[k] + d1) = peak_be;
+                        }
+                        else
+                        {
+                            lp16[k] = peak_be;
+                        }
+                    }
+                    else
+                    {
+                        lp16[k] = peak_be;
+                    }
+                }
+            }
+            else if (dv > mgx)
+            {
+                lp16[k] = peak_be;
+            }
         }
+
         g_cur   = gn;
         gx_prev = gx_cur;
         gx_cur  = gxn;
@@ -3166,18 +3230,19 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
                                                                    uint8_t *line1,
                                                                    const uint8_t *cur_g,
                                                                    const uint8_t *prev_g,
+                                                                   const uint8_t *next_g,
                                                                    uint8_t has_prev,
                                                                    uint8_t is_4x,
                                                                    uint8_t is_warped,
                                                                    uint16_t peak_col)
 {
     /*
-     * Zero-copy single-pass 1px Sony-style focus peaking with 4-pixel SWAR flat-region skip:
-     *  - cur_g/prev_g hold 6-bit sRGB G6 (0..63, top 2 bits always 0), 4-byte aligned
-     *  - For every aligned 4-pixel word (x = 4..315), SWAR tests |dx| < thresh_x AND |dy| < thresh_y
-     *    across all 4 pixels in 1 word-op without inter-byte borrow/carry (100% bit-exact to per-pixel)
-     *  - Only the ~10-15% of 4-pixel words containing an edge call vf_peak_slow4()
-     *  - In 1X AA mode (line1 != NULL), ONLY vertical-edge NMS hits are mirrored onto y1
+     * Zero-state single-pass 1px focus peaking with 4-pixel SWAR flat-region skip:
+     *  - cur_g/prev_g/next_g hold 6-bit sRGB G6 (0..63, top 2 bits always 0), 4-byte aligned
+     *  - SWAR loop tests ONLY |dx| < thresh_x AND |dy| < thresh_y across 4 pixels (bit-identical
+     *    to v0.2.5 flat-region skip, zero state array, never loads next_g on flat words)
+     *  - On rare edge hits (~1%), uses zero-state directional dominance (suppressing diagonal v#vv
+     *    sawtooth in 1X/4X) and 2-load diagonal slope y1 shift in 1X AA (next_g != NULL)
      */
     static const uint8_t s_peak_bump_1x[32] = {
         0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5,
@@ -3193,7 +3258,7 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
                              : (int32_t)(11U + s_peak_bump_1x[gx_idx]);
     if (is_warped)
     {
-        if (g_cfg.color_mode == C3M1_COLOR_BW_HI) thresh_x += 2;
+        if (g_cfg.color_mode == C3M1_COLOR_BW_HI) thresh_x += 3;
         if (g_cfg.lens_vignette >= 15U)           thresh_x += 1;
     }
     int32_t thresh_y = is_4x ? (thresh_x + 1) : (thresh_x + 4);
@@ -3202,21 +3267,20 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
 
     const uint16_t peak_be = (uint16_t)__REV16((uint32_t)peak_col);
     const intptr_t d1      = (line1 != NULL) ? ((intptr_t)line1 - (intptr_t)line) : 0;
+    const uint8_t *ng_eff  = (line1 != NULL) ? next_g : NULL;
 
     const uint8_t *cg   = cur_g + 1;
     uint16_t      *lp16 = (uint16_t *)line + 1;
     int32_t g_cur   = cg[0];
     int32_t gx_prev = 0;
-    int32_t gx_cur  = g_cur - (int32_t)cur_g[0];
-    if (gx_cur < 0) gx_cur = -gx_cur;
+    int32_t gx_cur  = vf_iabs32(g_cur - (int32_t)cur_g[0]);
 
     if (!has_prev)
     {
         for (uint32_t n = 318U; n != 0U; n--)
         {
             int32_t g_next  = *++cg;
-            int32_t d_x     = g_next - g_cur;
-            int32_t gx_next = (d_x ^ (d_x >> 31)) - (d_x >> 31);
+            int32_t gx_next = vf_iabs32(g_next - g_cur);
 
             if (__builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= gx_next, 0))
             {
@@ -3236,10 +3300,9 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
     const uint32_t  ty_hi = (uint32_t)(thresh_y * 2 - 1);
 
 #define PEAK_STEP_2D(idx) do { \
-        int32_t  _gn = cg[(idx) + 1U]; \
-        int32_t  _dx = _gn - g_cur; \
-        int32_t  _gxn = (_dx ^ (_dx >> 31)) - (_dx >> 31); \
-        uint32_t _dv = (uint32_t)((g_cur - (int32_t)pg[idx]) + ty_m1); \
+        int32_t  _gn  = cg[(idx) + 1U]; \
+        int32_t  _gxn = vf_iabs32(_gn - g_cur); \
+        uint32_t _dv  = (uint32_t)((g_cur - (int32_t)pg[idx]) + ty_m1); \
         if (__builtin_expect(gx_cur >= thresh_x && gx_cur > gx_prev && gx_cur >= _gxn, 0)) \
         { \
             lp16[idx] = peak_be; \
@@ -3264,6 +3327,7 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
     const uint32_t  cy     = (uint32_t)(128L - thresh_y) * 0x01010101UL;
     const uint32_t *cg32   = (const uint32_t *)(cur_g + 4U);
     const uint32_t *pg32   = (const uint32_t *)(prev_g + 4U);
+    const intptr_t  ng_off = (ng_eff != NULL) ? ((intptr_t)ng_eff - (intptr_t)cur_g) : 0;
     uint32_t        last_g = (uint32_t)cur_g[3];
     uint16_t       *lp4    = (uint16_t *)line + 4U;
 
@@ -3278,7 +3342,9 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
         last_g = c0 >> 24;
         if (__builtin_expect((d & 0x80808080UL) != 0UL, 0))
         {
-            vf_peak_slow4(lp4, (const uint8_t *)(cg32 - 1), (const uint8_t *)(pg32 - 1),
+            const uint8_t *cg_w = (const uint8_t *)(cg32 - 1);
+            vf_peak_slow4(lp4, cg_w, (const uint8_t *)(pg32 - 1),
+                          (ng_off != 0) ? (cg_w + ng_off) : NULL,
                           thresh_x, ty_m1, ty_hi, peak_be, d1);
         }
         lp4 += 4U;
@@ -3289,10 +3355,8 @@ static void __attribute__((optimize("O3"))) vf_apply_focus_peaking(uint8_t *line
     pg      = prev_g + 316U;
     lp16    = (uint16_t *)line + 316U;
     g_cur   = cg[0];
-    gx_prev = (int32_t)cg[-1] - (int32_t)cg[-2];
-    if (gx_prev < 0) gx_prev = -gx_prev;
-    gx_cur  = g_cur - (int32_t)cg[-1];
-    if (gx_cur < 0) gx_cur = -gx_cur;
+    gx_prev = vf_iabs32((int32_t)cg[-1] - (int32_t)cg[-2]);
+    gx_cur  = vf_iabs32(g_cur - (int32_t)cg[-1]);
     PEAK_STEP_2D(0U);
     PEAK_STEP_2D(1U);
     PEAK_STEP_2D(2U);
@@ -4172,7 +4236,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
             uint16_t nyp = (uint16_t)(yp + 1U);
             if (vf_ring != NULL)
             {
-                vf_warp_row_1x(next_clean, ((uint16_t)(nyp * 2U) < OSD_BAR_Y) ? peak_g[g_next] : NULL,
+                vf_warp_row_1x(next_clean, ((uint16_t)(nyp * 2U) <= OSD_BAR_Y) ? peak_g[g_next] : NULL,
                                vf_ring_rows, nyp, vf_warp);
             }
             else
@@ -4217,7 +4281,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
         /* Overlay y0 IN-PLACE on cur_clean (ZERO memcpy!) and launch y0 DMA directly from cur_clean */
         if (y0 < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_clean, line1, peak_g[g_cur], peak_g[g_prev], (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            const uint8_t *ng = ((yp + 1U) < pair_cnt) ? peak_g[g_next] : NULL;
+            vf_apply_focus_peaking(cur_clean, line1, peak_g[g_cur], peak_g[g_prev], ng,
+                                   (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
             if (grid_en)       vf_overlay_grid_v(cur_clean);
             if (center_weight) vf_overlay_center_v(cur_clean, y0);
             if (in_top_hud)    vf_overlay_top_hud_row(cur_clean, y0);
@@ -4381,7 +4447,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
 
         if (y0 < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, NULL,
+                                   (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
             if (grid_en)       vf_overlay_grid_v(cur_line);
             if (center_weight) vf_overlay_center_v(cur_line, y0);
         }
@@ -4609,7 +4676,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
         }
         if (y < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, (y > 0U) ? 1U : 0U, 1U, 0U, peak_col);
+            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, NULL,
+                                   (y > 0U) ? 1U : 0U, 1U, 0U, peak_col);
             if (center_weight)
             {
                 vf_overlay_center_v(cur_line, y);
