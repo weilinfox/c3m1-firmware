@@ -103,6 +103,7 @@ static void sha256_compress_block(uint32_t st[8], const uint8_t blk[64])
 
     st[0] += a; st[1] += b; st[2] += c; st[3] += d;
     st[4] += e; st[5] += f; st[6] += g; st[7] += h;
+    c3m1_secure_zero(w, sizeof(w));
 }
 
 void c3m1_sha256_init(c3m1_sha256_ctx_t *ctx)

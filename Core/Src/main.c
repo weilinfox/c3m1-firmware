@@ -9425,6 +9425,7 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
 
 /* ======================== Hidden Offline CMOS TRNG 256-bit PSK QR Modal ======================== */
 #define TRNG_COL_HEADER_BG   0x0128U /* Menu deep navy (header bar & QR dark modules) */
+#define TRNG_COL_QR_BG       0xA7FFU /* Bright soft menu-cyan (#A5FFFF: ISO positive-polarity QR light/quiet zone) */
 #define TRNG_COL_SEL_BG      0x194AU /* Menu steel-blue highlight */
 #define TRNG_COL_DIVIDER     0x4208U /* Menu subtle dark gray divider */
 #define TRNG_COL_DIM         0x9CD3U /* Menu muted light gray */
@@ -9432,6 +9433,19 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
 #define TRNG_ROW_BYTES       640U    /* 640 active pixels per row (skip 2B left + 2B right pad) */
 #define TRNG_FRAME_BYTES     (TRNG_SAMPLE_ROWS * TRNG_ROW_BYTES) /* 30,720 B */
 #define TRNG_SCRATCH_MIN     (TRNG_FRAME_BYTES + 2UL * TRNG_ROW_BYTES) /* 32,000 B <= 32,200 B */
+
+/* Entropy health thresholds per frame pair (out of 30,720 sampled pixels across 48 rows) */
+#define TRNG_MIN_ACTIVE_PX   6144UL  /* >= 20% unsaturated/non-zero pixels (rejects clipped frames) */
+#define TRNG_MIN_DIR_DIFF    2048UL  /* >= 6.7% positive AND >= 6.7% negative diffs (blocks 50/60Hz flicker/drift) */
+#define TRNG_ROW_MIN_DIR     16U     /* >= 16 pos AND >= 16 neg diffs per row to count as spatially active */
+#define TRNG_MIN_ACTIVE_ROWS 24U     /* >= 50% of sampled rows must independently carry bidirectional noise */
+#define TRNG_MIN_GOOD_PAIRS  2U      /* Minimum healthy frame pairs required */
+#define TRNG_MAX_ATTEMPTS    4U      /* Max pair attempts per exposure tier (allows 1 retry + 1 top-up pair) */
+#define TRNG_TARGET_DIR_SUM  6144UL  /* Cumulative pos & neg diff budget before finalizing (auto top-up if lower) */
+
+#define TRNG_CAP_OK          0U
+#define TRNG_CAP_ERR_SENSOR  1U
+#define TRNG_CAP_ERR_ENTROPY 2U
 
 static uint32_t s_trng_seq = 0UL; /* Monotonic in-RAM counter mixed with CMOS entropy */
 
@@ -9447,32 +9461,35 @@ static void trng_mix_aux(c3m1_sha256_ctx_t *sha)
 static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
                                      uint8_t out_key[32], uint16_t *out_diff_pm, uint8_t *out_tier)
 {
-    static const struct { uint32_t lines; uint8_t gain; } s_tiers[3] = {
-        { 459UL, 0xFFU }, /* T0: 1/50s @ 31x analog gain (dark cap / indoor thermal & read noise) */
-        {   3UL, 0x7FU }, /* T1: 1/8000s @ ~8x gain (bright indoor / daylight) */
-        {   1UL, 0x00U }, /* T2: 1/23000s @ 1x gain (direct sun / bright lamp) */
+    /* 4 smooth exposure tiers (~4.2-5.3 EV steps) covering dark cap through direct sunlight */
+    static const struct { uint32_t lines; uint8_t gain; } s_tiers[4] = {
+        { 459UL, 0xFFU }, /* T0: 1/50s @ 31x analog gain (dark cap / dim indoor read noise) */
+        {  45UL, 0x70U }, /* T1: 1/510s @ 8x gain (bright indoor / overcast) */
+        {   5UL, 0x30U }, /* T2: 1/4600s @ 4x gain (daylight / bright window) */
+        {   1UL, 0x00U }, /* T3: 1/23000s @ 1x gain (direct sun / bright lamp) */
     };
     static const char s_domain[] = "C3M1-CMOS-TRNG-V1";
 
     if (scratch == NULL || scratch_sz < TRNG_SCRATCH_MIN)
     {
-        return 0U;
+        return TRNG_CAP_ERR_SENSOR;
     }
 
     uint8_t *const frame_a = scratch;
     uint8_t *const row_b   = scratch + TRNG_FRAME_BYTES;
     uint8_t *const row_d   = scratch + TRNG_FRAME_BYTES + TRNG_ROW_BYTES;
     c3m1_sha256_ctx_t sha;
-    uint8_t ok = 0U;
+    uint8_t status = TRNG_CAP_ERR_ENTROPY;
 
-    for (uint8_t t = 0U; t < 3U; t++)
+    for (uint8_t t = 0U; t < 4U; t++)
     {
         ov7725_apply_exact_lines(s_tiers[t].lines, s_tiers[t].gain, NULL);
 
-        /* Discard 1 settle frame so new AEC/GAIN registers latch cleanly on VSYNC */
+        /* Discard settle frames so new AEC/GAIN registers latch cleanly on VSYNC */
         vsync_reset_idle();
         if (!wait_vsync_state(2U, 300UL))
         {
+            status = TRNG_CAP_ERR_SENSOR;
             break;
         }
 
@@ -9482,16 +9499,20 @@ static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
         c3m1_sha256_update(&sha, (const uint8_t *)&seq, sizeof(seq));
         c3m1_sha256_update(&sha, &t, 1U);
 
-        uint8_t  tier_ok    = 1U;
+        uint8_t  vsync_err  = 0U;
+        uint8_t  good_pairs = 0U;
+        uint8_t  bad_streak = 0U;
         uint32_t total_diff = 0UL;
+        uint32_t total_pos  = 0UL;
+        uint32_t total_neg  = 0UL;
 
-        for (uint8_t pair = 0U; pair < 2U; pair++)
+        for (uint8_t attempt = 0U; attempt < TRNG_MAX_ATTEMPTS; attempt++)
         {
             /* Frame A */
             vsync_reset_idle();
             if (!wait_vsync_state(2U, 300UL))
             {
-                tier_ok = 0U;
+                vsync_err = 1U;
                 break;
             }
             trng_mix_aux(&sha);
@@ -9511,13 +9532,15 @@ static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
             vsync_reset_idle();
             if (!wait_vsync_state(2U, 300UL))
             {
-                tier_ok = 0U;
+                vsync_err = 1U;
                 break;
             }
             trng_mix_aux(&sha);
 
             uint32_t pair_active = 0UL;
-            uint32_t pair_diff   = 0UL;
+            uint32_t pair_pos    = 0UL;
+            uint32_t pair_neg    = 0UL;
+            uint8_t  active_rows = 0U;
 
             fifo_prepare_read();
             fifo_skip_bytes(4UL * 644UL + 2UL);
@@ -9529,6 +9552,8 @@ static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
                     fifo_skip_bytes(8UL * 644UL + 4UL);
                 }
 
+                uint16_t row_pos = 0U;
+                uint16_t row_neg = 0U;
                 const uint8_t *fa = &frame_a[(uint32_t)r * TRNG_ROW_BYTES];
                 for (uint16_t x = 0U; x < TRNG_ROW_BYTES; x++)
                 {
@@ -9540,37 +9565,82 @@ static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
                     {
                         pair_active++;
                     }
-                    if (d != 0U)
+                    if (b > a)
                     {
-                        pair_diff++;
+                        row_pos++;
                     }
+                    else if (b < a)
+                    {
+                        row_neg++;
+                    }
+                }
+                pair_pos += row_pos;
+                pair_neg += row_neg;
+                if (row_pos >= TRNG_ROW_MIN_DIR && row_neg >= TRNG_ROW_MIN_DIR)
+                {
+                    active_rows++;
                 }
                 c3m1_sha256_update(&sha, fa,    TRNG_ROW_BYTES);
                 c3m1_sha256_update(&sha, row_b, TRNG_ROW_BYTES);
                 c3m1_sha256_update(&sha, row_d, TRNG_ROW_BYTES);
             }
 
-            /* Health check: reject stuck/saturated sensor frames and step down exposure tier */
-            if (pair_active < 2048UL || pair_diff < 1024UL)
+            /*
+             * Bidirectional + spatial health check:
+             *   - Rejects clipped/stuck frames (<20% active pixels)
+             *   - Rejects unidirectional flicker/ABLC drift (requires both pos and neg diffs >= 2048)
+             *   - Rejects localized row/bus artifacts (requires >= 24/48 rows with bidirectional diffs)
+             */
+            if (pair_active >= TRNG_MIN_ACTIVE_PX &&
+                pair_pos >= TRNG_MIN_DIR_DIFF &&
+                pair_neg >= TRNG_MIN_DIR_DIFF &&
+                active_rows >= TRNG_MIN_ACTIVE_ROWS)
             {
-                tier_ok = 0U;
-                break;
+                good_pairs++;
+                bad_streak  = 0U;
+                total_pos  += pair_pos;
+                total_neg  += pair_neg;
+                total_diff += (pair_pos + pair_neg);
+
+                if (good_pairs >= TRNG_MIN_GOOD_PAIRS &&
+                    total_pos >= TRNG_TARGET_DIR_SUM &&
+                    total_neg >= TRNG_TARGET_DIR_SUM)
+                {
+                    break;
+                }
             }
-            total_diff += pair_diff;
+            else
+            {
+                bad_streak++;
+                /* Fast-fail immediately if the very first pair fails, or on 2 consecutive bad pairs */
+                if (good_pairs == 0U || bad_streak >= 2U)
+                {
+                    break;
+                }
+            }
         }
 
-        if (tier_ok != 0U)
+        if (vsync_err != 0U)
+        {
+            c3m1_secure_zero(&sha, sizeof(sha));
+            status = TRNG_CAP_ERR_SENSOR;
+            break;
+        }
+
+        if (good_pairs >= TRNG_MIN_GOOD_PAIRS &&
+            total_pos >= TRNG_TARGET_DIR_SUM &&
+            total_neg >= TRNG_TARGET_DIR_SUM)
         {
             c3m1_sha256_final(&sha, out_key);
             if (out_diff_pm != NULL)
             {
-                *out_diff_pm = (uint16_t)((total_diff * 1000UL) / (2UL * TRNG_FRAME_BYTES));
+                *out_diff_pm = (uint16_t)((total_diff * 1000UL) / ((uint32_t)good_pairs * TRNG_FRAME_BYTES));
             }
             if (out_tier != NULL)
             {
                 *out_tier = t;
             }
-            ok = 1U;
+            status = TRNG_CAP_OK;
             break;
         }
         c3m1_secure_zero(&sha, sizeof(sha));
@@ -9581,7 +9651,7 @@ static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
     OV7725_WEN(0);
     g_vsync_state = 2;
     __enable_irq();
-    return ok;
+    return status;
 }
 
 static void trng_qr_set_status(const char *msg, uint16_t col)
@@ -9602,7 +9672,7 @@ static void trng_qr_draw_static(void)
     lcd_show_string(10U, 4U, 120U, 16U, 16U, "CMOS TRNG 256B", YELLOW);
     lcd_show_string(210U, 6U, 108U, 12U, 12U, "SHOT:NEW ASA:EXIT", CYAN);
 
-    /* Body background + 1px CYAN menu-accent QR card on deep-navy quiet zone */
+    /* Body background + 1px CYAN menu-accent QR card frame */
     lcd_fill(0U, 25U, 319U, 217U, BLACK);
     lcd_draw_rectangle(10U, 37U, 177U, 204U, CYAN);
     lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
@@ -9626,24 +9696,40 @@ static void trng_qr_draw_static(void)
     lcd_show_string(10U, 223U, 160U, 12U, 12U, "SHA-256 / QR V4-M", TRNG_COL_DIM);
 }
 
-static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
-                                uint16_t diff_pm, uint8_t tier, uint8_t ok)
+static void trng_qr_draw_sampling(void)
 {
-    if (ok == 0U || qr == NULL)
+    /* Clear any previous QR/Base64 immediately so stale keys cannot be scanned while re-sampling */
+    lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
+    g_back_color = TRNG_COL_HEADER_BG;
+    lcd_show_string(50U, 112U, 96U, 16U, 16U, "SAMPLING...", YELLOW);
+    lcd_fill(186U, 60U, 312U, 136U, BLACK);
+    lcd_fill(186U, 164U, 312U, 176U, BLACK);
+    g_back_color = BLACK;
+    lcd_show_string(190U, 164U, 122U, 12U, 12U, "DIFF: ...", TRNG_COL_DIM);
+    trng_qr_set_status("SAMPLING...", YELLOW);
+}
+
+static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
+                                uint16_t diff_pm, uint8_t tier, uint8_t cap_status)
+{
+    if (cap_status != TRNG_CAP_OK || qr == NULL)
     {
+        const char *err_msg = (cap_status == TRNG_CAP_ERR_ENTROPY) ? "LOW ENTROPY" : "SENSOR ERR";
+        uint16_t    err_col = (cap_status == TRNG_CAP_ERR_ENTROPY) ? ORANGE : RED;
+        uint16_t    err_x   = (cap_status == TRNG_CAP_ERR_ENTROPY) ? 50U : 54U;
         lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
         g_back_color = TRNG_COL_HEADER_BG;
-        lcd_show_string(54U, 112U, 88U, 16U, 16U, "SENSOR ERR", RED);
+        lcd_show_string(err_x, 112U, 96U, 16U, 16U, err_msg, err_col);
         g_back_color = BLACK;
         lcd_fill(186U, 60U, 312U, 136U, BLACK);
         lcd_fill(186U, 164U, 312U, 176U, BLACK);
-        lcd_show_string(190U, 164U, 122U, 12U, 12U, "DIFF: ---", RED);
-        trng_qr_set_status("SENSOR ERR", RED);
+        lcd_show_string(190U, 164U, 122U, 12U, 12U, "DIFF: ---", err_col);
+        trng_qr_set_status(err_msg, err_col);
         return;
     }
 
-    /* Menu deep-navy 4-module quiet zone (17px each side) + 33x33 QR @ 4px/module in menu CYAN */
-    lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
+    /* ISO/IEC 18004 positive polarity in menu palette: deep-navy (0x0128) modules on soft menu-cyan (0xA7FF) quiet zone */
+    lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_QR_BG);
     lcd_set_window(28U, 55U, 132U, 132U);
     lcd_write_ram_prepare();
     for (uint8_t mr = 0U; mr < C3M1_QR_V4_SIZE; mr++)
@@ -9652,7 +9738,7 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
         {
             for (uint8_t mc = 0U; mc < C3M1_QR_V4_SIZE; mc++)
             {
-                uint16_t col = qr->modules[mr][mc] ? CYAN : TRNG_COL_HEADER_BG;
+                uint16_t col = qr->modules[mr][mc] ? TRNG_COL_HEADER_BG : TRNG_COL_QR_BG;
                 lcd_wr_pixel(col);
                 lcd_wr_pixel(col);
                 lcd_wr_pixel(col);
@@ -9705,22 +9791,24 @@ static void __attribute__((noinline)) trng_qr_run_modal(c3m1_menu_ctx_t *ctx, ui
         if (need_gen != 0U)
         {
             need_gen = 0U;
-            trng_qr_set_status("SAMPLING...", YELLOW);
-            uint8_t ok = trng_capture_cmos_key(scratch, scratch_sz, key, &diff_pm, &tier);
-            if (ok != 0U && scratch != NULL && scratch_sz >= sizeof(c3m1_qr_v4_t))
+            trng_qr_draw_sampling();
+            uint8_t cap_st = trng_capture_cmos_key(scratch, scratch_sz, key, &diff_pm, &tier);
+            if (cap_st == TRNG_CAP_OK && scratch != NULL && scratch_sz >= sizeof(c3m1_qr_v4_t))
             {
                 c3m1_base64_encode_32(key, b64);
                 c3m1_secure_zero(key, sizeof(key));
                 c3m1_qr_v4_t *qr = (c3m1_qr_v4_t *)(void *)scratch;
-                ok = c3m1_qr_encode_v4m((const uint8_t *)b64, C3M1_TRNG_B64_LEN, qr);
-                trng_qr_draw_result(qr, b64, diff_pm, tier, ok);
+                uint8_t qr_ok = c3m1_qr_encode_v4m((const uint8_t *)b64, C3M1_TRNG_B64_LEN, qr);
+                trng_qr_draw_result(qr_ok ? qr : NULL, b64, diff_pm, tier,
+                                    qr_ok ? TRNG_CAP_OK : TRNG_CAP_ERR_SENSOR);
                 c3m1_secure_zero(qr, sizeof(*qr));
                 c3m1_secure_zero(b64, sizeof(b64));
             }
             else
             {
                 c3m1_secure_zero(key, sizeof(key));
-                trng_qr_draw_result(NULL, b64, 0U, 0U, 0U);
+                trng_qr_draw_result(NULL, b64, 0U, 0U,
+                                    (cap_st == TRNG_CAP_OK) ? TRNG_CAP_ERR_SENSOR : cap_st);
             }
             *last_act_tick = HAL_GetTick();
 
