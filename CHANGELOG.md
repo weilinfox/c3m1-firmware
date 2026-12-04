@@ -6,11 +6,32 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.5] - 2026-12-04
+
+See [docs/releases/v0.2.5.md](./docs/releases/v0.2.5.md) for detailed release notes.
+
 ### Added
+- **Non-destructive DNG 1.4 embedded looks & in-camera `4X` playback filter support (`Core/Inc/c3m1_dng.h`, `Core/Src/c3m1_dng.c`, `Core/Inc/c3m1_lut.h`, `Core/Src/c3m1_lut.c`, `Core/Src/playback.c`, `Core/Src/main.c`)**:
+  - Appends standard DNG 1.4 look metadata into a 4-byte-aligned tail appendix after the RAW strip (both single-frame and 12/14/16-bit HDR DNGs; `0 B` extra on plain `COLOR`; fixed `2,048 B` header worst-case `1,956 B`; `0` soft-float via pure-integer IEEE-754 `wr_f32_rat_le()` + piecewise Q12 sRGB OETF; `+0 B` `.bss`): `ProfileName (0xC6F8)`, 33-point monotonic `ProfileToneCurve (0xC6FC)`, `ProfileLookTableDims (0xC725)` (`[12,2,1]` Mono / `[12,4,4]` Color 3D with inverted tone curve), `ProfileLookTableData (0xC726)`, `ProfileLookTableEncoding (0xC7A4 = 1 sRGB)`, and self-contained `DNGPrivateData (0xC634, "CAYE C3M1\0C3PL")` carrying exact `(wr, wg, wb, tone[256])` or `lut[2187] + strength_idx`;
+  - Updated `playback.c` to parse `0xC634 (C3PL)` (with legacy `0x010E` fallback) and render embedded Mono 1D and Color 3D looks across `4X` zoom (warped/unwarped, 8-bit/16-bit HDR, with Color 3D LUT applied after `HIGH ISO NR`) and `1X`/`INFO` RAW fallback even if `/LUTS/*.c3f` is later changed or deleted, lazily borrowing idle `s_lut.lut` (`+0 B` `.bss`, auto-restored on exit).
+- **Built-in `CANDY` (`糖果色`) 3D LUT mode & `ink_bw`-upgraded `B&W HC` (`Core/Inc/c3m1_lut_candy.h`, `Core/Src/c3m1_jpeg.c`, `Core/Src/c3m1_lut.c`, `Core/Src/main.c`, `Core/Src/menu.c`, `Core/Src/c3m1_i18n.c`, `Core/Inc/c3m1_cjk_font.h`, `luts/ink_bw.c3f`)**:
+  - Promoted `luts/candy.c3f` into Flash-resident `C3M1_COLOR_CANDY` (`COLOR → CANDY → B&W → B&W HC → B&W RED`, `2,187 B` `.rodata`, `0 B` `.bss`, works without SD card, live `16×32×16` VF preview with `CND` badge, honors `LUT STRENGTH`, 4-language CJK font updated);
+  - Added high-contrast dedicated monochrome LUT `luts/ink_bw.c3f` (`292 B`, `(112, 138, 6)` linear weights, deep black crush `0..41→0`, `~2.19×` midtone punch, crisp white snap `220..255→255`) and upgraded built-in `B&W HC` (`高反差黑白`) to match it across live viewfinder, SOOC grayscale JPEG, DNG thumbnails, embedded DNG looks, and `4X` playback.
+- **C3OPT v1 wireless optical firmware/LUT receiver & optical time sync (`Core/Inc/c3m1_opt_rx.h`, `Core/Src/c3m1_opt_rx.c`, `tools/c3m1_optical_tx.html`, `Core/Src/menu.c`)**:
+  - Added browser-based optical transmitter (`tools/c3m1_optical_tx.html`) and camera-side `C3OPT v1` receiver (dual-layer RS FEC, streaming ARM Thumb-2 BCJ + LZMA1 `d=16KB` compression, decimated VF fresh-corner tracking, `FOC:cur/pk` focus meter, selective stripe retransmit, instant leading-edge short-press `ASA` exit), launched by long-pulling the film lever inside `CAMERA SETTINGS > PC LINK` (renamed from `SWD PC LINK`);
+  - Added 4 Hz 3-frame-verified Optical Time Sync (`C3OPT_TYPE_TIME = 2`) launched by long-pulling the film lever inside Boot `SET DATE/TIME` UI (`< 1 s` clock sync).
+- **Hidden offline CMOS TRNG 256-bit Base64 PSK QR generator (`Core/Inc/c3m1_trng_qr.h`, `Core/Src/c3m1_trng_qr.c`, `Core/Src/menu.c`)**:
+  - Added offline CMOS dark-noise hardware TRNG accessible from `CAMERA INFO` with 4-tier entropy ladder, health checks, SHA-256 conditioning, and a low-glare muted-cyan (`0x238E`) + black QR card tuned to prevent phone AE bloom.
 - **Dedicated Monochrome `.c3f` (`grid=1`) SD LUT profile & skip-CCM grayscale pipeline (`Core/Inc/c3m1_lut.h`, `Core/Src/c3m1_lut.c`, `Core/Inc/c3m1_jpeg.h`, `Core/Src/c3m1_jpeg.c`, `Core/Src/main.c`, `scripts/cube_to_c3f.py`, `luts/silver.c3f`)**:
-  - Extended the unified `.c3f` format (`version=1`) with a compact `292 B` Dedicated Monochrome profile (`grid_size=1`, `flags=0x01`, LE `uint16_t` linear RGB filter weights `(wr, wg, wb)` summing strictly to `256` + `256 B` 1D sRGB tone curve + `4 B` IEEE CRC-32), coexisting seamlessly with `2,224 B` `9×9×9` 3D LUTs under `0:/LUTS/` with zero config schema changes (`v24` unchanged) and `+8 B` `.bss`;
+  - Extended the unified `.c3f` format (`version=1`) with a compact `292 B` Dedicated Monochrome profile (`grid_size=1`, `flags=0x01`, LE `uint16_t` linear RGB filter weights `(wr, wg, wb)` summing strictly to `256` + `256 B` 1D sRGB tone curve + `4 B` IEEE CRC-32), coexisting seamlessly with `2,224 B` `9×9×9` 3D LUTs under `0:/LUTS/` with zero config schema changes (`v24` unchanged);
   - Routed active Dedicated Mono LUTs directly through the zero-CCM grayscale pipeline (`jpeg_encode_bayer_vga_gray()` single-channel Grayscale JPEG, `c3m1_color_bw_cam12_to_y8_w()`, `c3m1_color_hdr_to_bw_y8_w()`), with `LUT STRENGTH` smoothly blending both filter weights (toward neutral `64/174/18`) and the 256-entry tone curve (toward identity), and strictly neutral RGB565 (`y5 * 0x0841U`) gamma-2.0 live-view baking;
   - Extended `scripts/cube_to_c3f.py` with `--mono` parametric generation (`--filter`, `--weights`, `--curve`, `--contrast`, `--gamma`, `--black`, `--white`), monochrome `.cube` extraction (`--mono in.cube out.c3f`), and unified `--verify`, plus bundled Orange `#21` silver-gelatin sample `luts/silver.c3f`.
+
+### Fixed & Hardened
+- **Full codebase audit fixes, build determinism & `C3BL ABI 2.0` Bootloader hardening (`d4334dd`, `1ee2b21`, `59c1d72`, `ae6596f`)**:
+  - Resolved 9 verified bugs and IQ drift issues (`F-1..F-9`);
+  - Enabled deterministic builds, single OV7725 init, heap guard, CRC/DNG/menu deduplication, dead Alientek BSP removal, bare-metal delay hardening, and automated CI CJK font coverage verification;
+  - Hardened Bootloader (`bootloader/`) while preserving full `C3BL ABI 2.0` compatibility: 16-entry nibble CRC-32, atomic SWD `put` swap, and LCD/ADC/SDIO robustness improvements.
 
 ## [v0.2.4] - 2026-12-03
 

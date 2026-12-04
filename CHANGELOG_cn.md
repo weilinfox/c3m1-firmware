@@ -6,11 +6,32 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.5] - 2026-12-04
+
+详细发布说明见 [docs/releases/v0.2.5_cn.md](./docs/releases/v0.2.5_cn.md)。
+
 ### Added
+- **DNG 1.4 无损内嵌滤镜与机内 `4X` 放大回看全滤镜还原（`Core/Inc/c3m1_dng.h`、`Core/Src/c3m1_dng.c`、`Core/Inc/c3m1_lut.h`、`Core/Src/c3m1_lut.c`、`Core/Src/playback.c`、`Core/Src/main.c`）**：
+  - 在 RAW 之后的 4 字节对齐尾部附录流式写入标准 DNG 1.4 滤镜元数据（同时覆盖单帧与 12/14/16-bit HDR DNG；普通 `COLOR` 为 `0 B` 增量；固定 `2,048 B` 文件头最坏占 `1,956 B`；纯整数 IEEE-754 `wr_f32_rat_le()` + 分段 Q12 sRGB OETF 零软浮点；`+0 B` `.bss`）：`ProfileName (0xC6F8)`、33 点单调 `ProfileToneCurve (0xC6FC)`、`ProfileLookTableDims (0xC725)`（黑白 `[12,2,1]` / 彩色 3D `[12,4,4]` 且对 `ProfileToneCurve` 逆映射防双重对比度）、`ProfileLookTableData (0xC726)`、`ProfileLookTableEncoding (0xC7A4 = 1 sRGB)` 及自包含 `DNGPrivateData (0xC634, "CAYE C3M1\0C3PL")`（内嵌精确 `(wr, wg, wb, tone[256])` 或 `lut[2187] + strength_idx`）；
+  - `playback.c` 解析 `0xC634 (C3PL)`（向下兼容旧版 `0x010E`），在 `4X` 放大（畸变/非畸变、8-bit/16-bit HDR，彩色 3D LUT 在 `HIGH ISO NR` 之后执行）及 `1X`/`INFO` RAW 回退路径完整还原内嵌黑白与彩色 3D 滤镜，即使后续删改 SD 卡 `/LUTS/*.c3f` 仍能准确还原，按需借用空闲 `s_lut.lut`（`+0 B` `.bss`，退出回看自动恢复）。
+- **内置 `CANDY`（糖果色）3D LUT 模式与 `ink_bw` 升级版 `B&W HC`（`Core/Inc/c3m1_lut_candy.h`、`Core/Src/c3m1_jpeg.c`、`Core/Src/c3m1_lut.c`、`Core/Src/main.c`、`Core/Src/menu.c`、`Core/Src/c3m1_i18n.c`、`Core/Inc/c3m1_cjk_font.h`、`luts/ink_bw.c3f`）**：
+  - 将 `luts/candy.c3f` 收入 Flash 内置为 `C3M1_COLOR_CANDY`（菜单顺序 `COLOR → CANDY → B&W → B&W HC → B&W RED`，`2,187 B` `.rodata`、`0 B` `.bss`，无 SD 卡亦可用，实时 `16×32×16` 取景预览配左上角 `CND` 角标，支持 `LUT STRENGTH` 与四语 CJK 字库更新）；
+  - 新增高反差专用黑白滤镜 `luts/ink_bw.c3f`（`292 B`，`(112, 138, 6)` 线性通道权重、`0..41→0` 深黑截断、`~2.19×` 中灰斜率、`220..255→255` 脆白高光），并将菜单内置 `B&W HC`（高反差黑白）全链路（取景/JPEG/DNG 缩略图/内嵌滤镜/4X 回看）升级为该套曲线与权重。
+- **C3OPT v1 无线光传固件/滤镜接收器与光学时间同步（`Core/Inc/c3m1_opt_rx.h`、`Core/Src/c3m1_opt_rx.c`、`tools/c3m1_optical_tx.html`、`Core/Src/menu.c`）**：
+  - 新增纯前端光学发射页（`tools/c3m1_optical_tx.html`）与机内 `C3OPT v1` 接收器（双层 RS FEC、流式 ARM Thumb-2 BCJ + LZMA1 `d=16KB` 压缩、抽行取景鲜角跟踪、`FOC:cur/pk` 合焦读数、按条带定向补传、前沿响应短按 `ASA` 秒退），在 `CAMERA SETTINGS > PC LINK`（原 `SWD PC LINK` 改名）内长拉过片拨杆（`≥ 600 ms`）即可用手机/电脑屏幕无线传输 `.c3fw` 固件或 `.c3f` 滤镜；
+  - 在开机 `SET DATE/TIME` 界面新增 4 Hz 三帧一致性光学时间同步（`C3OPT_TYPE_TIME = 2`），长拉过片拨杆对准网页 `Time Sync` 模式 `< 1 s` 完成校时。
+- **隐藏式离线 CMOS TRNG 256-bit Base64 密钥二维码生成器（`Core/Inc/c3m1_trng_qr.h`、`Core/Src/c3m1_trng_qr.c`、`Core/Src/menu.c`）**：
+  - 在 `CAMERA INFO` 内新增离线硬件 CMOS 暗噪声真随机数生成器（四档熵梯、健康检查、SHA-256 提纯），以低眩光柔青底色（`0x238E`）+ 纯黑码块展示 256-bit Base64 PSK 二维码，防止手机扫码自动曝光过曝糊码。
 - **`.c3f` 专用黑白（`grid=1`）SD 滤镜支持与跳 CCM 纯灰度管线（`Core/Inc/c3m1_lut.h`、`Core/Src/c3m1_lut.c`、`Core/Inc/c3m1_jpeg.h`、`Core/Src/c3m1_jpeg.c`、`Core/Src/main.c`、`scripts/cube_to_c3f.py`、`luts/silver.c3f`）**：
-  - 在统一 `.c3f` 格式（`version=1`）下扩展紧凑 `292 B` 专用黑白配置（`grid_size=1`、`flags=0x01`、小端 `uint16_t` 线性 RGB 滤镜权重 `(wr, wg, wb)` 严格之和为 `256` + `256 B` 1D sRGB 影调曲线 + `4 B` IEEE CRC-32），与 `2,224 B` `9×9×9` 3D LUT 在 `0:/LUTS/` 无缝共存，零配置结构变更（沿用 `v24`），仅增 `+8 B` `.bss`；
+  - 在统一 `.c3f` 格式（`version=1`）下扩展紧凑 `292 B` 专用黑白配置（`grid_size=1`、`flags=0x01`、小端 `uint16_t` 线性 RGB 滤镜权重 `(wr, wg, wb)` 严格之和为 `256` + `256 B` 1D sRGB 影调曲线 + `4 B` IEEE CRC-32），与 `2,224 B` `9×9×9` 3D LUT 在 `0:/LUTS/` 无缝共存，零配置结构变更（沿用 `v24`）；
   - 激活专用黑白滤镜时直通跳过彩色 CCM 的灰度管线（`jpeg_encode_bayer_vga_gray()` 单通道灰度 JPEG、`c3m1_color_bw_cam12_to_y8_w()`、`c3m1_color_hdr_to_bw_y8_w()`），`LUT STRENGTH` 同步向中性权重 `(64, 174, 18)` 与线性影调平滑混合，实时取景烘焙采用 gamma-2.0 线性混色与严格中性 RGB565（`y5 * 0x0841U`，零偏绿）；
   - 扩展 `scripts/cube_to_c3f.py` 支持 `--mono` 参数化生成（`--filter` / `--weights` / `--curve` / `--contrast` / `--gamma` / `--black` / `--white`）、从黑白 `.cube` 自动提取 256 级曲线与线性权重（`--mono in.cube out.c3f`）及统一 `--verify`，随仓附带橙镜 `#21` 银盐示例滤镜 `luts/silver.c3f`。
+
+### Fixed & Hardened
+- **全库审计修复、构建确定性与 `C3BL ABI 2.0` Bootloader 加固（`d4334dd`、`1ee2b21`、`59c1d72`、`ae6596f`）**：
+  - 修复全库深度审计发现的 9 项已验证 Bug 与画质漂移问题（`F-1..F-9`）；
+  - 实现可复现确定性构建、单一 OV7725 初始化路径、堆保护、CRC/DNG/菜单去重、清理无用正点原子 BSP 文件、裸机延时加固与 CI 自动 CJK 字库覆盖校验；
+  - 在严格保持 `C3BL ABI 2.0` 向下兼容的前提下加固 Bootloader（16 项半字节查表 CRC-32、SWD `put` 原子替换与 LCD/ADC/SDIO 稳定性加固）。
 
 ## [v0.2.4] - 2026-12-03
 
