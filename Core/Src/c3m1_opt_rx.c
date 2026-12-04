@@ -611,8 +611,8 @@ static uint8_t find_one_corner(const uint8_t *thumb, uint8_t q, uint8_t x0, uint
             uint8_t vc = thumb[(uint32_t)y * C3OPT_THUMB_W + x];
             if (vc < thr_mid) continue;
 
-            /* Local threshold adapted to this candidate's vignetted brightness */
-            uint8_t lthr = (uint8_t)(((uint16_t)vc + (uint16_t)qmin) >> 1);
+            /* Local threshold adapted to this candidate's vignetted brightness and gamma-lifted screen black */
+            uint8_t lthr = (uint8_t)(((uint16_t)vc * 5U + (uint16_t)qmin * 3U) >> 3);
 
             /* Measure bright center extent */
             uint8_t wl = 0U, wr = 0U, wu = 0U, wd = 0U;
@@ -801,18 +801,67 @@ uint8_t c3opt_find_corners(const uint8_t *thumb, c3opt_corners_t *out)
     return 1U;
 }
 
-uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, c3opt_pass2_ws_t *ws)
+/* Radial barrel/pincushion distortion helpers matching C3M1 lens_distort (k1 = i8 * 0.002 at r0 = 400 px).
+ * Forward (rectilinear Q4 -> sensor Q4):  p_s = c + (p_u - c) * (1 + k1 * (r_u / 400)^2)
+ * Inverse (sensor Q4 -> rectilinear Q4):  3-step fixed-point iteration solving Forward(p_u) = p_s */
+static void opt_distort_fwd_q4(int64_t ux_q4, int64_t uy_q4, int32_t k1_q16,
+                               int32_t *out_sx, int32_t *out_sy)
+{
+    int64_t dx = ux_q4 - (320LL * 16LL);
+    int64_t dy = uy_q4 - (240LL * 16LL);
+    if (k1_q16 != 0)
+    {
+        /* r2_norm_q16 = (dx^2 + dy^2) * 2^16 / (400*16)^2 = (dx^2 + dy^2) / 625 (exact!) */
+        int64_t r2_q16    = (dx * dx + dy * dy) / 625LL;
+        int64_t scale_q16 = 65536LL + ((k1_q16 * r2_q16) >> 16);
+        if (scale_q16 < 32768LL) scale_q16 = 32768LL;
+        if (scale_q16 > 98304LL) scale_q16 = 98304LL;
+        dx = (dx * scale_q16 + 32768LL) >> 16;
+        dy = (dy * scale_q16 + 32768LL) >> 16;
+    }
+    *out_sx = (int32_t)(((dx + 320LL * 16LL) + 8LL) >> 4);
+    *out_sy = (int32_t)(((dy + 240LL * 16LL) + 8LL) >> 4);
+}
+
+static void opt_undistort_q4(int64_t sx_q4, int64_t sy_q4, int32_t k1_q16,
+                             int64_t *out_ux_q4, int64_t *out_uy_q4)
+{
+    int64_t dxs = sx_q4 - (320LL * 16LL);
+    int64_t dys = sy_q4 - (240LL * 16LL);
+    int64_t dxu = dxs;
+    int64_t dyu = dys;
+    if (k1_q16 != 0)
+    {
+        for (uint8_t it = 0U; it < 3U; it++)
+        {
+            int64_t r2_q16    = (dxu * dxu + dyu * dyu) / 625LL;
+            int64_t scale_q16 = 65536LL + ((k1_q16 * r2_q16) >> 16);
+            if (scale_q16 < 32768LL) scale_q16 = 32768LL;
+            dxu = (dxs * 65536LL) / scale_q16;
+            dyu = (dys * 65536LL) / scale_q16;
+        }
+    }
+    *out_ux_q4 = dxu + (320LL * 16LL);
+    *out_uy_q4 = dyu + (240LL * 16LL);
+}
+
+uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, int8_t lens_distort_i8,
+                                  c3opt_pass2_ws_t *ws)
 {
     if (!corners->valid)
     {
         return 0U;
     }
 
-    /* Closed-form projective homography: unit square (0,0)=TL, (1,0)=TR, (1,1)=BR, (0,1)=BL */
-    int64_t x0 = corners->x_q4[0], y0 = corners->y_q4[0];
-    int64_t x1 = corners->x_q4[1], y1 = corners->y_q4[1];
-    int64_t x2 = corners->x_q4[3], y2 = corners->y_q4[3];
-    int64_t x3 = corners->x_q4[2], y3 = corners->y_q4[2];
+    /* k1_q16 = lens_distort_i8 * 0.002 * 65536 = lens_distort_i8 * 131.072 */
+    int32_t k1_q16 = ((int32_t)lens_distort_i8 * 131072 + ((lens_distort_i8 >= 0) ? 500 : -500)) / 1000;
+
+    /* Undistort the 4 detected sensor corners into rectilinear space before projective homography */
+    int64_t x0, y0, x1, y1, x2, y2, x3, y3;
+    opt_undistort_q4(corners->x_q4[0], corners->y_q4[0], k1_q16, &x0, &y0); /* TL */
+    opt_undistort_q4(corners->x_q4[1], corners->y_q4[1], k1_q16, &x1, &y1); /* TR */
+    opt_undistort_q4(corners->x_q4[3], corners->y_q4[3], k1_q16, &x2, &y2); /* BR */
+    opt_undistort_q4(corners->x_q4[2], corners->y_q4[2], k1_q16, &x3, &y3); /* BL */
 
     int64_t dx1 = x1 - x2, dy1 = y1 - y2;
     int64_t dx2 = x3 - x2, dy2 = y3 - y2;
@@ -857,11 +906,11 @@ uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, c3opt_pass2_ws
             {
                 return 0U;
             }
-            int64_t nx  = (a_q24 * u_q16 + b_q24 * v_q16 + c_q24 * 65536LL) >> 16; /* Q24 */
-            int64_t ny  = (d_q24 * u_q16 + e_q24 * v_q16 + f_q24 * 65536LL) >> 16; /* Q24 */
+            int64_t nx = (a_q24 * u_q16 + b_q24 * v_q16 + c_q24 * 65536LL) >> 16; /* Q24 */
+            int64_t ny = (d_q24 * u_q16 + e_q24 * v_q16 + f_q24 * 65536LL) >> 16; /* Q24 */
 
-            int32_t px = (int32_t)(((nx / den) + 8) >> 4);
-            int32_t py = (int32_t)(((ny / den) + 8) >> 4);
+            int32_t px, py;
+            opt_distort_fwd_q4(nx / den, ny / den, k1_q16, &px, &py);
             if (px < 2)   px = 2;
             if (px > 637) px = 637;
             if (py < 0)   py = 0;
@@ -883,19 +932,12 @@ void c3opt_sample_bayer_pair(uint16_t y_even, const uint8_t *row_even_644,
     uint16_t idx = ws->head[y_even >> 1];
     while (idx != 0xFFFFU)
     {
-        /* OV7725 GRBG active x in [2..637] -> offset (x + 2); align x0 even so +2 is G, +3 is R */
+        /* Tight 2x2 center Bayer quad (GRBG: even row +2=G0,+3=R; odd row +2=B,+3=G1)
+         * avoids bleeding into adjacent cells even at 40-50 cm distance (~7-8 px/cell) */
         uint16_t x0 = (uint16_t)(ws->cell_sx[idx] & ~1U);
-        uint16_t x1 = (x0 >= 2U) ? (uint16_t)(x0 - 2U) : x0;
-        uint16_t x2 = (x0 + 2U <= 638U) ? (uint16_t)(x0 + 2U) : x0;
-
-        uint16_t r_sum = (uint16_t)row_even_644[x1 + 3U] + (uint16_t)row_even_644[x0 + 3U] + (uint16_t)row_even_644[x2 + 3U];
-        uint16_t b_sum = (uint16_t)row_odd_644[x1 + 2U]  + (uint16_t)row_odd_644[x0 + 2U]  + (uint16_t)row_odd_644[x2 + 2U];
-        uint16_t g_sum = (uint16_t)row_even_644[x1 + 2U] + (uint16_t)row_even_644[x0 + 2U] + (uint16_t)row_even_644[x2 + 2U]
-                       + (uint16_t)row_odd_644[x1 + 3U]  + (uint16_t)row_odd_644[x0 + 3U]  + (uint16_t)row_odd_644[x2 + 3U];
-
-        ws->cell_rgb[idx][0] = (uint8_t)((r_sum + 1U) / 3U);
-        ws->cell_rgb[idx][1] = (uint8_t)((g_sum + 3U) / 6U);
-        ws->cell_rgb[idx][2] = (uint8_t)((b_sum + 1U) / 3U);
+        ws->cell_rgb[idx][0] = row_even_644[x0 + 3U];
+        ws->cell_rgb[idx][1] = (uint8_t)(((uint16_t)row_even_644[x0 + 2U] + (uint16_t)row_odd_644[x0 + 3U] + 1U) >> 1);
+        ws->cell_rgb[idx][2] = row_odd_644[x0 + 2U];
 
         idx = ws->next[idx];
     }
@@ -928,9 +970,27 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
     {
         for (uint8_t ch = 0U; ch < 3U; ch++)
         {
-            mean[k][ch] = (int16_t)((cal[0][k][ch] + cal[1][k][ch] + cal[2][k][ch] + cal[3][k][ch] + 2) >> 2);
-            dy[k][ch]   = (int16_t)(cal[1][k][ch] - cal[0][k][ch]);
-            dx[k][ch]   = (int16_t)(cal[3][k][ch] - cal[2][k][ch]);
+            /* Outlier-proof middle-2 median across the 4 edges so 1 glare-hit edge never poisons calibration */
+            int16_t v0 = cal[0][k][ch], v1 = cal[1][k][ch], v2 = cal[2][k][ch], v3 = cal[3][k][ch];
+            int16_t t;
+            if (v0 > v1) { t = v0; v0 = v1; v1 = t; }
+            if (v2 > v3) { t = v2; v2 = v3; v3 = t; }
+            if (v0 > v2) { t = v0; v0 = v2; v2 = t; }
+            if (v1 > v3) { t = v1; v1 = v3; v3 = t; }
+            int16_t med = (int16_t)((v1 + v2) >> 1);
+            mean[k][ch] = med;
+
+            /* Only apply directional slope when both opposing edges are sane (within 60 DN of median) */
+            int16_t d_y = 0;
+            int16_t d_x = 0;
+            int16_t dt0 = cal[0][k][ch] - med; if (dt0 < 0) dt0 = (int16_t)-dt0;
+            int16_t dt1 = cal[1][k][ch] - med; if (dt1 < 0) dt1 = (int16_t)-dt1;
+            int16_t dl0 = cal[2][k][ch] - med; if (dl0 < 0) dl0 = (int16_t)-dl0;
+            int16_t dl1 = cal[3][k][ch] - med; if (dl1 < 0) dl1 = (int16_t)-dl1;
+            if (dt0 <= 50 && dt1 <= 50) d_y = (int16_t)(cal[1][k][ch] - cal[0][k][ch]);
+            if (dl0 <= 50 && dl1 <= 50) d_x = (int16_t)(cal[3][k][ch] - cal[2][k][ch]);
+            dy[k][ch] = d_y;
+            dx[k][ch] = d_x;
         }
     }
 
@@ -938,7 +998,7 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
     int16_t wb_diff = (int16_t)((mean[7][0] - mean[0][0]) + (mean[7][1] - mean[0][1]) + (mean[7][2] - mean[0][2]));
     if (wb_diff < 90)
     {
-        return 0U;
+        return 0U; /* Calibration contrast too low */
     }
 
     /* 2. Classify all 1,632 data cells using 2D spatially-calibrated 8-prototype nearest neighbor */
@@ -992,7 +1052,7 @@ uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRA
 
     if (byte_o != C3OPT_FRAME_RAW_BYTES)
     {
-        return 0U;
+        return 2U;
     }
-    return c3opt_unpack_frame(raw_buf, out);
+    return c3opt_unpack_frame(raw_buf, out) ? 1U : 2U;
 }

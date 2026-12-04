@@ -89,14 +89,17 @@ uint8_t c3opt_cauchy_solve(uint8_t *data_blocks, uint16_t have_data_mask,
 /* Pass-1 corner detector on 160x120 grayscale thumbnail (4x downsampled from 640x480) */
 uint8_t c3opt_find_corners(const uint8_t *thumb, c3opt_corners_t *out);
 
-/* Pass-2 projective homography bucket builder (maps all 1664 active cells to even sensor rows) */
-uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, c3opt_pass2_ws_t *ws);
+/* Pass-2 projective homography bucket builder with radial barrel distortion compensation
+ * (lens_distort_i8 in C3M1 units of 0.002 at r0=400px, e.g. -36 for stock 6mm F1.6, 0 for rectilinear) */
+uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, int8_t lens_distort_i8,
+                                  c3opt_pass2_ws_t *ws);
 
 /* Pass-2 per-even-row Bayer GRBG sampler (call once per even row y=0,2..478 when head[y>>1]!=0xFFFF) */
 void    c3opt_sample_bayer_pair(uint16_t y_even, const uint8_t *row_even_644,
                                 const uint8_t *row_odd_644, c3opt_pass2_ws_t *ws);
 
-/* Classify sampled RGB cells with 2D-interpolated 4-edge calibration -> 612 raw bytes -> decode frame */
+/* Classify sampled RGB cells with 2D-interpolated 4-edge calibration -> 612 raw bytes -> decode frame.
+ * Returns: 1 = decoded OK, 0 = calibration contrast fail, 2 = RS/CRC fail. */
 uint8_t c3opt_decode_pass2(const c3opt_pass2_ws_t *ws, uint8_t raw_buf[C3OPT_FRAME_RAW_BYTES],
                            c3opt_frame_t *out);
 
