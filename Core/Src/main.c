@@ -9424,8 +9424,8 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
 }
 
 /* ======================== Hidden Offline CMOS TRNG 256-bit PSK QR Modal ======================== */
-#define TRNG_COL_HEADER_BG   0x0128U /* Menu deep navy (header bar & QR dark modules) */
-#define TRNG_COL_QR_BG       0xA7FFU /* Bright soft menu-cyan (#A5FFFF: ISO positive-polarity QR light/quiet zone) */
+#define TRNG_COL_HEADER_BG   0x0128U /* Menu deep navy (header bar & sampling/error card bg) */
+#define TRNG_COL_QR_BG       0x238EU /* Dim muted menu-cyan (#207173, ~13.5% LCD emission: prevents phone AE bloom) */
 #define TRNG_COL_SEL_BG      0x194AU /* Menu steel-blue highlight */
 #define TRNG_COL_DIVIDER     0x4208U /* Menu subtle dark gray divider */
 #define TRNG_COL_DIM         0x9CD3U /* Menu muted light gray */
@@ -9672,9 +9672,9 @@ static void trng_qr_draw_static(void)
     lcd_show_string(10U, 4U, 120U, 16U, 16U, "CMOS TRNG 256B", YELLOW);
     lcd_show_string(210U, 6U, 108U, 12U, 12U, "SHOT:NEW ASA:EXIT", CYAN);
 
-    /* Body background + 1px CYAN menu-accent QR card frame */
+    /* Body background + subtle menu steel-blue QR card frame (no bright cyan bloom ring) */
     lcd_fill(0U, 25U, 319U, 217U, BLACK);
-    lcd_draw_rectangle(10U, 37U, 177U, 204U, CYAN);
+    lcd_draw_rectangle(10U, 37U, 177U, 204U, TRNG_COL_SEL_BG);
     lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_HEADER_BG);
 
     /* Right panel header pill (selected menu-row style) & static metadata labels */
@@ -9728,7 +9728,7 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
         return;
     }
 
-    /* ISO/IEC 18004 positive polarity in menu palette: deep-navy (0x0128) modules on soft menu-cyan (0xA7FF) quiet zone */
+    /* ISO/IEC 18004 positive polarity tuned for 100%-backlight LCD: BLACK modules on dim menu-cyan (0x238E) quiet zone */
     lcd_fill(11U, 38U, 176U, 203U, TRNG_COL_QR_BG);
     lcd_set_window(28U, 55U, 132U, 132U);
     lcd_write_ram_prepare();
@@ -9738,7 +9738,7 @@ static void trng_qr_draw_result(const c3m1_qr_v4_t *qr, const char b64[45],
         {
             for (uint8_t mc = 0U; mc < C3M1_QR_V4_SIZE; mc++)
             {
-                uint16_t col = qr->modules[mr][mc] ? TRNG_COL_HEADER_BG : TRNG_COL_QR_BG;
+                uint16_t col = qr->modules[mr][mc] ? BLACK : TRNG_COL_QR_BG;
                 lcd_wr_pixel(col);
                 lcd_wr_pixel(col);
                 lcd_wr_pixel(col);
