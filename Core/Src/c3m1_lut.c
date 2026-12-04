@@ -25,6 +25,7 @@ typedef struct
     uint8_t  flags;
     uint8_t  is_mono_dedic;            /* 1 if active .c3f is grid=1 Dedicated Mono (skip CCM + RGB weights + 1D tone) */
     uint8_t  mono_cache_str;           /* Cached strength_idx in lut[256..511] (0xFF = invalid) */
+    uint8_t  pb_borrowed;              /* 1 if Playback borrowed s_lut.lut (reuses struct pad byte, +0 B .bss) */
     uint16_t mono_wr;                  /* Dedicated mono linear R weight (0..256, wr+wg+wb == 256) */
     uint16_t mono_wg;                  /* Dedicated mono linear G weight (0..256) */
     uint16_t mono_wb;                  /* Dedicated mono linear B weight (0..256) */
@@ -114,7 +115,8 @@ static void lut_sanitize_display_name(char dst[C3M1_LUT_NAME_MAX], const char *h
 
 void c3m1_lut_unload(void)
 {
-    s_lut.vf3d_valid = 0U;
+    s_lut.vf3d_valid  = 0U;
+    s_lut.pb_borrowed = 0U;
     if (s_lut.loaded || s_lut.file[0] != '\0')
     {
         s_lut.loaded         = 0U;
@@ -132,7 +134,7 @@ void c3m1_lut_unload(void)
 
 void c3m1_lut_load_builtin_candy(void)
 {
-    if (s_lut.loaded && !s_lut.is_mono_dedic && s_lut.file[0] == '\0')
+    if (s_lut.loaded && !s_lut.is_mono_dedic && !s_lut.pb_borrowed && s_lut.file[0] == '\0')
     {
         return; /* Already active as built-in Candy */
     }
@@ -141,6 +143,7 @@ void c3m1_lut_load_builtin_candy(void)
     s_lut.flags          = 0U;
     s_lut.is_mono_dedic  = 0U;
     s_lut.mono_cache_str = 0xFFU;
+    s_lut.pb_borrowed    = 0U;
     s_lut.mono_wr        = 64U;
     s_lut.mono_wg        = 174U;
     s_lut.mono_wb        = 18U;
@@ -247,9 +250,10 @@ uint8_t c3m1_lut_load_file(const char *filename)
         s_lut.mono_wb        = wb;
     }
 
-    s_lut.flags      = hdr.flags;
-    s_lut.loaded     = 1U;
-    s_lut.vf3d_valid = 0U;
+    s_lut.flags       = hdr.flags;
+    s_lut.loaded      = 1U;
+    s_lut.pb_borrowed = 0U;
+    s_lut.vf3d_valid  = 0U;
     lut_sanitize_display_name(s_lut.name, hdr.name, filename);
     strncpy(s_lut.file, filename, C3M1_LUT_NAME_MAX - 1U);
     s_lut.file[C3M1_LUT_NAME_MAX - 1U] = '\0';
@@ -265,6 +269,34 @@ uint8_t c3m1_lut_is_active(void)
 uint8_t c3m1_lut_is_mono_dedic(void)
 {
     return (s_lut.loaded && s_lut.is_mono_dedic) ? 1U : 0U;
+}
+
+const uint8_t *c3m1_lut_get_builtin_candy_table(void)
+{
+    return s_builtin_candy_lut;
+}
+
+const uint8_t *c3m1_lut_get_active_table(void)
+{
+    return (s_lut.loaded && !s_lut.is_mono_dedic) ? s_lut.lut : NULL;
+}
+
+uint8_t *c3m1_lut_pb_borrow_buf(void)
+{
+    s_lut.loaded         = 0U;
+    s_lut.is_mono_dedic  = 0U;
+    s_lut.mono_cache_str = 0xFFU;
+    s_lut.vf3d_valid     = 0U;
+    s_lut.pb_borrowed    = 1U;
+    s_lut.gen++;
+    return s_lut.lut;
+}
+
+uint8_t c3m1_lut_pb_clear_borrowed(void)
+{
+    uint8_t was = s_lut.pb_borrowed;
+    s_lut.pb_borrowed = 0U;
+    return was;
 }
 
 uint8_t c3m1_lut_get_mono_params(uint8_t strength_idx,
@@ -559,6 +591,27 @@ static inline uint8_t lut_isqrt_u16_round(uint32_t x)
         root++;
     }
     return (uint8_t)root;
+}
+
+void __attribute__((optimize("O3"))) c3m1_lut_eval_table_rgb8(
+    const uint8_t *lut2187, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t strength_idx)
+{
+    if (lut2187 == NULL)
+    {
+        return;
+    }
+    uint8_t lr, lg, lb;
+    lut_eval_core(lut2187, (uint32_t)(*r), (uint32_t)(*g), (uint32_t)(*b), &lr, &lg, &lb);
+    if (strength_idx == 0U)
+    {
+        *r = lr;
+        *g = lg;
+        *b = lb;
+    }
+    else
+    {
+        lut_blend_strength(r, g, b, lr, lg, lb, strength_idx);
+    }
 }
 
 void __attribute__((optimize("O3"))) c3m1_lut_apply_rgb8(

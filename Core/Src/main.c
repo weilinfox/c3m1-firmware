@@ -5124,6 +5124,70 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
     }
 }
 
+static uint8_t dng_sd_write_cb(void *ctx, const uint8_t *data, uint32_t len)
+{
+    FIL *fp = (FIL *)ctx;
+    UINT written = 0U;
+    return (f_write(fp, data, (UINT)len, &written) == FR_OK && written == (UINT)len) ? 1U : 0U;
+}
+
+static const c3m1_dng_look_t *dng_fill_active_look(c3m1_dng_look_t *look)
+{
+    static const char *const k_str_sfx[4] = { "", " 75%", " 50%", " 25%" };
+    memset(look, 0, sizeof(*look));
+
+    if (C3M1_COLOR_IS_BW(g_cfg.color_mode))
+    {
+        look->mode         = C3M1_DNG_LOOK_MONO;
+        look->strength_idx = 0U;
+        c3m1_color_bw_weights(g_cfg.color_mode, &look->mono_wr, &look->mono_wg, &look->mono_wb);
+        look->mono_tone256 = c3m1_color_bw_tone_lut(g_cfg.color_mode);
+        const char *tag = (g_cfg.color_mode == C3M1_COLOR_BW_HI)  ? "C3M1 B&W HC"  :
+                          (g_cfg.color_mode == C3M1_COLOR_BW_RED) ? "C3M1 B&W RED" : "C3M1 B&W";
+        snprintf(look->profile_name, sizeof(look->profile_name), "%s", tag);
+        return look;
+    }
+
+    uint8_t str = (g_cfg.lut_strength <= 3U) ? g_cfg.lut_strength : 0U;
+    if (g_cfg.color_mode == C3M1_COLOR_CANDY)
+    {
+        look->mode          = C3M1_DNG_LOOK_COLOR3D;
+        look->strength_idx  = str;
+        look->color_lut2187 = c3m1_lut_get_builtin_candy_table();
+        snprintf(look->profile_name, sizeof(look->profile_name), "C3M1 Candy%s", k_str_sfx[str]);
+        return look;
+    }
+
+    if (c3m1_lut_is_mono_dedic())
+    {
+        if (c3m1_lut_get_mono_params(str, &look->mono_wr, &look->mono_wg, &look->mono_wb, &look->mono_tone256))
+        {
+            const char *disp = c3m1_lut_display_name();
+            look->mode         = C3M1_DNG_LOOK_MONO;
+            look->strength_idx = str;
+            snprintf(look->profile_name, sizeof(look->profile_name), "C3M1 %s%s",
+                     (disp != NULL && disp[0] != '\0') ? disp : "Mono", k_str_sfx[str]);
+            return look;
+        }
+    }
+    else if (c3m1_lut_is_active())
+    {
+        const uint8_t *tbl = c3m1_lut_get_active_table();
+        if (tbl != NULL)
+        {
+            const char *disp = c3m1_lut_display_name();
+            look->mode          = C3M1_DNG_LOOK_COLOR3D;
+            look->strength_idx  = str;
+            look->color_lut2187 = tbl;
+            snprintf(look->profile_name, sizeof(look->profile_name), "C3M1 %s%s",
+                     (disp != NULL && disp[0] != '\0') ? disp : "LUT", k_str_sfx[str]);
+            return look;
+        }
+    }
+
+    return NULL; /* Plain COLOR DNG: 0 extra tail bytes */
+}
+
 static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
                                   const c3m1_dng_exif_t *exif,
                                   const c3m1_dng_lens_t *lens,
@@ -5137,10 +5201,12 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
     const int16_t  vig_cy  = (int16_t)(240 + (int16_t)cy_off);
     const uint32_t vig_scale = (lens != NULL) ? c3m1_lens_vig_scale_q16_ex(lens->vignette, cx_off, cy_off) : 0UL;
     const int8_t   distort   = (lens != NULL && g_cfg.lens_dist_incam) ? lens->distort : 0;
+    c3m1_dng_look_t look_storage;
+    const c3m1_dng_look_t *look = dng_fill_active_look(&look_storage);
     UINT written = 0;
     FRESULT fres;
 
-    /* 1. Write 2,048-byte multi-IFD DNG 1.4 header (IFD0 preview + SubIFD RAW + ExifIFD + OpcodeList3) */
+    /* 1. Write 2,048-byte multi-IFD DNG 1.4 header (IFD0 preview + SubIFD RAW + ExifIFD + OpcodeList3 + Look) */
     uint32_t scratch_sz = 0UL;
     uint8_t *scratch    = c3m1_jpeg_get_scratch_buf(&scratch_sz);
     uint16_t *lin_dng   = (scratch != NULL && scratch_sz >= (7680UL + 1288UL + 512UL))
@@ -5152,7 +5218,7 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
                               (exif != NULL) ? exif->iso     : 100U);
     const uint16_t *thumb_lin = (lin_dng != (uint16_t *)(void *)&buf[2048]) ? lin_dng : s_inv_gamma_12;
 
-    c3m1_dng_build_header(buf, lin_dng, bl4, g_wb_r_q8, g_wb_b_q8, exif, lens);
+    c3m1_dng_build_header(buf, lin_dng, bl4, g_wb_r_q8, g_wb_b_q8, exif, lens, look);
     fres = f_write(fp, buf, C3M1_DNG_HEADER_SIZE, &written);
     if (fres != FR_OK || written != C3M1_DNG_HEADER_SIZE)
     {
@@ -5291,47 +5357,55 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
                 return 0U;
             }
         }
-        return 1U;
     }
-
-    for (uint16_t row = 0; row < C3M1_DNG_RAW_H; row++)
+    else
     {
-        fifo_read_bytes(even_row0, 644U);
-        uint16_t src_pos = 0U;
-        while (src_pos < 644U)
+        for (uint16_t row = 0; row < C3M1_DNG_RAW_H; row++)
         {
-            uint16_t space = (uint16_t)(buf_cap - buf_idx);
-            uint16_t take  = (uint16_t)(644U - src_pos);
-            if (take > space) take = space;
-            memcpy(&buf[buf_idx], &even_row0[src_pos], take);
-            buf_idx = (uint16_t)(buf_idx + take);
-            src_pos = (uint16_t)(src_pos + take);
-            if (buf_idx >= buf_cap)
+            fifo_read_bytes(even_row0, 644U);
+            uint16_t src_pos = 0U;
+            while (src_pos < 644U)
             {
-                fres = f_write(fp, buf, buf_cap, &written);
-                buf_idx = 0U;
-                if (fres != FR_OK || written != buf_cap)
+                uint16_t space = (uint16_t)(buf_cap - buf_idx);
+                uint16_t take  = (uint16_t)(644U - src_pos);
+                if (take > space) take = space;
+                memcpy(&buf[buf_idx], &even_row0[src_pos], take);
+                buf_idx = (uint16_t)(buf_idx + take);
+                src_pos = (uint16_t)(src_pos + take);
+                if (buf_idx >= buf_cap)
                 {
-                    C3M1_LOG("DNG raw err:%d\r\n", fres);
-                    return 0U;
+                    fres = f_write(fp, buf, buf_cap, &written);
+                    buf_idx = 0U;
+                    if (fres != FR_OK || written != buf_cap)
+                    {
+                        C3M1_LOG("DNG raw err:%d\r\n", fres);
+                        return 0U;
+                    }
+                    if ((HAL_GetTick() - *last_led_tick) >= 80U)
+                    {
+                        LED1_TOGGLE();
+                        *last_led_tick = HAL_GetTick();
+                    }
                 }
-                if ((HAL_GetTick() - *last_led_tick) >= 80U)
-                {
-                    LED1_TOGGLE();
-                    *last_led_tick = HAL_GetTick();
-                }
+            }
+        }
+
+        if (buf_idx > 0U)
+        {
+            fres = f_write(fp, buf, buf_idx, &written);
+            if (fres != FR_OK || written != buf_idx)
+            {
+                C3M1_LOG("DNG tail err:%d\r\n", fres);
+                return 0U;
             }
         }
     }
 
-    if (buf_idx > 0U)
+    /* 4. Optional non-destructive DNG 1.4 embedded look tail appendix (0 B for plain COLOR) */
+    if (!c3m1_dng_write_look_tail(look, buf, buf_cap, dng_sd_write_cb, fp))
     {
-        fres = f_write(fp, buf, buf_idx, &written);
-        if (fres != FR_OK || written != buf_idx)
-        {
-            C3M1_LOG("DNG tail err:%d\r\n", fres);
-            return 0U;
-        }
+        C3M1_LOG("DNG look tail err\r\n");
+        return 0U;
     }
     return 1U;
 }
@@ -6279,7 +6353,9 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
         }
     }
 
-    /* 1. Write 2,048-byte 16-bit Linear HDR DNG 1.4 header (with base exposure EXIF + OpcodeList3) */
+    /* 1. Write 2,048-byte 16-bit Linear HDR DNG 1.4 header (with base exposure EXIF + OpcodeList3 + Look) */
+    c3m1_dng_look_t hdr_look_storage;
+    const c3m1_dng_look_t *hdr_look = dng_fill_active_look(&hdr_look_storage);
     uint16_t hdr_iso = 100U;
     if (err == 0U)
     {
@@ -6287,7 +6363,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
         c3m1_dng_exif_t hdr_exif;
         camera_build_capture_exif(0UL, &hdr_exif);
         hdr_iso = hdr_exif.iso;
-        c3m1_dng_build_hdr_header(s_sd_io_buf, wl, bev_x100, g_wb_r_q8, g_wb_b_q8, &hdr_exif, lens);
+        c3m1_dng_build_hdr_header(s_sd_io_buf, wl, bev_x100, g_wb_r_q8, g_wb_b_q8, &hdr_exif, lens, hdr_look);
         if (f_write(&file, s_sd_io_buf, C3M1_DNG_HEADER_SIZE, &written) != FR_OK ||
             written != C3M1_DNG_HEADER_SIZE)
         {
@@ -6563,6 +6639,10 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                 {
                     err = 15U;
                 }
+            }
+            if (err == 0U && !c3m1_dng_write_look_tail(hdr_look, s_sd_io_buf, hdr_io_cap, dng_sd_write_cb, &file))
+            {
+                err = 15U;
             }
         }
     }

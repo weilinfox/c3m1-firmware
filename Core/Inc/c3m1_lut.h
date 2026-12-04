@@ -72,6 +72,21 @@ uint8_t     c3m1_lut_scan_dir(char out_files[][C3M1_LUT_NAME_MAX], uint8_t max_c
 /* Pure-integer 9x9x9 tetrahedral 3D LUT interpolation in sRGB8 space (strength: 0=100%, 1=75%, 2=50%, 3=25%). */
 void        c3m1_lut_apply_rgb8(uint8_t *r, uint8_t *g, uint8_t *b, uint8_t strength_idx);
 
+/* Pure-integer 9x9x9 tetrahedral 3D LUT evaluation against an arbitrary 2,187-byte RGB8 table (for DNG & 4X playback). */
+void        c3m1_lut_eval_table_rgb8(const uint8_t *lut2187, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t strength_idx);
+
+/* Return pointers to built-in Candy Flash table or currently loaded active 9x9x9 RAM table (NULL if none/mono). */
+const uint8_t *c3m1_lut_get_builtin_candy_table(void);
+const uint8_t *c3m1_lut_get_active_table(void);
+
+/*
+ * Borrow the idle 2,187-byte s_lut.lut buffer during Playback (0 B extra .bss) to hold an embedded DNG 3D LUT.
+ * Invalidates active shooting LUT state and sets the borrowed flag; caller restores shooting LUT on playback exit
+ * whenever c3m1_lut_pb_clear_borrowed() returns 1.
+ */
+uint8_t    *c3m1_lut_pb_borrow_buf(void);
+uint8_t     c3m1_lut_pb_clear_borrowed(void);
+
 /* Batched planar RGB8 9x9x9 tetrahedral 3D LUT (hoists strength branch & eliminates per-pixel call overhead). */
 void        c3m1_lut_apply_rgb8_planar(uint8_t *r, uint8_t *g, uint8_t *b, uint32_t count, uint8_t strength_idx);
 

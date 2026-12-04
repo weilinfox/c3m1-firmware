@@ -43,6 +43,32 @@ typedef struct
     int8_t  cy_off;         /*  -64..+64  -> optical center Y = (240 + cy_off) / 480 (0=0.5) */
 } c3m1_dng_lens_t;
 
+/* Non-destructive DNG 1.4 embedded camera look (ProfileToneCurve + ProfileLookTable + DNGPrivateData) */
+#define C3M1_DNG_LOOK_NONE       0U
+#define C3M1_DNG_LOOK_MONO       1U  /* Monochrome 1D (built-in B&W / B&W HC / B&W RED / Dedicated Mono .c3f) */
+#define C3M1_DNG_LOOK_COLOR3D    2U  /* Color 3D 9x9x9 LUT (built-in Candy / external Color 3D .c3f) */
+
+#define C3M1_DNG_PRIV_PREFIX     "CAYE C3M1"
+#define C3M1_DNG_PRIV_MAGIC      0x4C503343UL /* "C3PL" little-endian */
+#define C3M1_DNG_PRIV_VERSION    1U
+#define C3M1_DNG_PRIV_HDR_BYTES  20U          /* 10B prefix + 4B magic + 1B ver + 1B kind + 1B str + 1B flags + 2B rsv */
+#define C3M1_DNG_PRIV_MONO_BYTES (C3M1_DNG_PRIV_HDR_BYTES + 8U + 256U)  /* 284 B */
+#define C3M1_DNG_PRIV_LUT_BYTES  (C3M1_DNG_PRIV_HDR_BYTES + 2187U + 1U) /* 2208 B */
+
+typedef struct
+{
+    uint8_t        mode;             /* C3M1_DNG_LOOK_* */
+    uint8_t        strength_idx;     /* 0=100%, 1=75%, 2=50%, 3=25% */
+    uint16_t       mono_wr;          /* MONO: linear R weight (wr + wg + wb == 256) */
+    uint16_t       mono_wg;          /* MONO: linear G weight */
+    uint16_t       mono_wb;          /* MONO: linear B weight */
+    const uint8_t *mono_tone256;     /* MONO: 256-entry sRGB8 tone curve (already strength-blended) */
+    const uint8_t *color_lut2187;    /* COLOR3D: 2,187-byte 9x9x9 RGB8 3D LUT */
+    char           profile_name[28]; /* NUL-terminated DNG ProfileName (e.g. "C3M1 INK-BW", "C3M1 Candy") */
+} c3m1_dng_look_t;
+
+typedef uint8_t (*c3m1_dng_write_fn)(void *ctx, const uint8_t *data, uint32_t len);
+
 /**
  * @brief  Build complete 2,048-byte DNG 1.4 header (IFD0 160x120 RGB preview + SubIFD RAW + ExifIFD).
  * @param  out          Output buffer of at least C3M1_DNG_HEADER_SIZE (2048) bytes.
@@ -52,6 +78,7 @@ typedef struct
  * @param  wb_b_q8      Capture AWB Blue gain (Q8, 256 = 1.0) -> written as AsShotNeutral (0xC628).
  * @param  exif         Optional EXIF exposure parameters (ExposureTime, ISO, ExposureBiasValue).
  * @param  lens         Optional lens correction params -> written as DNG 1.4 OpcodeList3 (0xC74E).
+ * @param  look         Optional non-destructive embedded look -> IFD0 tags pointing to tail appendix.
  */
 void c3m1_dng_build_header(uint8_t *out,
                            const uint16_t inv_gamma_12[256],
@@ -59,7 +86,8 @@ void c3m1_dng_build_header(uint8_t *out,
                            uint16_t wb_r_q8,
                            uint16_t wb_b_q8,
                            const c3m1_dng_exif_t *exif,
-                           const c3m1_dng_lens_t *lens);
+                           const c3m1_dng_lens_t *lens,
+                           const c3m1_dng_look_t *look);
 
 /**
  * @brief  Build 2,048-byte DNG 1.4 header for merged 12/14/16-bit linear HDR RAW.
@@ -72,6 +100,18 @@ void c3m1_dng_build_hdr_header(uint8_t *out,
                                uint16_t wb_r_q8,
                                uint16_t wb_b_q8,
                                const c3m1_dng_exif_t *exif,
-                               const c3m1_dng_lens_t *lens);
+                               const c3m1_dng_lens_t *lens,
+                               const c3m1_dng_look_t *look);
+
+/**
+ * @brief  Stream the non-destructive DNG 1.4 embedded look tail appendix right after the RAW strip.
+ *         Writes 0 bytes and returns 1 when look is NULL or C3M1_DNG_LOOK_NONE.
+ *         Uses io_buf (must be >= 2560 B, e.g. s_sd_io_buf[4096]) with 0 B extra .bss and 0 soft-float.
+ */
+uint8_t c3m1_dng_write_look_tail(const c3m1_dng_look_t *look,
+                                 uint8_t *io_buf,
+                                 uint32_t io_cap,
+                                 c3m1_dng_write_fn write_cb,
+                                 void *write_ctx);
 
 #endif /* C3M1_DNG_H_ */
