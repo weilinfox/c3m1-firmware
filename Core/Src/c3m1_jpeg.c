@@ -3246,7 +3246,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
 {
     uint16_t bw_wr = 64U, bw_wg = 174U, bw_wb = 18U;
     const uint8_t *tone_lut = NULL;
-    if (ctx->color_mode != 0U)
+    if (ctx->color_mode >= 1U && ctx->color_mode <= 3U)
     {
         tone_lut = c3m1_color_bw_tone_lut(ctx->color_mode);
         c3m1_color_bw_weights(ctx->color_mode, &bw_wr, &bw_wg, &bw_wb);
@@ -4561,7 +4561,7 @@ uint8_t c3m1_jpeg_encode_bayer_vga(const c3m1_jpeg_ctx_t *ctx,
         return 0U;
     }
     c3m1_lut_vf3d_invalidate();
-    if (ctx->color_mode != 0U || (ctx->lut_enable && c3m1_lut_is_mono_dedic()))
+    if ((ctx->color_mode >= 1U && ctx->color_mode <= 3U) || (ctx->lut_enable && c3m1_lut_is_mono_dedic()))
     {
         return jpeg_encode_bayer_vga_gray(ctx, out_total_bytes);
     }

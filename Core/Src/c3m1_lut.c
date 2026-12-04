@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "c3m1_lut.h"
+#include "c3m1_lut_candy.h"
 #include "c3m1_jpeg.h"
 #include "fatfs.h"
 #if defined(C3M1_APP_BUILD)
@@ -127,6 +128,27 @@ void c3m1_lut_unload(void)
         s_lut.file[0]        = '\0';
         s_lut.gen++;
     }
+}
+
+void c3m1_lut_load_builtin_candy(void)
+{
+    if (s_lut.loaded && !s_lut.is_mono_dedic && s_lut.file[0] == '\0')
+    {
+        return; /* Already active as built-in Candy */
+    }
+    memcpy(s_lut.lut, s_builtin_candy_lut, C3M1_LUT_DATA_BYTES);
+    s_lut.loaded         = 1U;
+    s_lut.flags          = 0U;
+    s_lut.is_mono_dedic  = 0U;
+    s_lut.mono_cache_str = 0xFFU;
+    s_lut.mono_wr        = 64U;
+    s_lut.mono_wg        = 174U;
+    s_lut.mono_wb        = 18U;
+    s_lut.vf3d_valid     = 0U;
+    strncpy(s_lut.name, "CANDY", C3M1_LUT_NAME_MAX - 1U);
+    s_lut.name[C3M1_LUT_NAME_MAX - 1U] = '\0';
+    s_lut.file[0]        = '\0';
+    s_lut.gen++;
 }
 
 void c3m1_lut_vf3d_invalidate(void)

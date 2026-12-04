@@ -651,7 +651,11 @@ static uint8_t sd_try_mount(void)
                 g_cfg_save_due = 0U;
             }
         }
-        if (g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_file[0] != '\0')
+        if (g_cfg.color_mode == C3M1_COLOR_CANDY)
+        {
+            c3m1_lut_load_builtin_candy();
+        }
+        else if (g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_file[0] != '\0')
         {
             if (!c3m1_lut_load_file(g_cfg.lut_file))
             {
@@ -969,7 +973,15 @@ static void osd_rebuild_top_hud_buf(void)
     osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W,
                      mode_x, (uint16_t)(TOP_HUD_W - mode_x), mode_str, mode_col);
 
-    if (g_cfg.color_mode != C3M1_COLOR_COLOR)
+    if (g_cfg.color_mode == C3M1_COLOR_CANDY)
+    {
+        uint16_t cx = (uint16_t)(mode_x + (uint16_t)strlen(mode_str) * 6U + 4U);
+        if ((uint16_t)(cx + 18U) <= TOP_HUD_W)
+        {
+            osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W, cx, 18U, "CND", OSD_COL_CYAN);
+        }
+    }
+    else if (C3M1_COLOR_IS_BW(g_cfg.color_mode))
     {
         const char *bw_str = (g_cfg.color_mode == C3M1_COLOR_BW_RED) ? "BWR"
                            : ((g_cfg.color_mode == C3M1_COLOR_BW_HI) ? "BW+" : "BW");
@@ -1985,8 +1997,8 @@ static const uint16_t *s_vf_lut3d = NULL;
 
 static inline const uint16_t *vf_lut3d_get_active(void)
 {
-    if (g_cfg.color_mode == C3M1_COLOR_COLOR &&
-        g_cfg.lut_vf_mode == C3M1_LUT_VF_ON &&
+    if (((g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_vf_mode == C3M1_LUT_VF_ON) ||
+         g_cfg.color_mode == C3M1_COLOR_CANDY) &&
         c3m1_lut_is_active())
     {
         return c3m1_lut_vf3d_prepare(g_cfg.lut_strength);
@@ -2156,10 +2168,11 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
     int32_t       dy  = (int32_t)yp * 2L - s_vf_vig_cy;
     uint32_t      dy2 = (uint32_t)(dy * dy);
     const uint8_t cm  = g_cfg.color_mode;
-    const uint16_t *const lut3d = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+    const uint8_t is_bw = C3M1_COLOR_IS_BW(cm) ? 1U : 0U;
+    const uint16_t *const lut3d = (!is_bw) ? s_vf_lut3d : NULL;
 
 #if defined(__thumb2__)
-    if (__builtin_expect(cm == C3M1_COLOR_COLOR && lut3d == NULL, 1))
+    if (__builtin_expect(!is_bw && lut3d == NULL, 1))
     {
         raw_demosaic_320_to_ring_vig_color(r_row, dst, dy2);
         return;
@@ -2216,7 +2229,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
         return;
     }
 
-    if (cm != C3M1_COLOR_COLOR)
+    if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
         const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
@@ -2313,7 +2326,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
     int32_t               dy        = (int32_t)yp * 2L - s_vf_vig_cy;
     uint32_t              dy2       = (uint32_t)(dy * dy);
     const uint8_t         cm        = g_cfg.color_mode;
-    const uint16_t *const lut3d     = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+    const uint16_t *const lut3d     = (!C3M1_COLOR_IS_BW(cm)) ? s_vf_lut3d : NULL;
 
     if (lut3d != NULL)
     {
@@ -2359,7 +2372,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
         return;
     }
 
-    if (cm != C3M1_COLOR_COLOR)
+    if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
         const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
@@ -2457,7 +2470,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_ring(const uint8
     uint32_t             *dst32     = (uint32_t *)dst;
     uint32_t              n         = 160U;
     const uint8_t         cm        = g_cfg.color_mode;
-    const uint16_t *const lut3d     = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+    const uint16_t *const lut3d     = (!C3M1_COLOR_IS_BW(cm)) ? s_vf_lut3d : NULL;
 
     if (lut3d != NULL)
     {
@@ -2493,7 +2506,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_ring(const uint8
         return;
     }
 
-    if (cm != C3M1_COLOR_COLOR)
+    if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
         const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
@@ -2579,7 +2592,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_buf(const uint8_
     uint16_t             *g16       = (uint16_t *)g_dst;
     uint32_t              n         = 160U;
     const uint8_t         cm        = g_cfg.color_mode;
-    const uint16_t *const lut3d     = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+    const uint16_t *const lut3d     = (!C3M1_COLOR_IS_BW(cm)) ? s_vf_lut3d : NULL;
 
     if (lut3d != NULL)
     {
@@ -2617,7 +2630,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_buf(const uint8_
         return;
     }
 
-    if (cm != C3M1_COLOR_COLOR)
+    if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
         const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
@@ -2818,10 +2831,11 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
 {
     uint16_t      samp_bg[80];
     const uint8_t cm = g_cfg.color_mode;
-    const uint16_t *const lut3d = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+    const uint8_t is_bw = C3M1_COLOR_IS_BW(cm) ? 1U : 0U;
+    const uint16_t *const lut3d = (!is_bw) ? s_vf_lut3d : NULL;
 
 #if defined(__thumb2__)
-    if (is_le_ring && cm == C3M1_COLOR_COLOR && lut3d == NULL)
+    if (is_le_ring && !is_bw && lut3d == NULL)
     {
         raw_demosaic_320_sampled_ring_color(r_row, dst, samp_bg, vig_yp);
         vf_accumulate_row_stats(r_row, samp_bg, in_center_y, center_weight,
@@ -2838,7 +2852,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
     const uint32_t       *r32       = (const uint32_t *)r_row;
     uint32_t             *dst32     = (uint32_t *)dst;
     uint32_t             *g32       = (uint32_t *)g_dst;
-    const uint16_t *const bwlut     = (cm != C3M1_COLOR_COLOR) ? s_vf_bw_rgb565_le[cm - 1U] : NULL;
+    const uint16_t *const bwlut     = is_bw ? s_vf_bw_rgb565_le[cm - 1U] : NULL;
     const uint8_t         is_red    = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
     uint32_t              dy2       = 0UL;
     if (vig_yp >= 0)
@@ -2958,7 +2972,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_1x1_to_buf(
     uint32_t b0_6  = lut[(o_cur & 0xFFU) | 0x200U];
     uint32_t n     = 160U; /* 160 x 2 = 320 pixels */
     const uint8_t cm = g_cfg.color_mode;
-    const uint16_t *const lut3d = (cm == C3M1_COLOR_COLOR) ? s_vf_lut3d : NULL;
+    const uint16_t *const lut3d = (!C3M1_COLOR_IS_BW(cm)) ? s_vf_lut3d : NULL;
 
     if (lut3d != NULL)
     {
@@ -2985,7 +2999,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_1x1_to_buf(
         return;
     }
 
-    if (cm != C3M1_COLOR_COLOR)
+    if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
         const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
@@ -5349,7 +5363,8 @@ static uint8_t save_jpg_from_fifo(FIL *fp, const uint16_t bl4[4],
         .anti_alias    = g_cfg.anti_alias,
         .high_iso_nr   = g_cfg.high_iso_nr,
         .color_mode    = g_cfg.color_mode,
-        .lut_enable    = (g_cfg.color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active()) ? 1U : 0U,
+        .lut_enable    = ((g_cfg.color_mode == C3M1_COLOR_COLOR || g_cfg.color_mode == C3M1_COLOR_CANDY) &&
+                          c3m1_lut_is_active()) ? 1U : 0U,
         .lut_strength  = g_cfg.lut_strength,
         .exp_program   = (exif != NULL) ? exif->exp_program : 0U,
         .out_buf      = s_sd_io_buf,

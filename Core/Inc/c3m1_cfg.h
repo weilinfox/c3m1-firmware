@@ -39,12 +39,14 @@
 #define C3M1_EXP_M              3U  /* Manual: Manual Shutter (0..14) + Manual ISO (100..1600) */
 #define C3M1_EXP_MODE_COUNT     4U
 
-/* Color / Film mode enum */
+/* Color / Film mode enum (keep 0..3 stable for backward-compatible c3m1.cfg; menu order: COLOR->CANDY->B&W->...) */
 #define C3M1_COLOR_COLOR        0U  /* Default full color */
 #define C3M1_COLOR_BW           1U  /* Standard B&W (G-heavy linear mix + natural S-curve) */
 #define C3M1_COLOR_BW_HI        2U  /* High-contrast B&W (deep blacks + punchy midtones) */
 #define C3M1_COLOR_BW_RED       3U  /* Red-filter B&W (#25A dark sky + crisp contrast) */
-#define C3M1_COLOR_MODE_COUNT   4U
+#define C3M1_COLOR_CANDY        4U  /* Built-in Candy 9x9x9 3D LUT (Flash-resident, 0 B .bss) */
+#define C3M1_COLOR_MODE_COUNT   5U
+#define C3M1_COLOR_IS_BW(m)     ((m) >= C3M1_COLOR_BW && (m) <= C3M1_COLOR_BW_RED)
 
 /* Save format enum */
 #define C3M1_SAVE_DNG           0U

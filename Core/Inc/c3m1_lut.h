@@ -50,6 +50,7 @@ typedef struct __attribute__((packed))
 } c3m1_c3f_hdr_t;
 
 void        c3m1_lut_unload(void);
+void        c3m1_lut_load_builtin_candy(void);
 uint8_t     c3m1_lut_load_file(const char *filename);
 uint8_t     c3m1_lut_is_active(void);
 uint8_t     c3m1_lut_is_mono_dedic(void);

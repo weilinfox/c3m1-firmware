@@ -277,7 +277,7 @@ def verify_layout(table, natives):
     # 2. Item rows: label @ x=24 vs worst value right-aligned @ x=304
     item_max_val = {
         "STR_ITEM_EXP_MODE": ["M"],
-        "STR_ITEM_COLOR_MODE": ["STR_VAL_COLOR", "STR_VAL_BW", "STR_VAL_BW_HC", "STR_VAL_BW_RED"],
+        "STR_ITEM_COLOR_MODE": ["STR_VAL_COLOR", "STR_VAL_CANDY", "STR_VAL_BW", "STR_VAL_BW_HC", "STR_VAL_BW_RED"],
         "STR_ITEM_SD_LUT": ["STR_VAL_OFF", "STR_VAL_NONE", "WARM FILM 15CHR"],
         "STR_ITEM_LUT_STRENGTH": ["100%"],
         "STR_ITEM_DRIVE_MODE": ["STR_VAL_SINGLE", "STR_VAL_BURST", "STR_VAL_AEB_3F"],
@@ -334,7 +334,7 @@ def verify_layout(table, natives):
                 if v == "OFF_ARROW":
                     vs = table["STR_VAL_OFF"][l] + " >"
                 elif v == "COLOR_ARROW":
-                    vs = max((table[k][l] + " >" for k in ("STR_VAL_COLOR", "STR_VAL_BW", "STR_VAL_BW_HC", "STR_VAL_BW_RED")),
+                    vs = max((table[k][l] + " >" for k in ("STR_VAL_COLOR", "STR_VAL_CANDY", "STR_VAL_BW", "STR_VAL_BW_HC", "STR_VAL_BW_RED")),
                              key=lambda s: text_px(s, 16))
                 else:
                     vs = table[v][l] if v in table else v

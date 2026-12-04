@@ -253,6 +253,7 @@ static const char *dng_color_mode_desc(uint8_t color_mode, uint32_t *out_len)
     if (color_mode == 1U) { *out_len = 9UL;  return "C3M1 B&W"; }
     if (color_mode == 2U) { *out_len = 12UL; return "C3M1 B&W HI"; }
     if (color_mode == 3U) { *out_len = 13UL; return "C3M1 B&W RED"; }
+    if (color_mode == 4U) { *out_len = 11UL; return "C3M1 CANDY"; }
     *out_len = 0UL;
     return NULL;
 }
