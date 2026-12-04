@@ -2028,12 +2028,12 @@ static inline __attribute__((always_inline)) uint32_t vf_lut3d_vig_pack_rgb565(
     return vf_lut3d_pack_rgb565(lut3d, rv, gv, bv, d4);
 }
 
-/* bw_mix: 0=B&W (r+2g+b)/4, 1=B&W HC ink_bw (r+g)/2, 2=B&W RED (3r+g)/4 */
+/* bw_mix: 0=B&W (r+2g+b)/4, 1=B&W HC ink_bw (7r+9g)/16, 2=B&W RED (3r+g)/4 */
 static inline __attribute__((always_inline)) uint32_t vf_bw_pack_rgb565(
     const uint16_t *bwlut, uint8_t bw_mix, uint32_t r6, uint32_t g6, uint32_t b6)
 {
     uint32_t y6 = (bw_mix == 0U) ? ((r6 + (g6 << 1) + b6) >> 2)
-                : ((bw_mix == 1U) ? ((r6 + g6) >> 1)
+                : ((bw_mix == 1U) ? ((((r6 << 3) - r6) + ((g6 << 3) + g6)) >> 4)
                                   : (((r6 << 1) + r6 + g6) >> 2));
     return (uint32_t)bwlut[y6];
 }
@@ -2042,7 +2042,7 @@ static inline __attribute__((always_inline)) uint32_t vf_bw_vig_pack_rgb565(
     const uint16_t *bwlut, uint8_t bw_mix, uint32_t r6, uint32_t g6, uint32_t b6, int32_t g_q8)
 {
     uint32_t y6 = (bw_mix == 0U) ? ((r6 + (g6 << 1) + b6) >> 2)
-                : ((bw_mix == 1U) ? ((r6 + g6) >> 1)
+                : ((bw_mix == 1U) ? ((((r6 << 3) - r6) + ((g6 << 3) + g6)) >> 4)
                                   : (((r6 << 1) + r6 + g6) >> 2));
     uint32_t yv = C3M1_USAT_ASR((int32_t)(y6 * (uint32_t)g_q8 + 128UL), 6, 8);
     return (uint32_t)bwlut[yv];
@@ -5803,7 +5803,12 @@ static uint8_t hdr_save_frame_dng(const char *path, const uint16_t bl4[4],
     fexif.ev_num += brk_thirds;
     uint8_t ok   = save_dng_from_fifo(&file, bl4, &fexif, lens, last_led_tick);
     FRESULT cres = f_close(&file);
-    return (ok && cres == FR_OK) ? 1U : 0U;
+    if (!ok || cres != FR_OK)
+    {
+        (void)f_unlink(path);
+        return 0U;
+    }
+    return 1U;
 }
 
 static inline uint32_t hdr_lin_sub(uint8_t raw8, uint16_t bl12)
@@ -6651,6 +6656,10 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
     }
 
     if (out_open && f_close(&file) != FR_OK && err == 0U) err = 16U;
+    if (out_open && err != 0U)
+    {
+        (void)f_unlink(path_out);
+    }
     if (tf != NULL)
     {
         for (uint8_t f = 0U; f < 3U; f++)
@@ -6783,6 +6792,7 @@ static uint8_t aeb_save_frame(const char *stem, const uint16_t bl4[4],
         FRESULT cres = f_close(&file);
         if (!ok || cres != FR_OK)
         {
+            (void)f_unlink(path);
             return 0U;
         }
     }
@@ -6801,6 +6811,7 @@ static uint8_t aeb_save_frame(const char *stem, const uint16_t bl4[4],
         FRESULT cres = f_close(&file);
         if (!ok || cres != FR_OK)
         {
+            (void)f_unlink(path);
             return 0U;
         }
     }
@@ -10040,11 +10051,11 @@ static void __attribute__((noinline)) trng_qr_run_modal(c3m1_menu_ctx_t *ctx, ui
 }
 
 #if defined(C3M1_APP_BUILD)
-static void fw_upd_draw_msg_box(const char *title, const char *line1, const char *line2, uint16_t col)
+static void fw_upd_draw_msg_box_hdr(const char *hdr, const char *title, const char *line1, const char *line2, uint16_t col)
 {
     lcd_fill(0U, 0U, 319U, 23U, 0x0128U);
     g_back_color = 0x0128U;
-    lcd_show_string(10U, 4U, 200U, 16U, 16U, "FIRMWARE UPDATE", WHITE);
+    lcd_show_string(10U, 4U, 240U, 16U, 16U, (hdr != NULL) ? hdr : "FIRMWARE UPDATE", WHITE);
     lcd_fill(0U, 24U, 319U, 239U, BLACK);
     lcd_draw_rectangle(18U, 64U, 301U, 168U, col);
     lcd_draw_rectangle(19U, 65U, 300U, 167U, col);
@@ -10064,6 +10075,11 @@ static void fw_upd_draw_msg_box(const char *title, const char *line1, const char
         uint16_t w = (uint16_t)(strlen(line2) * 6U);
         lcd_show_string((uint16_t)((320U > w) ? ((320U - w) / 2U) : 24U), 134U, w, 12U, 12U, line2, GRAY);
     }
+}
+
+static void fw_upd_draw_msg_box(const char *title, const char *line1, const char *line2, uint16_t col)
+{
+    fw_upd_draw_msg_box_hdr("FIRMWARE UPDATE", title, line1, line2, col);
 }
 
 /* ======================== Optical Firmware / LUT Receiver (C3OPT v1) ======================== */
@@ -11541,6 +11557,7 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
                                 uint32_t rem_ms  = (1000UL - (base_ms % 1000UL)) % 1000UL;
                                 uint32_t wait_ms = (rem_ms < 500UL) ? (rem_ms + 1000UL) : rem_ms;
                                 uint32_t final_ep = ep + ((base_ms + wait_ms + 500UL) / 1000UL);
+                                if (final_ep > C3M1_CLOCK_EPOCH_MAX) final_ep = C3M1_CLOCK_EPOCH_MAX;
                                 c3m1_clock_from_epoch(final_ep, time_out);
 
                                 char ts[28];
@@ -11548,7 +11565,7 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
                                          (unsigned int)time_out->year, (unsigned int)time_out->month,
                                          (unsigned int)time_out->day,  (unsigned int)time_out->hour,
                                          (unsigned int)time_out->min,  (unsigned int)time_out->sec);
-                                fw_upd_draw_msg_box("TIME SYNC OK! (3/3)", ts, "CLOCK UPDATED", GREEN);
+                                fw_upd_draw_msg_box_hdr("OPTICAL TIME SYNC", "TIME SYNC OK! (3/3)", ts, "CLOCK UPDATED", GREEN);
                                 uint32_t done_ms = HAL_GetTick() - rx_tick;
                                 if (wait_ms > done_ms)
                                 {
@@ -11591,46 +11608,83 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
                     }
                     if ((st.flags & 7U) == C3OPT_TYPE_LUT)
                     {
-                        /* Derive clean 8.3 LUT filename from C3F1 header name field (offset 8..23) */
-                        char dst_path[32] = "0:LUTS/OPTICAL.c3f";
+                        /* Pre-validate C3F1 size, header, mono weight sum, and CRC-32 BEFORE unlinking any existing LUT */
+                        char    dst_path[32] = "0:LUTS/OPTICAL.c3f";
+                        uint8_t lut_valid    = 0U;
                         if (f_open(&file, OPT_RX_LUT_TMP_PATH, FA_READ) == FR_OK)
                         {
-                            uint8_t hdr[32];
+                            FSIZE_t  fsz         = f_size(&file);
+                            uint32_t expected_sz = (fsz == (FSIZE_t)C3M1_C3F_FILE_SIZE ||
+                                                    fsz == (FSIZE_t)C3M1_C3F_MONO_FILE_SIZE)
+                                                 ? (uint32_t)fsz : 0UL;
                             UINT br = 0U;
-                            if (f_read(&file, hdr, sizeof(hdr), &br) == FR_OK && br == sizeof(hdr) &&
-                                hdr[0] == 'C' && hdr[1] == '3' && hdr[2] == 'F' && hdr[3] == '1')
+                            if (expected_sz > 0UL && expected_sz <= sizeof(s_sd_io_buf) &&
+                                f_read(&file, s_sd_io_buf, expected_sz, &br) == FR_OK && br == expected_sz)
                             {
-                                char nm[9];
-                                uint8_t ni = 0U;
-                                for (uint8_t k = 0U; k < 16U && ni < 8U && hdr[8U + k] != 0U; k++)
+                                c3m1_c3f_hdr_t c3h;
+                                uint32_t       file_crc = 0UL;
+                                memcpy(&c3h, s_sd_io_buf, sizeof(c3h));
+                                memcpy(&file_crc, s_sd_io_buf + (expected_sz - 4UL), 4U);
+                                uint32_t calc_crc = C3M1_BL->crc32_update(0UL, s_sd_io_buf, expected_sz - 4UL);
+                                if (c3h.magic == C3M1_C3F_MAGIC && c3h.version == C3M1_C3F_VERSION &&
+                                    file_crc == calc_crc)
                                 {
-                                    char ch = (char)hdr[8U + k];
-                                    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-                                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+                                    if (expected_sz == C3M1_C3F_FILE_SIZE && c3h.grid_size == C3M1_LUT_GRID)
                                     {
-                                        nm[ni++] = ch;
+                                        lut_valid = 1U;
+                                    }
+                                    else if (expected_sz == C3M1_C3F_MONO_FILE_SIZE &&
+                                             c3h.grid_size == C3M1_LUT_MONO_GRID &&
+                                             (c3h.flags & C3M1_C3F_FLAG_MONO) != 0U &&
+                                             ((uint32_t)c3h.ext.mono.wr + (uint32_t)c3h.ext.mono.wg +
+                                              (uint32_t)c3h.ext.mono.wb) == 256UL)
+                                    {
+                                        lut_valid = 1U;
                                     }
                                 }
-                                if (ni > 0U)
+                                if (lut_valid)
                                 {
-                                    nm[ni] = '\0';
-                                    snprintf(dst_path, sizeof(dst_path), "0:LUTS/%s.c3f", nm);
+                                    char nm[9];
+                                    uint8_t ni = 0U;
+                                    for (uint8_t k = 0U; k < 16U && ni < 8U && c3h.name[k] != '\0'; k++)
+                                    {
+                                        char ch = c3h.name[k];
+                                        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                                            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+                                        {
+                                            nm[ni++] = ch;
+                                        }
+                                    }
+                                    if (ni > 0U)
+                                    {
+                                        nm[ni] = '\0';
+                                        snprintf(dst_path, sizeof(dst_path), "0:LUTS/%s.c3f", nm);
+                                    }
                                 }
                             }
                             f_close(&file);
                         }
-                        (void)f_unlink(dst_path);
-                        if (f_rename(OPT_RX_LUT_TMP_PATH, dst_path) == FR_OK)
+                        if (!lut_valid)
                         {
-                            fw_upd_draw_msg_box("OPTICAL RX OK!", "SAVED LUT TO:", dst_path, GREEN);
+                            (void)f_unlink(OPT_RX_LUT_TMP_PATH);
+                            fw_upd_draw_msg_box_hdr("OPTICAL RX", "INVALID C3F RX!", "CORRUPT OR BAD CRC32", "EXISTING LUTS PRESERVED", RED);
                             delay_ms(1600);
-                            result = 2U;
                         }
                         else
                         {
-                            (void)f_unlink(OPT_RX_LUT_TMP_PATH);
-                            fw_upd_draw_msg_box("SD SAVE ERROR!", "COULD NOT RENAME LUT", dst_path, RED);
-                            delay_ms(1600);
+                            (void)f_unlink(dst_path);
+                            if (f_rename(OPT_RX_LUT_TMP_PATH, dst_path) == FR_OK)
+                            {
+                                fw_upd_draw_msg_box_hdr("OPTICAL RX", "OPTICAL RX OK!", "SAVED LUT TO:", dst_path, GREEN);
+                                delay_ms(1600);
+                                result = 2U;
+                            }
+                            else
+                            {
+                                (void)f_unlink(OPT_RX_LUT_TMP_PATH);
+                                fw_upd_draw_msg_box_hdr("OPTICAL RX", "SD SAVE ERROR!", "COULD NOT RENAME LUT", dst_path, RED);
+                                delay_ms(1600);
+                            }
                         }
                     }
                     else

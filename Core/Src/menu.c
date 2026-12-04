@@ -1627,7 +1627,8 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                 {
                     if (!ctx->sd_ready || lut_cache.count == 0U)
                     {
-                        if (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active())
+                        if (ctx->cfg->color_mode != C3M1_COLOR_CANDY &&
+                            (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active()))
                         {
                             ctx->cfg->lut_file[0] = '\0';
                             c3m1_lut_unload();
@@ -1635,7 +1636,8 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         }
                         break;
                     }
-                    uint8_t had_lut = (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active()) ? 1U : 0U;
+                    uint8_t had_lut = (ctx->cfg->color_mode == C3M1_COLOR_COLOR &&
+                                       (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active())) ? 1U : 0U;
                     int16_t cur_idx = -1;
                     if (ctx->cfg->color_mode == C3M1_COLOR_COLOR && c3m1_lut_is_active())
                     {
@@ -1666,7 +1668,14 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     if (!loaded_ok)
                     {
                         ctx->cfg->lut_file[0] = '\0';
-                        c3m1_lut_unload();
+                        if (ctx->cfg->color_mode == C3M1_COLOR_CANDY)
+                        {
+                            c3m1_lut_load_builtin_candy();
+                        }
+                        else
+                        {
+                            c3m1_lut_unload();
+                        }
                         if (cur_idx == -1)
                         {
                             if (had_lut)
@@ -2035,6 +2044,14 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     {
                         ctx->run_swd_link_fn(ctx, had_sd, &last_act_tick);
                         if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
+                        /* Refresh active SD LUT in SRAM in case PC LINK (SWD or Optical RX) overwrote it */
+                        if (ctx->sd_ready && ctx->cfg->color_mode == C3M1_COLOR_COLOR && ctx->cfg->lut_file[0] != '\0')
+                        {
+                            if (!c3m1_lut_load_file(ctx->cfg->lut_file))
+                            {
+                                c3m1_lut_unload();
+                            }
+                        }
                         last_dial = key_read_shutter_dial();
                         menu_draw_page(ctx, &lut_cache, cur_page, sel, scroll_top);
                         menu_draw_idle_footer(ctx);

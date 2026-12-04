@@ -1052,10 +1052,10 @@ static void dng_parse_ifd(const uint8_t *hdr, uint32_t hdr_len, uint32_t ifd_off
                 if (!is_subifd && type == 2U && count >= 8U && tiff_range_ok(val, count, hdr_len))
                 {
                     const char *s = (const char *)&hdr[val];
-                    if (count >= 12U && memcmp(s, "C3M1 B&W RED", 12U) == 0)      info->color_mode = 3U;
-                    else if (count >= 11U && memcmp(s, "C3M1 B&W HI", 11U) == 0)  info->color_mode = 2U;
-                    else if (count >= 10U && memcmp(s, "C3M1 CANDY", 10U) == 0)   info->color_mode = 4U;
-                    else if (memcmp(s, "C3M1 B&W", 8U) == 0)                      info->color_mode = 1U;
+                    if (count >= 12U && memcmp(s, "C3M1 B&W RED", 12U) == 0)                                     info->color_mode = 3U;
+                    else if (count >= 11U && (memcmp(s, "C3M1 B&W HI", 11U) == 0 || memcmp(s, "C3M1 B&W HC", 11U) == 0)) info->color_mode = 2U;
+                    else if (count >= 10U && memcmp(s, "C3M1 CANDY", 10U) == 0)                                  info->color_mode = 4U;
+                    else if (memcmp(s, "C3M1 B&W", 8U) == 0)                                                     info->color_mode = 1U;
                 }
                 break;
             case 0x0111U: strip_off = tiff_read_val_u32(hdr, hdr_len, type, val); break;

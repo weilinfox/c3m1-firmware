@@ -878,6 +878,13 @@ static uint32_t dng_tone_invert_q8(const uint8_t tone_y[33], uint8_t y_target)
     }
     if (y_target >= tone_y[32])
     {
+        for (uint8_t k = 0U; k < 32U; k++)
+        {
+            if (tone_y[k] >= tone_y[32])
+            {
+                return ((uint32_t)k * 8UL) << 8;
+            }
+        }
         return 255UL << 8;
     }
     for (uint8_t k = 0U; k < 32U; k++)

@@ -1,7 +1,7 @@
 /**
  * @file        c3m1_lut.h
- * @brief       SD-card external 3D LUT (.c3f) loader and zero-float tetrahedral interpolator.
- *              Loads 9x9x9 RGB8 3D LUTs strictly from 0:/LUTS/ (.c3f files, 0 bytes built-in Flash LUTs).
+ * @brief       SD-card external 3D/Mono LUT (.c3f) loader and zero-float tetrahedral interpolator.
+ *              Loads 9x9x9 RGB8 / Dedicated Mono 1D LUTs from 0:/LUTS/ plus built-in Flash Candy LUT.
  */
 
 #ifndef C3M1_LUT_H_
