@@ -1959,14 +1959,14 @@ static const uint16_t s_vf_bw_rgb565_le[3][64] = {
         0xEF5DU, 0xF79EU, 0xF79EU, 0xF79EU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU,
     },
     {
-        0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0841U,
-        0x0841U, 0x0841U, 0x1082U, 0x1082U, 0x1082U, 0x18C3U, 0x18C3U, 0x2104U,
-        0x2104U, 0x2945U, 0x2945U, 0x3186U, 0x39C7U, 0x39C7U, 0x4208U, 0x4A49U,
-        0x528AU, 0x528AU, 0x5ACBU, 0x630CU, 0x6B4DU, 0x738EU, 0x738EU, 0x7BCFU,
-        0x8410U, 0x8C51U, 0x9492U, 0x9CD3U, 0xA514U, 0xA514U, 0xAD55U, 0xB596U,
-        0xBDD7U, 0xBDD7U, 0xC618U, 0xCE59U, 0xCE59U, 0xD69AU, 0xD69AU, 0xDEDBU,
-        0xE71CU, 0xE71CU, 0xE71CU, 0xEF5DU, 0xEF5DU, 0xF79EU, 0xF79EU, 0xF79EU,
-        0xF79EU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU,
+        0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U,
+        0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0841U, 0x0841U, 0x0841U, 0x1082U,
+        0x1082U, 0x1082U, 0x18C3U, 0x18C3U, 0x2104U, 0x2104U, 0x2945U, 0x3186U,
+        0x39C7U, 0x39C7U, 0x4208U, 0x4A49U, 0x528AU, 0x5ACBU, 0x630CU, 0x6B4DU,
+        0x738EU, 0x8410U, 0x8C51U, 0x9492U, 0x9CD3U, 0xA514U, 0xAD55U, 0xB596U,
+        0xBDD7U, 0xC618U, 0xCE59U, 0xCE59U, 0xD69AU, 0xDEDBU, 0xDEDBU, 0xE71CU,
+        0xE71CU, 0xEF5DU, 0xEF5DU, 0xF79EU, 0xF79EU, 0xFFDFU, 0xFFDFU, 0xFFDFU,
+        0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU, 0xFFDFU,
     },
     {
         0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0841U, 0x0841U, 0x0841U, 0x1082U,
@@ -2028,19 +2028,22 @@ static inline __attribute__((always_inline)) uint32_t vf_lut3d_vig_pack_rgb565(
     return vf_lut3d_pack_rgb565(lut3d, rv, gv, bv, d4);
 }
 
+/* bw_mix: 0=B&W (r+2g+b)/4, 1=B&W HC ink_bw (r+g)/2, 2=B&W RED (3r+g)/4 */
 static inline __attribute__((always_inline)) uint32_t vf_bw_pack_rgb565(
-    const uint16_t *bwlut, uint8_t is_red, uint32_t r6, uint32_t g6, uint32_t b6)
+    const uint16_t *bwlut, uint8_t bw_mix, uint32_t r6, uint32_t g6, uint32_t b6)
 {
-    uint32_t y6 = is_red ? (((r6 << 1) + r6 + g6) >> 2)
-                         : ((r6 + (g6 << 1) + b6) >> 2);
+    uint32_t y6 = (bw_mix == 0U) ? ((r6 + (g6 << 1) + b6) >> 2)
+                : ((bw_mix == 1U) ? ((r6 + g6) >> 1)
+                                  : (((r6 << 1) + r6 + g6) >> 2));
     return (uint32_t)bwlut[y6];
 }
 
 static inline __attribute__((always_inline)) uint32_t vf_bw_vig_pack_rgb565(
-    const uint16_t *bwlut, uint8_t is_red, uint32_t r6, uint32_t g6, uint32_t b6, int32_t g_q8)
+    const uint16_t *bwlut, uint8_t bw_mix, uint32_t r6, uint32_t g6, uint32_t b6, int32_t g_q8)
 {
-    uint32_t y6 = is_red ? (((r6 << 1) + r6 + g6) >> 2)
-                         : ((r6 + (g6 << 1) + b6) >> 2);
+    uint32_t y6 = (bw_mix == 0U) ? ((r6 + (g6 << 1) + b6) >> 2)
+                : ((bw_mix == 1U) ? ((r6 + g6) >> 1)
+                                  : (((r6 << 1) + r6 + g6) >> 2));
     uint32_t yv = C3M1_USAT_ASR((int32_t)(y6 * (uint32_t)g_q8 + 128UL), 6, 8);
     return (uint32_t)bwlut[yv];
 }
@@ -2232,7 +2235,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_ring_v
     if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
-        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
+        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 2U : ((cm == C3M1_COLOR_BW_HI) ? 1U : 0U);
         for (uint32_t bx = 0U; bx < 20U; bx++)
         {
             uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
@@ -2375,7 +2378,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_to_buf_vi
     if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
-        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
+        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 2U : ((cm == C3M1_COLOR_BW_HI) ? 1U : 0U);
         for (uint32_t bx = 0U; bx < 20U; bx++)
         {
             uint32_t idx  = (((uint32_t)s_vf_vig_dx2[bx] + dy2) * s_vf_vig_idx_mul) >> 16;
@@ -2509,7 +2512,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_ring(const uint8
     if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
-        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
+        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 2U : ((cm == C3M1_COLOR_BW_HI) ? 1U : 0U);
         do
         {
             uint32_t r01 = *r16++;
@@ -2633,7 +2636,7 @@ static void __attribute__((optimize("O3"))) raw_demosaic_320_to_buf(const uint8_
     if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
-        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
+        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 2U : ((cm == C3M1_COLOR_BW_HI) ? 1U : 0U);
         do
         {
             uint32_t r01 = *r16++;
@@ -2853,7 +2856,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_320_sampled(
     uint32_t             *dst32     = (uint32_t *)dst;
     uint32_t             *g32       = (uint32_t *)g_dst;
     const uint16_t *const bwlut     = is_bw ? s_vf_bw_rgb565_le[cm - 1U] : NULL;
-    const uint8_t         is_red    = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
+    const uint8_t         is_red    = (cm == C3M1_COLOR_BW_RED) ? 2U : ((cm == C3M1_COLOR_BW_HI) ? 1U : 0U);
     uint32_t              dy2       = 0UL;
     if (vig_yp >= 0)
     {
@@ -3002,7 +3005,7 @@ static void __attribute__((optimize("O3"), noinline)) raw_demosaic_1x1_to_buf(
     if (C3M1_COLOR_IS_BW(cm))
     {
         const uint16_t *const bwlut  = s_vf_bw_rgb565_le[cm - 1U];
-        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 1U : 0U;
+        const uint8_t         is_red = (cm == C3M1_COLOR_BW_RED) ? 2U : ((cm == C3M1_COLOR_BW_HI) ? 1U : 0U);
         do
         {
             uint32_t r0_6 = lut[e_cur >> 8];

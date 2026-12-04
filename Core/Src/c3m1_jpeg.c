@@ -1379,24 +1379,24 @@ static const uint8_t s_bw_tone_std[256] = {
     244U, 245U, 245U, 246U, 247U, 248U, 248U, 249U, 250U, 251U, 251U, 252U, 253U, 254U, 254U, 255U,
 };
 
-/* High-Contrast B&W (Ricoh GR Hi-BW / Moriyama style, ~1.69x midtone punch, deep blacks, smooth shoulder) */
+/* High-Contrast B&W (ink_bw: deep black crush 0..41->0, ~2.19x midtone punch, crisp white snap 220..255->255) */
 static const uint8_t s_bw_tone_hi[256] = {
       0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,
-      0U,   0U,   0U,   0U,   0U,   0U,   1U,   1U,   2U,   2U,   3U,   3U,   4U,   4U,   5U,   6U,
-      6U,   7U,   8U,   8U,   9U,  10U,  10U,  11U,  12U,  13U,  13U,  14U,  15U,  16U,  16U,  17U,
-     18U,  19U,  20U,  21U,  21U,  22U,  23U,  24U,  25U,  26U,  27U,  28U,  29U,  30U,  31U,  32U,
-     33U,  34U,  35U,  36U,  38U,  39U,  40U,  41U,  42U,  43U,  45U,  46U,  47U,  48U,  50U,  51U,
-     52U,  54U,  55U,  56U,  58U,  59U,  60U,  62U,  63U,  64U,  66U,  67U,  69U,  70U,  72U,  73U,
-     75U,  76U,  78U,  79U,  81U,  82U,  84U,  86U,  87U,  89U,  90U,  92U,  94U,  95U,  97U,  99U,
-    100U, 102U, 104U, 105U, 107U, 109U, 110U, 112U, 114U, 115U, 117U, 119U, 120U, 122U, 124U, 125U,
-    127U, 129U, 130U, 132U, 134U, 135U, 137U, 139U, 140U, 142U, 144U, 145U, 147U, 149U, 150U, 152U,
-    154U, 155U, 157U, 158U, 160U, 162U, 163U, 165U, 166U, 168U, 169U, 171U, 172U, 174U, 175U, 177U,
-    178U, 180U, 181U, 182U, 184U, 185U, 187U, 188U, 189U, 191U, 192U, 193U, 195U, 196U, 197U, 198U,
-    200U, 201U, 202U, 203U, 204U, 205U, 207U, 208U, 209U, 210U, 211U, 212U, 213U, 214U, 215U, 216U,
-    217U, 218U, 219U, 220U, 221U, 222U, 223U, 224U, 225U, 225U, 226U, 227U, 228U, 229U, 229U, 230U,
-    231U, 232U, 233U, 233U, 234U, 235U, 235U, 236U, 237U, 237U, 238U, 239U, 239U, 240U, 240U, 241U,
-    242U, 242U, 243U, 243U, 244U, 244U, 245U, 245U, 246U, 246U, 247U, 247U, 248U, 248U, 249U, 249U,
-    250U, 250U, 250U, 251U, 251U, 252U, 252U, 252U, 253U, 253U, 253U, 254U, 254U, 254U, 255U, 255U,
+      0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,
+      0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   0U,   1U,   1U,   2U,   2U,   3U,   3U,
+      4U,   5U,   5U,   6U,   6U,   7U,   8U,   8U,   9U,  10U,  10U,  11U,  12U,  13U,  13U,  14U,
+     15U,  16U,  17U,  18U,  18U,  19U,  20U,  21U,  22U,  23U,  24U,  25U,  26U,  27U,  28U,  29U,
+     31U,  32U,  33U,  34U,  35U,  37U,  38U,  39U,  40U,  42U,  43U,  45U,  46U,  47U,  49U,  50U,
+     52U,  54U,  55U,  57U,  58U,  60U,  62U,  64U,  65U,  67U,  69U,  71U,  73U,  75U,  76U,  78U,
+     80U,  82U,  84U,  86U,  88U,  90U,  93U,  95U,  97U,  99U, 101U, 103U, 105U, 108U, 110U, 112U,
+    114U, 117U, 119U, 121U, 123U, 126U, 128U, 130U, 132U, 135U, 137U, 139U, 142U, 144U, 146U, 148U,
+    150U, 153U, 155U, 157U, 159U, 161U, 164U, 166U, 168U, 170U, 172U, 174U, 176U, 178U, 180U, 182U,
+    184U, 186U, 188U, 190U, 191U, 193U, 195U, 197U, 199U, 200U, 202U, 204U, 205U, 207U, 208U, 210U,
+    211U, 213U, 214U, 216U, 217U, 218U, 220U, 221U, 222U, 224U, 225U, 226U, 227U, 229U, 230U, 231U,
+    232U, 233U, 234U, 235U, 236U, 237U, 238U, 239U, 240U, 241U, 242U, 243U, 243U, 244U, 245U, 246U,
+    247U, 247U, 248U, 249U, 250U, 250U, 251U, 252U, 252U, 253U, 254U, 254U, 255U, 255U, 255U, 255U,
+    255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U,
+    255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U, 255U,
 };
 
 /* Red-Filter B&W (#25A Tri-X style, ~1.31x midtone contrast) */
@@ -1436,9 +1436,16 @@ void c3m1_color_bw_weights(uint8_t color_mode, uint16_t *out_wr, uint16_t *out_w
         if (out_wg != NULL) *out_wg = 80U;
         if (out_wb != NULL) *out_wb = 8U;
     }
+    else if (color_mode == 2U)
+    {
+        /* High-Contrast B&W (ink_bw): 0.44 R + 0.54 G + 0.02 B (deepens blue skies, brightens skin/warm tones) */
+        if (out_wr != NULL) *out_wr = 112U;
+        if (out_wg != NULL) *out_wg = 138U;
+        if (out_wb != NULL) *out_wb = 6U;
+    }
     else
     {
-        /* Standard & Hi-BW: 0.25 R + 0.68 G + 0.07 B (G-heavy for max SNR & low tungsten B noise) */
+        /* Standard B&W: 0.25 R + 0.68 G + 0.07 B (G-heavy for max SNR & low tungsten B noise) */
         if (out_wr != NULL) *out_wr = 64U;
         if (out_wg != NULL) *out_wg = 174U;
         if (out_wb != NULL) *out_wb = 18U;
