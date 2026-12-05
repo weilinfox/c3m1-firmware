@@ -108,6 +108,10 @@ static uint16_t g_auto_aec             = 240U; /* ~1/140s initial auto shutter @
 static uint16_t g_auto_gain_q4         = 16U;  /* 16 = 1.0x (ISO 100) .. 256 = 16.0x (ISO 1600) */
 static uint16_t g_wb_r_q8              = 290U; /* 1.13x OV7725 5500K daylight R gain */
 static uint16_t g_wb_b_q8              = 444U; /* 1.73x OV7725 5500K daylight B gain */
+static uint32_t s_awb_n_sum_r          = 0UL;  /* Neutral-corridor AWB sums (reset each VF frame) */
+static uint32_t s_awb_n_sum_g          = 0UL;
+static uint32_t s_awb_n_sum_b          = 0UL;
+static uint32_t s_awb_n_cnt            = 0UL;
 static uint16_t g_last_wb_kelvin       = 0U;   /* Cached OSD WB Kelvin (100K steps) */
 static uint16_t g_lut_last_r_q8        = 0U;
 static uint16_t g_lut_last_b_q8        = 0U;
@@ -1453,24 +1457,34 @@ static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint
                                       uint32_t hi_cnt, const uint16_t lin_bins[16],
                                       uint32_t lin_total)
 {
-    /* 1. Unbiased signed Gray-World AWB (only in AUTO WB mode once exposure & AE gain settle;
-     *    wb_sum_* hold raw unsaturated 12-bit sums so zero-mean high-ISO read noise cancels
-     *    with no per-pixel lower-gate selection bias or zero-clamp rectification bias). */
+    /* 1. Planckian neutral-corridor AWB with unbiased full-frame Gray-World fallback
+     *    (rejects blue sky, green tables/foliage, and saturated reds at ISO <= 800; falls back
+     *    to unbiased full-frame sums in high-ISO/low-light so zero-mean read noise cancels). */
     if (g_cfg.wb_mode == C3M1_WB_AUTO && g_exposure_dirty_frames == 0U && g_ae_settle_frames == 0U && wb_cnt >= 128UL)
     {
         uint16_t bl4[4];
         c3m1_black_level_grbg12(g_lut_last_gain_x, bl4);
-        uint32_t bl_r  = bl4[1];
-        uint32_t bl_g  = is_zoom_4x ? (((uint32_t)bl4[0] + (uint32_t)bl4[3] + 1UL) >> 1) : (uint32_t)bl4[3];
-        uint32_t bl_b  = bl4[2];
-        int32_t  net_r = (int32_t)wb_sum_r - (int32_t)(wb_cnt * bl_r);
-        int32_t  net_g = (int32_t)wb_sum_g - (int32_t)(wb_cnt * bl_g);
-        int32_t  net_b = (int32_t)wb_sum_b - (int32_t)(wb_cnt * bl_b);
+        uint32_t bl_r = bl4[1];
+        uint32_t bl_g = is_zoom_4x ? (((uint32_t)bl4[0] + (uint32_t)bl4[3] + 1UL) >> 1) : (uint32_t)bl4[3];
+        uint32_t bl_b = bl4[2];
+
+        uint32_t use_sum_r = wb_sum_r, use_sum_g = wb_sum_g, use_sum_b = wb_sum_b, use_cnt = wb_cnt;
+        if (g_lut_last_gain_x <= 8U && s_awb_n_cnt >= 120UL)
+        {
+            use_sum_r = s_awb_n_sum_r;
+            use_sum_g = s_awb_n_sum_g;
+            use_sum_b = s_awb_n_sum_b;
+            use_cnt   = s_awb_n_cnt;
+        }
+
+        int32_t net_r = (int32_t)use_sum_r - (int32_t)(use_cnt * bl_r);
+        int32_t net_g = (int32_t)use_sum_g - (int32_t)(use_cnt * bl_g);
+        int32_t net_b = (int32_t)use_sum_b - (int32_t)(use_cnt * bl_b);
         if (net_r > 0L && net_g > 0L && net_b > 0L)
         {
-            uint32_t avg_r = (uint32_t)net_r / wb_cnt;
-            uint32_t avg_g = (uint32_t)net_g / wb_cnt;
-            uint32_t avg_b = (uint32_t)net_b / wb_cnt;
+            uint32_t avg_r = (uint32_t)net_r / use_cnt;
+            uint32_t avg_g = (uint32_t)net_g / use_cnt;
+            uint32_t avg_b = (uint32_t)net_b / use_cnt;
             if (avg_r >= 48UL && avg_g >= 48UL && avg_b >= 32UL)
             {
                 uint32_t tr, tb;
@@ -1507,8 +1521,38 @@ static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint
                 if (tb < 180UL)  tb = 180UL;
                 if (tb > 1152UL) tb = 1152UL; /* Up to 4.5x blue gain for warm ~2500-2800K indoor lighting */
 
-                g_wb_r_q8 = (uint16_t)((3UL * g_wb_r_q8 + tr + 2UL) >> 2);
-                g_wb_b_q8 = (uint16_t)((3UL * g_wb_b_q8 + tb + 2UL) >> 2);
+                /* Bright outdoor daylight ceiling guard (AEC <= 25, ISO 100-125): softly compress
+                 * sky-dominated high-CCT (> 6500K, ratio > 198) while preserving green-magenta balance */
+                if (aec_fast <= 25U && g_lut_last_gain_x <= 1U)
+                {
+                    uint32_t ratio = (tr * 256UL + (tb >> 1)) / tb;
+                    if (ratio > 198UL)
+                    {
+                        uint32_t target_r = 198UL + ((ratio - 198UL) >> 2);
+                        uint32_t num      = ratio + target_r;
+                        uint32_t den      = ratio << 1;
+                        tr = (tr * num + (den >> 1)) / den;
+                        tb = (tb * den + (num >> 1)) / num;
+                        if (tr < 150UL)  tr = 150UL;
+                        if (tb > 1152UL) tb = 1152UL;
+                    }
+                }
+
+                /* Adaptive IIR: 50% fast slew on large scene/AE jumps, 25% smooth lock when settled */
+                int32_t er = (int32_t)tr - (int32_t)g_wb_r_q8;
+                int32_t eb = (int32_t)tb - (int32_t)g_wb_b_q8;
+                if (er < 0) er = -er;
+                if (eb < 0) eb = -eb;
+                if (er >= 24L || eb >= 32L)
+                {
+                    g_wb_r_q8 = (uint16_t)(((uint32_t)g_wb_r_q8 + tr + 1UL) >> 1);
+                    g_wb_b_q8 = (uint16_t)(((uint32_t)g_wb_b_q8 + tb + 1UL) >> 1);
+                }
+                else
+                {
+                    g_wb_r_q8 = (uint16_t)((3UL * g_wb_r_q8 + tr + 2UL) >> 2);
+                    g_wb_b_q8 = (uint16_t)((3UL * g_wb_b_q8 + tb + 2UL) >> 2);
+                }
 
                 int32_t dr = (int32_t)g_wb_r_q8 - (int32_t)g_lut_last_r_q8;
                 int32_t db = (int32_t)g_wb_b_q8 - (int32_t)g_lut_last_b_q8;
@@ -2805,6 +2849,7 @@ static void __attribute__((optimize("O3"), noinline)) vf_accumulate_row_stats(
     const uint8_t  cw_row = (center_weight && in_center_y) ? 1U : 0U;
 
     uint32_t sr = 0UL, sg = 0UL, sb = 0UL, wc = 0UL, ag = 0UL, ac = 0UL, hc = 0UL;
+    uint32_t nr = 0UL, ng = 0UL, nb = 0UL, nc = 0UL;
 
     for (uint32_t q = 0U; q < 80U; q++)
     {
@@ -2833,17 +2878,35 @@ static void __attribute__((optimize("O3"), noinline)) vf_accumulate_row_stats(
             sg += g12;
             sb += b12;
             wc++;
+            if (gl >= 32U)
+            {
+                uint32_t rb_sum = (uint32_t)rl + (uint32_t)bl;
+                if (((uint32_t)bl << 4) <= ((uint32_t)rl * 17UL) &&
+                    (rb_sum << 3) >= ((uint32_t)gl * 9UL) &&
+                    (rb_sum << 3) <= ((uint32_t)gl * 15UL) &&
+                    ((uint32_t)rl << 1) <= ((uint32_t)gl * 3UL))
+                {
+                    nr += r12;
+                    ng += g12;
+                    nb += b12;
+                    nc++;
+                }
+            }
         }
     }
 
-    *wb_sum_r  += sr;
-    *wb_sum_g  += sg;
-    *wb_sum_b  += sb;
-    *wb_cnt    += wc;
-    *ae_sum_g  += ag;
-    *ae_cnt    += ac;
-    *hi_cnt    += hc;
-    *lin_total += 80UL;
+    *wb_sum_r     += sr;
+    *wb_sum_g     += sg;
+    *wb_sum_b     += sb;
+    *wb_cnt       += wc;
+    s_awb_n_sum_r += nr;
+    s_awb_n_sum_g += ng;
+    s_awb_n_sum_b += nb;
+    s_awb_n_cnt   += nc;
+    *ae_sum_g     += ag;
+    *ae_cnt       += ac;
+    *hi_cnt       += hc;
+    *lin_total    += 80UL;
 }
 
 #if defined(__thumb2__)
@@ -4745,6 +4808,20 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
                     ctx->wb_sum_g += g12;
                     ctx->wb_sum_b += b12;
                     ctx->wb_cnt++;
+                    if (gl >= 32U)
+                    {
+                        uint32_t rb_sum = (uint32_t)rl + (uint32_t)bl;
+                        if (((uint32_t)bl << 4) <= ((uint32_t)rl * 17UL) &&
+                            (rb_sum << 3) >= ((uint32_t)gl * 9UL) &&
+                            (rb_sum << 3) <= ((uint32_t)gl * 15UL) &&
+                            ((uint32_t)rl << 1) <= ((uint32_t)gl * 3UL))
+                        {
+                            s_awb_n_sum_r += r12;
+                            s_awb_n_sum_g += g12;
+                            s_awb_n_sum_b += b12;
+                            s_awb_n_cnt++;
+                        }
+                    }
                 }
             }
         }
@@ -4839,6 +4916,10 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
     uint32_t t_paint_start = HAL_GetTick();
     vf_frame_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
+    s_awb_n_sum_r = 0UL;
+    s_awb_n_sum_g = 0UL;
+    s_awb_n_sum_b = 0UL;
+    s_awb_n_cnt   = 0UL;
     ctx.keep_wind_box = (g_cfg.film_lever && !g_shutter_cocked) ? 1U : 0U;
     ctx.hist_en       = g_cfg.hist_en;
     ctx.grid_en       = g_cfg.grid_en;
