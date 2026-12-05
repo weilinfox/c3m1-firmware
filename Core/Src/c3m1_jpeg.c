@@ -1096,7 +1096,8 @@ void c3m1_ccm_from_wb_iso(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t iso, c3m1
     /*
      * SpyderCheckr 24 + Sony A7R5 dual-illuminant OV7725 linear-light CCM -> sRGB (Q8, row sums == 256):
      *   - Tungsten 3200 K (ratio <= 88):  R[319,  34, -97], G[-90, 398, -52], B[-22, -116, 394]
-     *   - Daylight 5600 K (ratio >= 170): R[328,   0, -72], G[-75, 405, -74], B[ -8, -114, 378]
+     *   - Daylight 5600 K (ratio >= 170): R[328,   0, -72], G[-54, 384, -74], B[-18, -110, 384]
+     *     (relaxed R->G crosstalk -75->-54 and B row -8/-114->-18/-110 removes ~3-4 deg pink pull on skin & reds)
      *   - High-ISO gentle off-diagonal damping (ISO <= 400: 100%, ISO 800: 91%, ISO 1600: 73%,
      *     ISO 3200: 58%) trims shadow chroma noise without shifting neutral WB (row sums stay == 256).
      */
@@ -1120,10 +1121,10 @@ void c3m1_ccm_from_wb_iso(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_t iso, c3m1
 
     int16_t m1 = ccm_lerp_i16(  34L,    0L, t_q8);
     int16_t m2 = ccm_lerp_i16( -97L,  -72L, t_q8);
-    int16_t m3 = ccm_lerp_i16( -90L,  -75L, t_q8);
+    int16_t m3 = ccm_lerp_i16( -90L,  -54L, t_q8);
     int16_t m5 = ccm_lerp_i16( -52L,  -74L, t_q8);
-    int16_t m6 = ccm_lerp_i16( -22L,   -8L, t_q8);
-    int16_t m7 = ccm_lerp_i16(-116L, -114L, t_q8);
+    int16_t m6 = ccm_lerp_i16( -22L,  -18L, t_q8);
+    int16_t m7 = ccm_lerp_i16(-116L, -110L, t_q8);
 
     if (iso > 400U)
     {
