@@ -6,6 +6,28 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.6] - 2026-12-05
+
+详细发布说明见 [docs/releases/v0.2.6_cn.md](./docs/releases/v0.2.6_cn.md)。
+
+### Added
+- **三套内置彩色 3D LUT 模式（`CANDY` / `CANDY 2` / `CLEAR`）与随仓 LUT（`Core/Inc/c3m1_lut_candy.h`、`Core/Inc/c3m1_cfg.h`、`Core/Src/c3m1_lut.c`、`Core/Src/menu.c`、`Core/Src/main.c`、`Core/Src/c3m1_dng.c`、`Core/Src/playback.c`、`Core/Src/c3m1_i18n.c`、`Core/Inc/c3m1_cjk_font.h`、`luts/{candy,candy_2,clear_s}.{c3f,cube}`、`scripts/gen_{candy,clear_s}_lut.py`）**：
+  - 将内置 **`CANDY`（糖果色 / `キャンディ`，角标 `CND`，`"C3M1 Candy"`）** 升级为肤色保护新版（`luts/candy_2.c3f`，显著改善人像肤色偏洋红与冷暖撕裂），并将经典原版粉调糖果色（`luts/candy.c3f`）保留为内置 **`CANDY 2`（糖果色 2 / `キャンディ 2`，角标 `CND2`，`"C3M1 Candy 2"`）**；
+  - 新增内置 **`CLEAR`（清透 / `クリア`，角标 `CLR`，`"C3M1 Clear"`，`luts/clear_s.c3f`）** 空气感清透 3D LUT，并重生成四语 CJK 点阵字库（`16px=445` 字形，四语 `0 overlaps`）；
+  - 统一三内置 3D LUT 调度（`C3M1_COLOR_IS_BUILTIN_LUT`、`c3m1_lut_load_builtin_for_mode`、`c3m1_lut_get_builtin_table`），无 SD 卡亦可全链路贯通 `16×32×16` 实时取景、直出 JPEG、DNG 1.4 无损内嵌滤镜与 `4X` 回看（菜单顺序 `COLOR → CANDY → CANDY 2 → CLEAR → B&W → B&W HC → B&W RED`，`c3m1.cfg` `0..6` 向下兼容，`TOP_HUD_W` 扩宽至 `124 px`）。
+
+### Improved
+- **普朗克中性走廊 AWB 与日光 CCM 优化（`Core/Src/main.c`、`Core/Src/c3m1_jpeg.c`）**：
+  - 引入纯整数普朗克中性走廊像素筛选（`awb_pixel_is_neutral`，同时过滤蓝天、绿桌/绿叶、品红偏色及高饱和黄/橙/红色块并保留 `2500K–9000K` 真实中性灰）、`[6.25%, 12.5%]` 区间 Q4 平滑过渡至全画面无偏均值（消除临界抖动并统一 1X/4X 比例）、晴天强光蓝天色温上限软压缩（`AEC <= 25`、`ISO 100–125`）及自适应 50%/25% 快速跟踪 IIR；
+  - 微调日光 `5600K` JPEG CCM（`G[-54, 384, -74]`、`B[-18, -110, 384]`，三行和严格为 `256`），消除肤色与正红轻微偏粉，不影响钨丝灯 CCM 与黑白管线。
+- **取景 3D LUT + 暗角热循环优化（`Core/Src/main.c`）**：
+  - 优化同时开启 3D LUT 与径向暗角补偿时的 `1X` 取景解马赛克热循环，提升取景帧率。
+
+### Fixed
+- **斜边峰值对焦锯齿修复与 `v0.2.5` 审计问题收尾（`Core/Src/main.c`、`Core/Src/menu.c`、`Core/Src/c3m1_dng.c`、`Core/Src/playback.c`、`scripts/gen_cjk_font.py`）**：
+  - 通过垂直 1D NMS 与次行斜边对齐消除 `1X` / `4X` 实时取景峰值对焦在斜边上的 `1×2` 竖砖锯齿，平坦区域零额外开销；
+  - 修复 `v0.2.5` 审计项：`CANDY` 与 `SD LUT` 状态互斥保护、无线光传 `.c3f` 严格头/CRC 校验、HDR/AEB 写盘失败清理残缺文件，并将 `gen_cjk_font.py` 四语行宽防重叠校验扩展至全部 7 种色彩风格。
+
 ## [v0.2.5] - 2026-12-04
 
 详细发布说明见 [docs/releases/v0.2.5_cn.md](./docs/releases/v0.2.5_cn.md)。

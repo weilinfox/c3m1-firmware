@@ -6,6 +6,28 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.6] - 2026-12-05
+
+See [docs/releases/v0.2.6.md](./docs/releases/v0.2.6.md) for detailed release notes.
+
+### Added
+- **Three Built-In Color 3D LUT Modes (`CANDY` / `CANDY 2` / `CLEAR`) & Bundled LUTs (`Core/Inc/c3m1_lut_candy.h`, `Core/Inc/c3m1_cfg.h`, `Core/Src/c3m1_lut.c`, `Core/Src/menu.c`, `Core/Src/main.c`, `Core/Src/c3m1_dng.c`, `Core/Src/playback.c`, `Core/Src/c3m1_i18n.c`, `Core/Inc/c3m1_cjk_font.h`, `luts/{candy,candy_2,clear_s}.{c3f,cube}`, `scripts/gen_{candy,clear_s}_lut.py`)**:
+  - Upgraded built-in **`CANDY`** (`糖果色` / `キャンディ`, `CND`, `C3M1 Candy`) to skin-protected v2 (`luts/candy_2.c3f`, preserving healthy skin hue and softening neutral split-tone) while keeping classic original v1 (`luts/candy.c3f`) built in as **`CANDY 2`** (`糖果色 2` / `キャンディ 2`, `CND2`, `C3M1 Candy 2`);
+  - Added built-in **`CLEAR`** (`清透` / `クリア`, `CLR`, `C3M1 Clear`, `luts/clear_s.c3f`) airy translucent `Clear-S` 3D LUT with regenerated 4-language CJK bitmap font (`16px=445` glyphs, `0 overlaps`);
+  - Unified built-in 3D LUT dispatch (`C3M1_COLOR_IS_BUILTIN_LUT`, `c3m1_lut_load_builtin_for_mode`, `c3m1_lut_get_builtin_table`) across live `16×32×16` viewfinder, SOOC JPEG, DNG 1.4 embedded looks, `4X` playback, and SD-less operation (`COLOR → CANDY → CANDY 2 → CLEAR → B&W → B&W HC → B&W RED`, `c3m1.cfg` `0..6` backward-compatible, `TOP_HUD_W` widened to `124 px`).
+
+### Improved
+- **Planckian Neutral-Corridor AWB & Daylight CCM Refinement (`Core/Src/main.c`, `Core/Src/c3m1_jpeg.c`)**:
+  - Added pure-integer Planckian neutral-corridor pixel filtering (`awb_pixel_is_neutral`, rejecting blue sky, green foliage/desks, magenta casts, and saturated yellow/orange/red with a `B/G >= 2/9` blue floor while keeping `2500K–9000K` grays), smooth `[6.25%, 12.5%]` Q4 blending into unbiased full-frame Gray-World (eliminating threshold hunting and normalizing 1X/4X sampling), bright outdoor daylight sky-CCT compression (`AEC <= 25`, `ISO 100–125`), and adaptive 50%/25% IIR tracking;
+  - Refined Daylight `5600K` JPEG CCM (`G[-54, 384, -74]`, `B[-18, -110, 384]`, row sums strictly `256`) to reduce subtle pink pull on skin tones and true reds without affecting Tungsten CCM or B&W paths.
+- **Viewfinder 3D LUT Vignette Hot-Loop Optimization (`Core/Src/main.c`)**:
+  - Optimized the `1X` viewfinder demosaic hot loop when both 3D LUT and radial vignetting are active, recovering live-view framerate.
+
+### Fixed
+- **Diagonal Focus Peaking Sawtooth & Post-v0.2.5 Audit Fixes (`Core/Src/main.c`, `Core/Src/menu.c`, `Core/Src/c3m1_dng.c`, `Core/Src/playback.c`, `scripts/gen_cjk_font.py`)**:
+  - Eliminated `1×2` vertical brick sawtooth on diagonal edges in `1X` and `4X` live-view focus peaking via vertical NMS and sub-row diagonal alignment with zero FPS cost on flat regions;
+  - Fixed `v0.2.5` audit items: `CANDY` vs `SD LUT` state guard, strict optical `.c3f` header/CRC validation, unlinking partial HDR/AEB files on write failure, and expanded `gen_cjk_font.py` layout assertions to all 7 color styles.
+
 ## [v0.2.5] - 2026-12-04
 
 See [docs/releases/v0.2.5.md](./docs/releases/v0.2.5.md) for detailed release notes.
