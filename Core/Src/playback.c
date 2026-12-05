@@ -135,7 +135,7 @@ typedef struct
     uint8_t  has_fnum;
     uint8_t  has_iso;
     uint8_t  has_ev;
-    uint8_t  color_mode;    /* 0:COLOR, 1:B&W, 2:B&W HI, 3:B&W RED, 4:CANDY (from IFD0 0x010E) */
+    uint8_t  color_mode;    /* 0:COLOR, 1..3:B&W*, 4:CANDY, 5:CANDY 2, 6:CLEAR (from IFD0 0x010E) */
     uint8_t  priv_kind;     /* 0:none, 1:C3M1_DNG_LOOK_MONO, 2:C3M1_DNG_LOOK_COLOR3D (from IFD0 0xC634) */
     uint8_t  priv_str;      /* Embedded LUT strength_idx (0..3) */
     uint16_t mono_wr;       /* Embedded Mono linear R weight (wr+wg+wb == 256) */

@@ -50,9 +50,6 @@ typedef struct __attribute__((packed))
 } c3m1_c3f_hdr_t;
 
 void        c3m1_lut_unload(void);
-void        c3m1_lut_load_builtin_candy(void);
-void        c3m1_lut_load_builtin_candy2(void);
-void        c3m1_lut_load_builtin_clear(void);
 void        c3m1_lut_load_builtin_for_mode(uint8_t color_mode);
 uint8_t     c3m1_lut_load_file(const char *filename);
 uint8_t     c3m1_lut_is_active(void);
@@ -79,9 +76,6 @@ void        c3m1_lut_apply_rgb8(uint8_t *r, uint8_t *g, uint8_t *b, uint8_t stre
 void        c3m1_lut_eval_table_rgb8(const uint8_t *lut2187, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t strength_idx);
 
 /* Return pointers to built-in Flash tables or currently loaded active 9x9x9 RAM table (NULL if none/mono). */
-const uint8_t *c3m1_lut_get_builtin_candy_table(void);
-const uint8_t *c3m1_lut_get_builtin_candy2_table(void);
-const uint8_t *c3m1_lut_get_builtin_clear_table(void);
 const uint8_t *c3m1_lut_get_builtin_table(uint8_t color_mode);
 const uint8_t *c3m1_lut_get_active_table(void);
 

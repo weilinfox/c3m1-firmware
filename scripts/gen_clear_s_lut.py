@@ -6,7 +6,7 @@ Standard-base sRGB) tuned for C3M1's sRGB SOOC pipeline, exporting both a standa
 
 Usage:
   python3 scripts/gen_clear_s_lut.py
-  python3 scripts/gen_clear_s_lut.py --out-dir luts --preview img1.jpg img2.jpg --preview-out compare.png
+  python3 scripts/gen_clear_s_lut.py --out-dir luts --size 33
 """
 import argparse
 import math

@@ -169,7 +169,7 @@ typedef struct
     uint8_t  lens_profile;      /* Lens profile preset index (0=UNKNOWN def, 1=C3M1 6mm F1.6, 2=C3M1 4mm F2.1) */
     uint8_t  high_iso_nr;       /* 0:OFF, 1:ON (def, ISO-adaptive JPEG + DNG playback NR) */
     uint8_t  anti_alias;        /* 0:OFF, 1:ON (def, unified 1X VF U1 + DNG 4x4 thumb + JPEG 5x5) */
-    uint8_t  color_mode;        /* 0:COLOR (def), 1:B&W, 2:B&W HI, 3:B&W RED */
+    uint8_t  color_mode;        /* 0:COLOR (def), 1:B&W, 2:B&W HI, 3:B&W RED, 4:CANDY, 5:CANDY 2, 6:CLEAR */
     int8_t   lens_cx_off;       /* -64..+64 (VGA px, def 0) -> optical center X = 320 + cx_off */
     int8_t   lens_cy_off;       /* -64..+64 (VGA px, def 0) -> optical center Y = 240 + cy_off */
     uint8_t  shutter_dial;      /* 0:MARKED (def, follow silkscreen), 1:RELATIVE (+/-1 command dial) */

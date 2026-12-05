@@ -156,26 +156,11 @@ static void lut_load_builtin_table(const uint8_t *tbl, const char *name)
     s_lut.gen++;
 }
 
-void c3m1_lut_load_builtin_candy(void)
-{
-    lut_load_builtin_table(s_builtin_candy_lut, "CANDY");
-}
-
-void c3m1_lut_load_builtin_candy2(void)
-{
-    lut_load_builtin_table(s_builtin_candy2_lut, "CANDY 2");
-}
-
-void c3m1_lut_load_builtin_clear(void)
-{
-    lut_load_builtin_table(s_builtin_clear_lut, "CLEAR");
-}
-
 void c3m1_lut_load_builtin_for_mode(uint8_t color_mode)
 {
-    if (color_mode == C3M1_COLOR_CANDY)       c3m1_lut_load_builtin_candy();
-    else if (color_mode == C3M1_COLOR_CANDY2) c3m1_lut_load_builtin_candy2();
-    else if (color_mode == C3M1_COLOR_CLEAR)  c3m1_lut_load_builtin_clear();
+    if (color_mode == C3M1_COLOR_CANDY)       lut_load_builtin_table(s_builtin_candy_lut, "CANDY");
+    else if (color_mode == C3M1_COLOR_CANDY2) lut_load_builtin_table(s_builtin_candy2_lut, "CANDY 2");
+    else if (color_mode == C3M1_COLOR_CLEAR)  lut_load_builtin_table(s_builtin_clear_lut, "CLEAR");
 }
 
 void c3m1_lut_vf3d_invalidate(void)
@@ -293,21 +278,6 @@ uint8_t c3m1_lut_is_active(void)
 uint8_t c3m1_lut_is_mono_dedic(void)
 {
     return (s_lut.loaded && s_lut.is_mono_dedic) ? 1U : 0U;
-}
-
-const uint8_t *c3m1_lut_get_builtin_candy_table(void)
-{
-    return s_builtin_candy_lut;
-}
-
-const uint8_t *c3m1_lut_get_builtin_candy2_table(void)
-{
-    return s_builtin_candy2_lut;
-}
-
-const uint8_t *c3m1_lut_get_builtin_clear_table(void)
-{
-    return s_builtin_clear_lut;
 }
 
 const uint8_t *c3m1_lut_get_builtin_table(uint8_t color_mode)

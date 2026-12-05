@@ -32,8 +32,8 @@ typedef struct
     int8_t          lens_cy_off;    /* -64..+64 -> optical center Y = 240 + cy_off (0=centered) */
     uint8_t         anti_alias;     /* 1: Malvar-He-Cutler 5x5 demosaic (unwarped), 0: 3x3 bilinear */
     uint8_t         high_iso_nr;    /* 1: ISO-adaptive 3-stage NR (ISO > 200), 0: OFF */
-    uint8_t         color_mode;     /* 0:COLOR (4:2:2), 1:B&W, 2:B&W HI, 3:B&W RED (Grayscale Nf=1) */
-    uint8_t         lut_enable;     /* 1: apply active SD 3D LUT in COLOR mode, 0: OFF */
+    uint8_t         color_mode;     /* 0:COLOR, 1..3:B&W (Grayscale Nf=1), 4:CANDY, 5:CANDY 2, 6:CLEAR (4:2:2 + 3D LUT) */
+    uint8_t         lut_enable;     /* 1: apply active built-in/SD 3D LUT, 0: OFF */
     uint8_t         lut_strength;   /* 0:100%, 1:75%, 2:50%, 3:25% */
     uint8_t         exp_program;    /* EXIF ExposureProgram (0x8822): 1=M, 2=P, 3=A, 4=S (0=omit) */
     uint8_t        *out_buf;        /* Caller-owned I/O buffer (e.g. 4096 B) */

@@ -744,7 +744,7 @@ static uint8_t  s_osd_bar_buf[12][160];
 #define TOP_HUD_X0          4U
 #define TOP_HUD_Y0          4U      /* Pair-aligned even..odd (4..15 = 12px font height) */
 #define TOP_HUD_Y1          15U
-#define TOP_HUD_W           124U    /* Up to 20 chars x 6px = 120px (P/A/S/M + >99999 + H16x30/DNG+JPG + CND2) */
+#define TOP_HUD_W           124U    /* Up to 20 chars x 6px = 120px (P/A/S/M + >99999 + H16x30/D+J + CND2) */
 static uint8_t  s_top_hud_buf[12][TOP_HUD_W / 2U];
 
 enum
@@ -1454,15 +1454,28 @@ static void raw_apply_preview_exposure(uint8_t mark_dirty)
     }
 }
 
+static inline uint8_t awb_pixel_is_neutral(uint16_t rl, uint16_t gl, uint16_t bl)
+{
+    if (gl < 32U) return 0U;
+    uint32_t rb_sum = (uint32_t)rl + (uint32_t)bl;
+    return (((uint32_t)bl * 9UL) >= ((uint32_t)gl << 1) &&   /* B/G >= 2/9: reject sat yellow/orange/red, keep >=2500K */
+            ((uint32_t)bl << 4) <= ((uint32_t)rl * 17UL) &&  /* B/R <= 17/16: reject blue sky/cyan */
+            (rb_sum << 3) >= ((uint32_t)gl * 9UL) &&         /* (R+B)/G >= 9/8: reject green foliage/desks */
+            (rb_sum << 3) <= ((uint32_t)gl * 15UL) &&        /* (R+B)/G <= 15/8: reject magenta/purple */
+            ((uint32_t)rl << 1) <= ((uint32_t)gl * 3UL))     /* R/G <= 3/2: reject saturated red */
+           ? 1U : 0U;
+}
+
 static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint32_t wb_sum_b,
                                       uint32_t wb_cnt, uint8_t is_zoom_4x,
                                       uint32_t ae_sum_g, uint32_t ae_cnt,
                                       uint32_t hi_cnt, const uint16_t lin_bins[16],
                                       uint32_t lin_total)
 {
-    /* 1. Planckian neutral-corridor AWB with unbiased full-frame Gray-World fallback
-     *    (rejects blue sky, green tables/foliage, and saturated reds at ISO <= 800; falls back
-     *    to unbiased full-frame sums in high-ISO/low-light so zero-mean read noise cancels). */
+    /* 1. Planckian neutral-corridor AWB with smooth full-frame Gray-World blend
+     *    (rejects blue sky, green tables/foliage, and saturated yellow/orange/red at ISO <= 800;
+     *    smoothly blends into unbiased full-frame sums across [6.25%, 12.5%] neutral coverage
+     *    and falls back to full-frame in high-ISO/low-light so zero-mean read noise cancels). */
     if (g_cfg.wb_mode == C3M1_WB_AUTO && g_exposure_dirty_frames == 0U && g_ae_settle_frames == 0U && wb_cnt >= 128UL)
     {
         uint16_t bl4[4];
@@ -1471,108 +1484,127 @@ static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint
         uint32_t bl_g = is_zoom_4x ? (((uint32_t)bl4[0] + (uint32_t)bl4[3] + 1UL) >> 1) : (uint32_t)bl4[3];
         uint32_t bl_b = bl4[2];
 
-        uint32_t use_sum_r = wb_sum_r, use_sum_g = wb_sum_g, use_sum_b = wb_sum_b, use_cnt = wb_cnt;
-        if (g_lut_last_gain_x <= 8U && s_awb_n_cnt >= 120UL)
-        {
-            use_sum_r = s_awb_n_sum_r;
-            use_sum_g = s_awb_n_sum_g;
-            use_sum_b = s_awb_n_sum_b;
-            use_cnt   = s_awb_n_cnt;
-        }
+        int32_t  f_r   = (int32_t)wb_sum_r - (int32_t)(wb_cnt * bl_r);
+        int32_t  f_g   = (int32_t)wb_sum_g - (int32_t)(wb_cnt * bl_g);
+        int32_t  f_b   = (int32_t)wb_sum_b - (int32_t)(wb_cnt * bl_b);
+        uint32_t fr_q4 = (f_r > 0L) ? (((uint32_t)f_r << 4) / wb_cnt) : 0UL;
+        uint32_t fg_q4 = (f_g > 0L) ? (((uint32_t)f_g << 4) / wb_cnt) : 0UL;
+        uint32_t fb_q4 = (f_b > 0L) ? (((uint32_t)f_b << 4) / wb_cnt) : 0UL;
 
-        int32_t net_r = (int32_t)use_sum_r - (int32_t)(use_cnt * bl_r);
-        int32_t net_g = (int32_t)use_sum_g - (int32_t)(use_cnt * bl_g);
-        int32_t net_b = (int32_t)use_sum_b - (int32_t)(use_cnt * bl_b);
-        if (net_r > 0L && net_g > 0L && net_b > 0L)
+        uint32_t r_q4 = fr_q4, g_q4 = fg_q4, b_q4 = fb_q4;
+        uint32_t min_n  = wb_cnt >> 4; /* 6.25% neutral coverage (75 in 1X, 150 in 4X) */
+        uint32_t full_n = wb_cnt >> 3; /* 12.5% neutral coverage (150 in 1X, 300 in 4X) */
+        if (g_lut_last_gain_x <= 8U && s_awb_n_cnt > min_n)
         {
-            uint32_t avg_r = (uint32_t)net_r / use_cnt;
-            uint32_t avg_g = (uint32_t)net_g / use_cnt;
-            uint32_t avg_b = (uint32_t)net_b / use_cnt;
-            if (avg_r >= 48UL && avg_g >= 48UL && avg_b >= 32UL)
+            int32_t n_r = (int32_t)s_awb_n_sum_r - (int32_t)(s_awb_n_cnt * bl_r);
+            int32_t n_g = (int32_t)s_awb_n_sum_g - (int32_t)(s_awb_n_cnt * bl_g);
+            int32_t n_b = (int32_t)s_awb_n_sum_b - (int32_t)(s_awb_n_cnt * bl_b);
+            if (n_r > 0L && n_g > 0L && n_b > 0L)
             {
-                uint32_t tr, tb;
-                uint16_t aec_fast = ov7725_get_active_aec_fast();
-                uint8_t  used_unstep = 0U;
-                if (aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC)
+                uint32_t nr_q4 = ((uint32_t)n_r << 4) / s_awb_n_cnt;
+                uint32_t ng_q4 = ((uint32_t)n_g << 4) / s_awb_n_cnt;
+                uint32_t nb_q4 = ((uint32_t)n_b << 4) / s_awb_n_cnt;
+                if (s_awb_n_cnt >= full_n)
                 {
-                    uint16_t gain_q4 = ov7725_get_active_gain_q4();
-                    uint32_t cr = c3m1_ov7725_unstep_12((uint16_t)((avg_r > 4064UL) ? 4064UL : avg_r),
-                                                        aec_fast, gain_q4, C3M1_OV7725_QMID_R);
-                    uint32_t cg = c3m1_ov7725_unstep_12((uint16_t)((avg_g > 4064UL) ? 4064UL : avg_g),
-                                                        aec_fast, gain_q4, C3M1_OV7725_QMID_G);
-                    uint32_t cb = c3m1_ov7725_unstep_12((uint16_t)((avg_b > 4064UL) ? 4064UL : avg_b),
-                                                        aec_fast, gain_q4, C3M1_OV7725_QMID_B);
-                    if ((cr != avg_r || cg != avg_g || cb != avg_b) &&
-                        cr >= 24UL && cg >= 24UL && cb >= 16UL)
-                    {
-                        tr = (cg * 256UL + (cr >> 1)) / cr;
-                        tb = (cg * 256UL + (cb >> 1)) / cb;
-                        used_unstep = 1U;
-                    }
-                }
-                if (!used_unstep)
-                {
-                    /* Shift >> 3 keeps (sg_s * 256) <= 2.41e9 < UINT32_MAX with pure 32-bit UDIV */
-                    uint32_t sr_s = (uint32_t)net_r >> 3;
-                    uint32_t sg_s = (uint32_t)net_g >> 3;
-                    uint32_t sb_s = (uint32_t)net_b >> 3;
-                    tr = (sg_s * 256UL + (sr_s >> 1)) / sr_s;
-                    tb = (sg_s * 256UL + (sb_s >> 1)) / sb_s;
-                }
-                if (tr < 150UL)  tr = 150UL;
-                if (tr > 560UL)  tr = 560UL;
-                if (tb < 180UL)  tb = 180UL;
-                if (tb > 1152UL) tb = 1152UL; /* Up to 4.5x blue gain for warm ~2500-2800K indoor lighting */
-
-                /* Bright outdoor daylight ceiling guard (AEC <= 25, ISO 100-125): softly compress
-                 * sky-dominated high-CCT (> 6500K, ratio > 198) while preserving green-magenta balance */
-                if (aec_fast <= 25U && g_lut_last_gain_x <= 1U)
-                {
-                    uint32_t ratio = (tr * 256UL + (tb >> 1)) / tb;
-                    if (ratio > 198UL)
-                    {
-                        uint32_t target_r = 198UL + ((ratio - 198UL) >> 2);
-                        uint32_t num      = ratio + target_r;
-                        uint32_t den      = ratio << 1;
-                        tr = (tr * num + (den >> 1)) / den;
-                        tb = (tb * den + (num >> 1)) / num;
-                        if (tr < 150UL)  tr = 150UL;
-                        if (tb > 1152UL) tb = 1152UL;
-                    }
-                }
-
-                /* Adaptive IIR: 50% fast slew on large scene/AE jumps, 25% smooth lock when settled */
-                int32_t er = (int32_t)tr - (int32_t)g_wb_r_q8;
-                int32_t eb = (int32_t)tb - (int32_t)g_wb_b_q8;
-                if (er < 0) er = -er;
-                if (eb < 0) eb = -eb;
-                if (er >= 24L || eb >= 32L)
-                {
-                    g_wb_r_q8 = (uint16_t)(((uint32_t)g_wb_r_q8 + tr + 1UL) >> 1);
-                    g_wb_b_q8 = (uint16_t)(((uint32_t)g_wb_b_q8 + tb + 1UL) >> 1);
+                    r_q4 = nr_q4;
+                    g_q4 = ng_q4;
+                    b_q4 = nb_q4;
                 }
                 else
                 {
-                    g_wb_r_q8 = (uint16_t)((3UL * g_wb_r_q8 + tr + 2UL) >> 2);
-                    g_wb_b_q8 = (uint16_t)((3UL * g_wb_b_q8 + tb + 2UL) >> 2);
+                    uint32_t w  = ((s_awb_n_cnt - min_n) << 8) / (full_n - min_n);
+                    uint32_t iw = 256UL - w;
+                    r_q4 = (nr_q4 * w + fr_q4 * iw + 128UL) >> 8;
+                    g_q4 = (ng_q4 * w + fg_q4 * iw + 128UL) >> 8;
+                    b_q4 = (nb_q4 * w + fb_q4 * iw + 128UL) >> 8;
                 }
+            }
+        }
 
-                int32_t dr = (int32_t)g_wb_r_q8 - (int32_t)g_lut_last_r_q8;
-                int32_t db = (int32_t)g_wb_b_q8 - (int32_t)g_lut_last_b_q8;
-                if (dr < 0) dr = -dr;
-                if (db < 0) db = -db;
-                if (dr >= 4 || db >= 4 || g_preview_boost_q8 != g_lut_last_boost_q8)
+        uint32_t avg_r = r_q4 >> 4;
+        uint32_t avg_g = g_q4 >> 4;
+        uint32_t avg_b = b_q4 >> 4;
+        if (avg_r >= 48UL && avg_g >= 48UL && avg_b >= 32UL)
+        {
+            uint32_t tr, tb;
+            uint16_t aec_fast = ov7725_get_active_aec_fast();
+            uint8_t  used_unstep = 0U;
+            if (aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC)
+            {
+                uint16_t gain_q4 = ov7725_get_active_gain_q4();
+                uint32_t cr = c3m1_ov7725_unstep_12((uint16_t)((avg_r > 4064UL) ? 4064UL : avg_r),
+                                                    aec_fast, gain_q4, C3M1_OV7725_QMID_R);
+                uint32_t cg = c3m1_ov7725_unstep_12((uint16_t)((avg_g > 4064UL) ? 4064UL : avg_g),
+                                                    aec_fast, gain_q4, C3M1_OV7725_QMID_G);
+                uint32_t cb = c3m1_ov7725_unstep_12((uint16_t)((avg_b > 4064UL) ? 4064UL : avg_b),
+                                                    aec_fast, gain_q4, C3M1_OV7725_QMID_B);
+                if ((cr != avg_r || cg != avg_g || cb != avg_b) &&
+                    cr >= 24UL && cg >= 24UL && cb >= 16UL)
                 {
-                    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8,
-                                             g_lut_last_gain_x, g_lut_last_aec, g_lut_last_gain_q4);
+                    tr = (cg * 256UL + (cr >> 1)) / cr;
+                    tb = (cg * 256UL + (cb >> 1)) / cb;
+                    used_unstep = 1U;
                 }
+            }
+            if (!used_unstep)
+            {
+                /* g_q4 <= 65520 -> g_q4 * 256 <= 1.68e7 << UINT32_MAX with pure 32-bit UDIV */
+                tr = (g_q4 * 256UL + (r_q4 >> 1)) / r_q4;
+                tb = (g_q4 * 256UL + (b_q4 >> 1)) / b_q4;
+            }
+            if (tr < 150UL)  tr = 150UL;
+            if (tr > 560UL)  tr = 560UL;
+            if (tb < 180UL)  tb = 180UL;
+            if (tb > 1152UL) tb = 1152UL; /* Up to 4.5x blue gain for warm ~2500-2800K indoor lighting */
 
-                uint16_t cur_k = c3m1_wb_gains_to_kelvin(g_wb_r_q8, g_wb_b_q8);
-                if (cur_k != g_last_wb_kelvin)
+            /* Bright outdoor daylight ceiling guard (AEC <= 25, ISO 100-125): softly compress
+             * sky-dominated high-CCT (> 6500K, ratio > 198) while preserving green-magenta balance */
+            if (aec_fast <= 25U && g_lut_last_gain_x <= 1U)
+            {
+                uint32_t ratio = (tr * 256UL + (tb >> 1)) / tb;
+                if (ratio > 198UL)
                 {
-                    g_last_wb_kelvin = cur_k;
-                    g_osd_dirty = 1;
+                    uint32_t target_r = 198UL + ((ratio - 198UL) >> 2);
+                    uint32_t num      = ratio + target_r;
+                    uint32_t den      = ratio << 1;
+                    tr = (tr * num + (den >> 1)) / den;
+                    tb = (tb * den + (num >> 1)) / num;
+                    if (tr < 150UL)  tr = 150UL;
+                    if (tb > 1152UL) tb = 1152UL;
                 }
+            }
+
+            /* Adaptive IIR: 50% fast slew on large scene/AE jumps, 25% smooth lock when settled */
+            int32_t er = (int32_t)tr - (int32_t)g_wb_r_q8;
+            int32_t eb = (int32_t)tb - (int32_t)g_wb_b_q8;
+            if (er < 0) er = -er;
+            if (eb < 0) eb = -eb;
+            if (er >= 24L || eb >= 32L)
+            {
+                g_wb_r_q8 = (uint16_t)(((uint32_t)g_wb_r_q8 + tr + 1UL) >> 1);
+                g_wb_b_q8 = (uint16_t)(((uint32_t)g_wb_b_q8 + tb + 1UL) >> 1);
+            }
+            else
+            {
+                g_wb_r_q8 = (uint16_t)((3UL * g_wb_r_q8 + tr + 2UL) >> 2);
+                g_wb_b_q8 = (uint16_t)((3UL * g_wb_b_q8 + tb + 2UL) >> 2);
+            }
+
+            int32_t dr = (int32_t)g_wb_r_q8 - (int32_t)g_lut_last_r_q8;
+            int32_t db = (int32_t)g_wb_b_q8 - (int32_t)g_lut_last_b_q8;
+            if (dr < 0) dr = -dr;
+            if (db < 0) db = -db;
+            if (dr >= 4 || db >= 4 || g_preview_boost_q8 != g_lut_last_boost_q8)
+            {
+                raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8,
+                                         g_lut_last_gain_x, g_lut_last_aec, g_lut_last_gain_q4);
+            }
+
+            uint16_t cur_k = c3m1_wb_gains_to_kelvin(g_wb_r_q8, g_wb_b_q8);
+            if (cur_k != g_last_wb_kelvin)
+            {
+                g_last_wb_kelvin = cur_k;
+                g_osd_dirty = 1;
             }
         }
     }
@@ -2881,19 +2913,12 @@ static void __attribute__((optimize("O3"), noinline)) vf_accumulate_row_stats(
             sg += g12;
             sb += b12;
             wc++;
-            if (gl >= 32U)
+            if (awb_pixel_is_neutral(rl, gl, bl))
             {
-                uint32_t rb_sum = (uint32_t)rl + (uint32_t)bl;
-                if (((uint32_t)bl << 4) <= ((uint32_t)rl * 17UL) &&
-                    (rb_sum << 3) >= ((uint32_t)gl * 9UL) &&
-                    (rb_sum << 3) <= ((uint32_t)gl * 15UL) &&
-                    ((uint32_t)rl << 1) <= ((uint32_t)gl * 3UL))
-                {
-                    nr += r12;
-                    ng += g12;
-                    nb += b12;
-                    nc++;
-                }
+                nr += r12;
+                ng += g12;
+                nb += b12;
+                nc++;
             }
         }
     }
@@ -4811,19 +4836,12 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
                     ctx->wb_sum_g += g12;
                     ctx->wb_sum_b += b12;
                     ctx->wb_cnt++;
-                    if (gl >= 32U)
+                    if (awb_pixel_is_neutral(rl, gl, bl))
                     {
-                        uint32_t rb_sum = (uint32_t)rl + (uint32_t)bl;
-                        if (((uint32_t)bl << 4) <= ((uint32_t)rl * 17UL) &&
-                            (rb_sum << 3) >= ((uint32_t)gl * 9UL) &&
-                            (rb_sum << 3) <= ((uint32_t)gl * 15UL) &&
-                            ((uint32_t)rl << 1) <= ((uint32_t)gl * 3UL))
-                        {
-                            s_awb_n_sum_r += r12;
-                            s_awb_n_sum_g += g12;
-                            s_awb_n_sum_b += b12;
-                            s_awb_n_cnt++;
-                        }
+                        s_awb_n_sum_r += r12;
+                        s_awb_n_sum_g += g12;
+                        s_awb_n_sum_b += b12;
+                        s_awb_n_cnt++;
                     }
                 }
             }
