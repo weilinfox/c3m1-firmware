@@ -83,8 +83,8 @@ def candy_transform(r: float, g: float, b: float):
       4. Split-toning: clean cool aqua shadows + rosy-pink midtones + creamy highlights
     """
     y_in = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    shadow_lift = 0.024 * ((1.0 - y_in) ** 2.5)
-    mid_lift = 0.046 * math.sin(math.pi * (y_in ** 0.72)) * (1.0 - 0.35 * smoothstep(0.65, 0.96, y_in))
+    shadow_lift = 0.022 * ((1.0 - y_in) ** 2.5)
+    mid_lift = 0.044 * math.sin(math.pi * (y_in ** 0.72)) * (1.0 - 0.35 * smoothstep(0.65, 0.96, y_in))
     y_out = clamp01(y_in + shadow_lift + mid_lift)
     if y_in > 1e-5:
         gain = y_out / y_in
@@ -102,9 +102,12 @@ def candy_transform(r: float, g: float, b: float):
     luma_w = smoothstep(0.05, 0.18, l) * (1.0 - smoothstep(0.86, 0.99, l))
     w = sat_w * luma_w
 
+    # Smooth C2 skin-tone protection mask (warm peach/tan Hue ~24 deg, moderate saturation)
+    skin_w = hue_bell(h, 24.0, 22.0) * smoothstep(0.08, 0.20, s) * (1.0 - smoothstep(0.50, 0.72, s))
+
     dh = (
-        -6.5 * hue_bell(h, 0.0, 26.0)
-        - 6.0 * hue_bell(h, 28.0, 24.0)
+        -4.5 * hue_bell(h, 355.0, 18.0)
+        + 1.5 * hue_bell(h, 26.0, 20.0)
         + 2.5 * hue_bell(h, 58.0, 22.0)
         + 19.0 * hue_bell(h, 118.0, 32.0)
         - 16.0 * hue_bell(h, 222.0, 34.0)
@@ -145,13 +148,14 @@ def candy_transform(r: float, g: float, b: float):
     r, g, b = hsl_to_rgb(h2, s2, l2)
 
     y2 = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    sh_w = smoothstep(0.0, 0.08, y2) * (1.0 - smoothstep(0.18, 0.48, y2))
-    mid_w = smoothstep(0.22, 0.48, y2) * (1.0 - smoothstep(0.74, 0.96, y2))
+    split_guard = 1.0 - 0.85 * skin_w
+    sh_w = smoothstep(0.0, 0.08, y2) * (1.0 - smoothstep(0.18, 0.48, y2)) * split_guard
+    mid_w = smoothstep(0.22, 0.48, y2) * (1.0 - smoothstep(0.74, 0.96, y2)) * split_guard
     hi_w = smoothstep(0.62, 0.80, y2) * (1.0 - smoothstep(0.86, 1.0, y2))
 
-    r += -0.016 * sh_w + 0.017 * mid_w + 0.008 * hi_w
-    g += +0.006 * sh_w - 0.010 * mid_w + 0.003 * hi_w
-    b += +0.025 * sh_w + 0.010 * mid_w + 0.003 * hi_w
+    r += -0.010 * sh_w + 0.010 * mid_w + 0.008 * hi_w
+    g += +0.004 * sh_w - 0.004 * mid_w + 0.004 * hi_w
+    b += +0.016 * sh_w + 0.005 * mid_w + 0.001 * hi_w
 
     return clamp01(r), clamp01(g), clamp01(b)
 
