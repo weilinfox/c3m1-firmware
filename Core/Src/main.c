@@ -655,13 +655,9 @@ static uint8_t sd_try_mount(void)
                 g_cfg_save_due = 0U;
             }
         }
-        if (g_cfg.color_mode == C3M1_COLOR_CANDY)
+        if (C3M1_COLOR_IS_BUILTIN_LUT(g_cfg.color_mode))
         {
-            c3m1_lut_load_builtin_candy();
-        }
-        else if (g_cfg.color_mode == C3M1_COLOR_CANDY2)
-        {
-            c3m1_lut_load_builtin_candy2();
+            c3m1_lut_load_builtin_for_mode(g_cfg.color_mode);
         }
         else if (g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_file[0] != '\0')
         {
@@ -981,9 +977,10 @@ static void osd_rebuild_top_hud_buf(void)
     osd_put_str_4bit(&s_top_hud_buf[0][0], TOP_HUD_W / 2U, TOP_HUD_W,
                      mode_x, (uint16_t)(TOP_HUD_W - mode_x), mode_str, mode_col);
 
-    if (C3M1_COLOR_IS_CANDY(g_cfg.color_mode))
+    if (C3M1_COLOR_IS_BUILTIN_LUT(g_cfg.color_mode))
     {
-        const char *c_str = (g_cfg.color_mode == C3M1_COLOR_CANDY2) ? "CND2" : "CND";
+        const char *c_str = (g_cfg.color_mode == C3M1_COLOR_CANDY2) ? "CND2"
+                          : ((g_cfg.color_mode == C3M1_COLOR_CLEAR) ? "CLR" : "CND");
         uint16_t    cx    = (uint16_t)(mode_x + (uint16_t)strlen(mode_str) * 6U + 4U);
         uint16_t    cw    = (uint16_t)(strlen(c_str) * 6U);
         if ((uint16_t)(cx + cw) <= TOP_HUD_W)
@@ -2048,7 +2045,7 @@ static const uint16_t *s_vf_lut3d = NULL;
 static inline const uint16_t *vf_lut3d_get_active(void)
 {
     if (((g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_vf_mode == C3M1_LUT_VF_ON) ||
-         C3M1_COLOR_IS_CANDY(g_cfg.color_mode)) &&
+         C3M1_COLOR_IS_BUILTIN_LUT(g_cfg.color_mode)) &&
         c3m1_lut_is_active())
     {
         return c3m1_lut_vf3d_prepare(g_cfg.lut_strength);
@@ -5389,15 +5386,14 @@ static const c3m1_dng_look_t *dng_fill_active_look(c3m1_dng_look_t *look)
     }
 
     uint8_t str = (g_cfg.lut_strength <= 3U) ? g_cfg.lut_strength : 0U;
-    if (C3M1_COLOR_IS_CANDY(g_cfg.color_mode))
+    if (C3M1_COLOR_IS_BUILTIN_LUT(g_cfg.color_mode))
     {
-        uint8_t is_c2       = (g_cfg.color_mode == C3M1_COLOR_CANDY2) ? 1U : 0U;
+        const char *tag     = (g_cfg.color_mode == C3M1_COLOR_CANDY2) ? "C3M1 Candy 2"
+                            : ((g_cfg.color_mode == C3M1_COLOR_CLEAR) ? "C3M1 Clear" : "C3M1 Candy");
         look->mode          = C3M1_DNG_LOOK_COLOR3D;
         look->strength_idx  = str;
-        look->color_lut2187 = is_c2 ? c3m1_lut_get_builtin_candy2_table()
-                                    : c3m1_lut_get_builtin_candy_table();
-        snprintf(look->profile_name, sizeof(look->profile_name), "%s%s",
-                 is_c2 ? "C3M1 Candy 2" : "C3M1 Candy", k_str_sfx[str]);
+        look->color_lut2187 = c3m1_lut_get_builtin_table(g_cfg.color_mode);
+        snprintf(look->profile_name, sizeof(look->profile_name), "%s%s", tag, k_str_sfx[str]);
         return look;
     }
 
@@ -5680,7 +5676,7 @@ static uint8_t save_jpg_from_fifo(FIL *fp, const uint16_t bl4[4],
         .anti_alias    = g_cfg.anti_alias,
         .high_iso_nr   = g_cfg.high_iso_nr,
         .color_mode    = g_cfg.color_mode,
-        .lut_enable    = ((g_cfg.color_mode == C3M1_COLOR_COLOR || C3M1_COLOR_IS_CANDY(g_cfg.color_mode)) &&
+        .lut_enable    = ((g_cfg.color_mode == C3M1_COLOR_COLOR || C3M1_COLOR_IS_BUILTIN_LUT(g_cfg.color_mode)) &&
                           c3m1_lut_is_active()) ? 1U : 0U,
         .lut_strength  = g_cfg.lut_strength,
         .exp_program   = (exif != NULL) ? exif->exp_program : 0U,
@@ -8224,13 +8220,9 @@ static void camera_open_playback(void)
     /* Restore active shooting LUT if Playback borrowed idle s_lut.lut for embedded DNG rendering */
     if (c3m1_lut_pb_clear_borrowed())
     {
-        if (g_cfg.color_mode == C3M1_COLOR_CANDY)
+        if (C3M1_COLOR_IS_BUILTIN_LUT(g_cfg.color_mode))
         {
-            c3m1_lut_load_builtin_candy();
-        }
-        else if (g_cfg.color_mode == C3M1_COLOR_CANDY2)
-        {
-            c3m1_lut_load_builtin_candy2();
+            c3m1_lut_load_builtin_for_mode(g_cfg.color_mode);
         }
         else if (g_cfg.color_mode == C3M1_COLOR_COLOR && g_cfg.lut_file[0] != '\0' && g_sd_ready)
         {

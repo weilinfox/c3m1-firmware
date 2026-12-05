@@ -39,16 +39,17 @@
 #define C3M1_EXP_M              3U  /* Manual: Manual Shutter (0..14) + Manual ISO (100..1600) */
 #define C3M1_EXP_MODE_COUNT     4U
 
-/* Color / Film mode enum (keep 0..4 stable for backward-compatible c3m1.cfg; menu order: COLOR->CANDY->CANDY 2->B&W->...) */
+/* Color / Film mode enum (keep 0..5 stable for backward-compatible c3m1.cfg; menu order: COLOR->CANDY->CANDY 2->CLEAR->B&W->...) */
 #define C3M1_COLOR_COLOR        0U  /* Default full color */
 #define C3M1_COLOR_BW           1U  /* Standard B&W (G-heavy linear mix + natural S-curve) */
 #define C3M1_COLOR_BW_HI        2U  /* High-contrast B&W (deep blacks + punchy midtones) */
 #define C3M1_COLOR_BW_RED       3U  /* Red-filter B&W (#25A dark sky + crisp contrast) */
 #define C3M1_COLOR_CANDY        4U  /* Built-in Candy 9x9x9 3D LUT (luts/candy_2.c3f, skin-protected v2) */
 #define C3M1_COLOR_CANDY2       5U  /* Built-in Candy 2 9x9x9 3D LUT (luts/candy.c3f, classic original v1) */
-#define C3M1_COLOR_MODE_COUNT   6U
-#define C3M1_COLOR_IS_BW(m)     ((m) >= C3M1_COLOR_BW && (m) <= C3M1_COLOR_BW_RED)
-#define C3M1_COLOR_IS_CANDY(m)  ((m) == C3M1_COLOR_CANDY || (m) == C3M1_COLOR_CANDY2)
+#define C3M1_COLOR_CLEAR        6U  /* Built-in Clear 9x9x9 3D LUT (luts/clear_s.c3f, airy translucent) */
+#define C3M1_COLOR_MODE_COUNT   7U
+#define C3M1_COLOR_IS_BW(m)          ((m) >= C3M1_COLOR_BW && (m) <= C3M1_COLOR_BW_RED)
+#define C3M1_COLOR_IS_BUILTIN_LUT(m) ((m) >= C3M1_COLOR_CANDY && (m) <= C3M1_COLOR_CLEAR)
 
 /* Save format enum */
 #define C3M1_SAVE_DNG           0U

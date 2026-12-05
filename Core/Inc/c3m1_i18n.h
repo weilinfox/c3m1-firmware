@@ -84,6 +84,7 @@ typedef enum
     STR_VAL_COLOR,
     STR_VAL_CANDY,
     STR_VAL_CANDY2,
+    STR_VAL_CLEAR,
     STR_VAL_BW,
     STR_VAL_BW_HC,
     STR_VAL_BW_RED,
