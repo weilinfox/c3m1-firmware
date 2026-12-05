@@ -72,19 +72,15 @@ def hue_bell(h: float, center: float, sigma: float) -> float:
     return math.exp(-0.5 * (dh / sigma) ** 2)
 
 
-def candy_transform(r: float, g: float, b: float):
+def _candy_core(r: float, g: float, b: float, v2: bool = False):
     """
     Smooth, C2-continuous Candy Pastel color grading in sRGB [0, 1]:
-      1. Airy high-key tone curve (soft milky blacks, bright lower-midtones, highlight-safe shoulder)
-      2. Hue-vs-Hue / Hue-vs-Sat / Hue-vs-Luma macaron sculpting:
-         - Strawberry-coral reds, fair peachy-pink skin, lemon-cream yellows
-         - Fresh mint-emerald greens, luminous soda-aqua blues, sakura-lilac purples
-      3. Pastel vibrance + soft-knee high-saturation compression
-      4. Split-toning: clean cool aqua shadows + rosy-pink midtones + creamy highlights
+      - v1 (CANDY): original airy high-key macaron pastel with rosy midtones & cool aqua shadows
+      - v2 (CANDY 2): adds C2 skin-tone hue/split-tone protection and softer neutral split-toning
     """
     y_in = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    shadow_lift = 0.022 * ((1.0 - y_in) ** 2.5)
-    mid_lift = 0.044 * math.sin(math.pi * (y_in ** 0.72)) * (1.0 - 0.35 * smoothstep(0.65, 0.96, y_in))
+    shadow_lift = (0.022 if v2 else 0.024) * ((1.0 - y_in) ** 2.5)
+    mid_lift = (0.044 if v2 else 0.046) * math.sin(math.pi * (y_in ** 0.72)) * (1.0 - 0.35 * smoothstep(0.65, 0.96, y_in))
     y_out = clamp01(y_in + shadow_lift + mid_lift)
     if y_in > 1e-5:
         gain = y_out / y_in
@@ -102,17 +98,26 @@ def candy_transform(r: float, g: float, b: float):
     luma_w = smoothstep(0.05, 0.18, l) * (1.0 - smoothstep(0.86, 0.99, l))
     w = sat_w * luma_w
 
-    # Smooth C2 skin-tone protection mask (warm peach/tan Hue ~24 deg, moderate saturation)
-    skin_w = hue_bell(h, 24.0, 22.0) * smoothstep(0.08, 0.20, s) * (1.0 - smoothstep(0.50, 0.72, s))
-
-    dh = (
-        -4.5 * hue_bell(h, 355.0, 18.0)
-        + 1.5 * hue_bell(h, 26.0, 20.0)
-        + 2.5 * hue_bell(h, 58.0, 22.0)
-        + 19.0 * hue_bell(h, 118.0, 32.0)
-        - 16.0 * hue_bell(h, 222.0, 34.0)
-        + 12.0 * hue_bell(h, 285.0, 30.0)
-    )
+    if v2:
+        skin_w = hue_bell(h, 24.0, 22.0) * smoothstep(0.08, 0.20, s) * (1.0 - smoothstep(0.50, 0.72, s))
+        dh = (
+            -4.5 * hue_bell(h, 355.0, 18.0)
+            + 1.5 * hue_bell(h, 26.0, 20.0)
+            + 2.5 * hue_bell(h, 58.0, 22.0)
+            + 19.0 * hue_bell(h, 118.0, 32.0)
+            - 16.0 * hue_bell(h, 222.0, 34.0)
+            + 12.0 * hue_bell(h, 285.0, 30.0)
+        )
+    else:
+        skin_w = 0.0
+        dh = (
+            -6.5 * hue_bell(h, 0.0, 26.0)
+            - 6.0 * hue_bell(h, 28.0, 24.0)
+            + 2.5 * hue_bell(h, 58.0, 22.0)
+            + 19.0 * hue_bell(h, 118.0, 32.0)
+            - 16.0 * hue_bell(h, 222.0, 34.0)
+            + 12.0 * hue_bell(h, 285.0, 30.0)
+        )
     h2 = (h + dh * w) % 360.0
 
     dl = (
@@ -148,22 +153,35 @@ def candy_transform(r: float, g: float, b: float):
     r, g, b = hsl_to_rgb(h2, s2, l2)
 
     y2 = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    split_guard = 1.0 - 0.85 * skin_w
+    split_guard = (1.0 - 0.85 * skin_w) if v2 else 1.0
     sh_w = smoothstep(0.0, 0.08, y2) * (1.0 - smoothstep(0.18, 0.48, y2)) * split_guard
     mid_w = smoothstep(0.22, 0.48, y2) * (1.0 - smoothstep(0.74, 0.96, y2)) * split_guard
     hi_w = smoothstep(0.62, 0.80, y2) * (1.0 - smoothstep(0.86, 1.0, y2))
 
-    r += -0.010 * sh_w + 0.010 * mid_w + 0.008 * hi_w
-    g += +0.004 * sh_w - 0.004 * mid_w + 0.004 * hi_w
-    b += +0.016 * sh_w + 0.005 * mid_w + 0.001 * hi_w
+    if v2:
+        r += -0.010 * sh_w + 0.010 * mid_w + 0.008 * hi_w
+        g += +0.004 * sh_w - 0.004 * mid_w + 0.004 * hi_w
+        b += +0.016 * sh_w + 0.005 * mid_w + 0.001 * hi_w
+    else:
+        r += -0.016 * sh_w + 0.017 * mid_w + 0.008 * hi_w
+        g += +0.006 * sh_w - 0.010 * mid_w + 0.003 * hi_w
+        b += +0.025 * sh_w + 0.010 * mid_w + 0.003 * hi_w
 
     return clamp01(r), clamp01(g), clamp01(b)
 
 
-def write_cube(path: str, size: int, title: str):
+def candy_transform(r: float, g: float, b: float):
+    return _candy_core(r, g, b, v2=False)
+
+
+def candy2_transform(r: float, g: float, b: float):
+    return _candy_core(r, g, b, v2=True)
+
+
+def write_cube(path: str, size: int, title: str, transform=candy_transform):
     with open(path, "w", encoding="utf-8") as f:
         f.write(f'TITLE "{title}"\n')
-        f.write("# Generated for C3M1 -- Candy Pastel Color\n")
+        f.write(f"# Generated for C3M1 -- {title} Pastel Color\n")
         f.write(f"LUT_3D_SIZE {size}\n")
         f.write("DOMAIN_MIN 0.0 0.0 0.0\n")
         f.write("DOMAIN_MAX 1.0 1.0 1.0\n")
@@ -173,7 +191,7 @@ def write_cube(path: str, size: int, title: str):
                 g = gi / (size - 1)
                 for ri in range(size):
                     r = ri / (size - 1)
-                    ro, go, bo = candy_transform(r, g, b)
+                    ro, go, bo = transform(r, g, b)
                     f.write(f"{ro:.6f} {go:.6f} {bo:.6f}\n")
 
 
@@ -321,7 +339,7 @@ def render_preview(c3f_path: str, img_paths, out_png: str):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Generate CANDY pastel 3D LUT (.cube + .c3f)")
+    ap = argparse.ArgumentParser(description="Generate CANDY & CANDY 2 pastel 3D LUTs (.cube + .c3f)")
     ap.add_argument("--out-dir", default=os.path.join(FW_ROOT, "luts"), help="Output directory (default: luts/)")
     ap.add_argument("--size", type=int, default=33, help=".cube 3D grid size (default: 33)")
     ap.add_argument("--preview", nargs="*", default=[], help="Optional JPEG(s) to render 3-col (Orig/75%%/100%%) PNG")
@@ -329,17 +347,21 @@ def main():
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
-    cube_path = os.path.join(args.out_dir, "candy.cube")
-    c3f_path = os.path.join(args.out_dir, "candy.c3f")
-
-    write_cube(cube_path, args.size, "CANDY")
-    print(f"Wrote {cube_path} ({args.size}^3)")
-
     conv = os.path.join(SCRIPT_DIR, "cube_to_c3f.py")
-    subprocess.run([sys.executable, conv, cube_path, c3f_path, "--name", "CANDY"], check=True)
+
+    for stem, title, fn in (
+        ("candy", "CANDY", candy_transform),
+        ("candy_2", "CANDY 2", candy2_transform),
+    ):
+        cube_path = os.path.join(args.out_dir, f"{stem}.cube")
+        c3f_path = os.path.join(args.out_dir, f"{stem}.c3f")
+        write_cube(cube_path, args.size, title, fn)
+        print(f"Wrote {cube_path} ({args.size}^3)")
+        subprocess.run([sys.executable, conv, cube_path, c3f_path, "--name", title], check=True)
+        subprocess.run([sys.executable, conv, "--verify", c3f_path], check=True)
 
     if args.preview:
-        render_preview(c3f_path, args.preview, args.preview_out)
+        render_preview(os.path.join(args.out_dir, "candy_2.c3f"), args.preview, args.preview_out)
 
 
 if __name__ == "__main__":
