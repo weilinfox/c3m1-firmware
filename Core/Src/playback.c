@@ -1054,6 +1054,7 @@ static void dng_parse_ifd(const uint8_t *hdr, uint32_t hdr_len, uint32_t ifd_off
                     const char *s = (const char *)&hdr[val];
                     if (count >= 12U && memcmp(s, "C3M1 B&W RED", 12U) == 0)                                     info->color_mode = 3U;
                     else if (count >= 11U && (memcmp(s, "C3M1 B&W HI", 11U) == 0 || memcmp(s, "C3M1 B&W HC", 11U) == 0)) info->color_mode = 2U;
+                    else if (count >= 12U && memcmp(s, "C3M1 CANDY 2", 12U) == 0)                                info->color_mode = 5U;
                     else if (count >= 10U && memcmp(s, "C3M1 CANDY", 10U) == 0)                                  info->color_mode = 4U;
                     else if (memcmp(s, "C3M1 B&W", 8U) == 0)                                                     info->color_mode = 1U;
                 }
@@ -2747,6 +2748,11 @@ static void dng_resolve_pb_look(FIL *fp, const dng_info_t *info, pb_dng_look_t *
     if (info->color_mode == 4U)
     {
         lk->color_lut = c3m1_lut_get_builtin_candy_table();
+        lk->color_str = 0U;
+    }
+    else if (info->color_mode == 5U)
+    {
+        lk->color_lut = c3m1_lut_get_builtin_candy2_table();
         lk->color_str = 0U;
     }
 }

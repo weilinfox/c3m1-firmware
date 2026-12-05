@@ -282,8 +282,8 @@ static const char *const s_max_iso_vals[C3M1_MAX_ISO_COUNT]         = { "400", "
 static const char *const s_min_sht_vals[C3M1_MIN_SHT_COUNT]         = { "1/100", "1/50", "1/25", "1/15", "1/8" };
 static const char *const s_flicker_vals[C3M1_FLICKER_COUNT]         = { "50HZ", "60HZ", "" };
 
-static const uint8_t s_color_mode_ids[C3M1_COLOR_MODE_COUNT]        = { STR_VAL_COLOR, STR_VAL_BW, STR_VAL_BW_HC, STR_VAL_BW_RED, STR_VAL_CANDY };
-static const uint8_t s_color_mode_order[C3M1_COLOR_MODE_COUNT]      = { C3M1_COLOR_COLOR, C3M1_COLOR_CANDY, C3M1_COLOR_BW, C3M1_COLOR_BW_HI, C3M1_COLOR_BW_RED };
+static const uint8_t s_color_mode_ids[C3M1_COLOR_MODE_COUNT]        = { STR_VAL_COLOR, STR_VAL_BW, STR_VAL_BW_HC, STR_VAL_BW_RED, STR_VAL_CANDY, STR_VAL_CANDY2 };
+static const uint8_t s_color_mode_order[C3M1_COLOR_MODE_COUNT]      = { C3M1_COLOR_COLOR, C3M1_COLOR_CANDY, C3M1_COLOR_CANDY2, C3M1_COLOR_BW, C3M1_COLOR_BW_HI, C3M1_COLOR_BW_RED };
 static const uint8_t s_drive_mode_ids[C3M1_DRIVE_MODE_COUNT]        = { STR_VAL_SINGLE, STR_VAL_BURST, STR_VAL_AEB_3F };
 static const uint8_t s_dial_mode_ids[C3M1_DIAL_MODE_COUNT]          = { STR_VAL_DIAL_MARKED, STR_VAL_DIAL_RELATIVE };
 static const uint8_t s_meter_mode_ids[C3M1_METER_MODE_COUNT]        = { STR_VAL_METER_STD, STR_VAL_METER_CENTER, STR_VAL_METER_HIGHLIGHT };
@@ -941,6 +941,10 @@ static uint8_t menu_do_format_sd(c3m1_menu_ctx_t *ctx, menu_lut_cache_t *luts,
         {
             c3m1_lut_load_builtin_candy();
         }
+        else if (ctx->cfg->color_mode == C3M1_COLOR_CANDY2)
+        {
+            c3m1_lut_load_builtin_candy2();
+        }
         else
         {
             c3m1_lut_unload();
@@ -1597,14 +1601,21 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     uint8_t next_cm = s_color_mode_order[(ord + 1U) % C3M1_COLOR_MODE_COUNT];
                     ctx->cfg->color_mode = next_cm;
                     uint8_t need_redraw = 0U;
-                    if (next_cm == C3M1_COLOR_CANDY)
+                    if (C3M1_COLOR_IS_CANDY(next_cm))
                     {
                         if (ctx->cfg->lut_file[0] != '\0')
                         {
                             ctx->cfg->lut_file[0] = '\0';
                             need_redraw = 1U;
                         }
-                        c3m1_lut_load_builtin_candy();
+                        if (next_cm == C3M1_COLOR_CANDY2)
+                        {
+                            c3m1_lut_load_builtin_candy2();
+                        }
+                        else
+                        {
+                            c3m1_lut_load_builtin_candy();
+                        }
                     }
                     else
                     {
@@ -1627,7 +1638,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                 {
                     if (!ctx->sd_ready || lut_cache.count == 0U)
                     {
-                        if (ctx->cfg->color_mode != C3M1_COLOR_CANDY &&
+                        if (!C3M1_COLOR_IS_CANDY(ctx->cfg->color_mode) &&
                             (ctx->cfg->lut_file[0] != '\0' || c3m1_lut_is_active()))
                         {
                             ctx->cfg->lut_file[0] = '\0';
@@ -1671,6 +1682,10 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                         if (ctx->cfg->color_mode == C3M1_COLOR_CANDY)
                         {
                             c3m1_lut_load_builtin_candy();
+                        }
+                        else if (ctx->cfg->color_mode == C3M1_COLOR_CANDY2)
+                        {
+                            c3m1_lut_load_builtin_candy2();
                         }
                         else
                         {

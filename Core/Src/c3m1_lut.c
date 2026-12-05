@@ -132,13 +132,14 @@ void c3m1_lut_unload(void)
     }
 }
 
-void c3m1_lut_load_builtin_candy(void)
+static void lut_load_builtin_table(const uint8_t *tbl, const char *name)
 {
-    if (s_lut.loaded && !s_lut.is_mono_dedic && !s_lut.pb_borrowed && s_lut.file[0] == '\0')
+    if (s_lut.loaded && !s_lut.is_mono_dedic && !s_lut.pb_borrowed &&
+        s_lut.file[0] == '\0' && strcmp(s_lut.name, name) == 0)
     {
-        return; /* Already active as built-in Candy */
+        return; /* Already active as this built-in LUT */
     }
-    memcpy(s_lut.lut, s_builtin_candy_lut, C3M1_LUT_DATA_BYTES);
+    memcpy(s_lut.lut, tbl, C3M1_LUT_DATA_BYTES);
     s_lut.loaded         = 1U;
     s_lut.flags          = 0U;
     s_lut.is_mono_dedic  = 0U;
@@ -148,10 +149,20 @@ void c3m1_lut_load_builtin_candy(void)
     s_lut.mono_wg        = 174U;
     s_lut.mono_wb        = 18U;
     s_lut.vf3d_valid     = 0U;
-    strncpy(s_lut.name, "CANDY", C3M1_LUT_NAME_MAX - 1U);
+    strncpy(s_lut.name, name, C3M1_LUT_NAME_MAX - 1U);
     s_lut.name[C3M1_LUT_NAME_MAX - 1U] = '\0';
     s_lut.file[0]        = '\0';
     s_lut.gen++;
+}
+
+void c3m1_lut_load_builtin_candy(void)
+{
+    lut_load_builtin_table(s_builtin_candy_lut, "CANDY");
+}
+
+void c3m1_lut_load_builtin_candy2(void)
+{
+    lut_load_builtin_table(s_builtin_candy2_lut, "CANDY 2");
 }
 
 void c3m1_lut_vf3d_invalidate(void)
@@ -274,6 +285,11 @@ uint8_t c3m1_lut_is_mono_dedic(void)
 const uint8_t *c3m1_lut_get_builtin_candy_table(void)
 {
     return s_builtin_candy_lut;
+}
+
+const uint8_t *c3m1_lut_get_builtin_candy2_table(void)
+{
+    return s_builtin_candy2_lut;
 }
 
 const uint8_t *c3m1_lut_get_active_table(void)

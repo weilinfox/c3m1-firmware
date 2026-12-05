@@ -90,6 +90,7 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     [STR_VAL_YES]             = { "YES",                "是",             "是",              "はい" },                       /* Leica/Sony */
     [STR_VAL_COLOR]           = { "COLOR",              "彩色",           "彩色",            "カラー" },                     /* Leica/Sony */
     [STR_VAL_CANDY]           = { "CANDY",              "糖果色",         "糖果色",          "キャンディ" },                 /* LUMIX Real-Time LUT */
+    [STR_VAL_CANDY2]          = { "CANDY 2",            "糖果色 2",       "糖果色 2",        "キャンディ 2" },               /* Classic original Candy */
     [STR_VAL_BW]              = { "B&W",                "黑白",           "黑白",            "モノクロ" },                   /* Leica M11 */
     [STR_VAL_BW_HC]           = { "B&W HC",             "高反差黑白",     "高反差黑白",      "モノクロHC" },                 /* Leica M11 Monochrome HC */
     [STR_VAL_BW_RED]          = { "B&W RED",            "红滤镜黑白",     "紅濾鏡黑白",      "モノクロ赤" },                 /* Fuji Acros+R / Leica */
