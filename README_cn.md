@@ -11,6 +11,7 @@
 
 适配 **C3M1 / C3MarkI 量产硬件** 的开源 STM32F103ZET6 RAW 数码相机固件。
 
+> - **在线网页光传刷机 / 滤镜库 / 光学对时**：**[weilinfox.github.io/c3m1-firmware](https://weilinfox.github.io/c3m1-firmware/)**（CI 自动构建并部署至独立 `gh-pages` 分支，浏览器内直接选择历史 `.c3fw` 发布版、`main` 最新开发版或 `.c3f` 滤镜一键光传，机内已内置的 LUT 同步标注对应版本与内置模式；亦可离线打开 [`tools/c3m1_optical_tx.html`](./tools/c3m1_optical_tx.html)）
 > - 编译、烧录与屏幕微调指南见 **[BUILD.md](./BUILD_cn.md)**
 > - 架构设计、硬件排坑与 OV7725 实测见 **[docs/architecture.md](./docs/architecture_cn.md)** 与 **[docs/ov7725_experiments.md](./docs/ov7725_experiments_cn.md)**
 > - 版本变更记录见 **[CHANGELOG.md](./CHANGELOG_cn.md)**；原厂二进制固件定向补丁见 **[c3m1-factory-patch/](./c3m1-factory-patch/README_cn.md)**
@@ -154,10 +155,10 @@
 | **`CAMERA SETTINGS > LANGUAGE`** | `ENGLISH` / `简体中文` / `繁體中文` / `日本語`（默认 **`ENGLISH`**，**持久化**） | 四语菜单与开机日期/时间界面切换（涵盖简体中文、香港繁體 `zh-HK` 与日本語，逐条溯源 Leica M11/Q3/SL3、Sony 中/港/日官方手册及 Pentax K-3 术语；采用 App 内嵌 2-bit 抗锯齿 `16×16` / `12×12` Noto Sans CJK SC/HK/JP 分区字库，无需改动 Bootloader；选项值始终使用母语自称便于任意语言下快速切回） |
 | **`CAMERA SETTINGS > BATTERY DISPLAY`** | `VOLTAGE` / `PERCENT`（默认 `VOLTAGE`） | 底栏电量显示格式：`3.xxV` 实时带载电压 或 10 段带载锂电百分比 `xx%` |
 | **`CAMERA SETTINGS > AUTO SLEEP`** | `5 MIN` / `10 MIN` / `15 MIN` / `20 MIN` / `25 MIN` / `OFF`（默认 `10 MIN`） | 无操作自动息屏低功耗休眠（`LED1` 呼吸灯提示，短按 `ASA` 唤醒；长时不用仍需拨断物理开关 `SW4`） |
-| **`CAMERA SETTINGS > BOOT DATE/TIME`** | `ON` / `OFF`（默认 `ON`） | 开机时间设定开关：开启后每次开机分两页设定年月日与时分秒（**在此界面长拉过片拨杆 `≥ 600 ms` 可进入 4 Hz 三帧一致性光学时间同步 `T-SYNC`**，对准 [`tools/c3m1_optical_tx.html`](./tools/c3m1_optical_tx.html) 的 `Time Sync` 模式 `< 1 s` 自动校时并直入取景，短按 `ASA` 返回手动设定）；关闭时以固件构建时间为基准运行 |
+| **`CAMERA SETTINGS > BOOT DATE/TIME`** | `ON` / `OFF`（默认 `ON`） | 开机时间设定开关：开启后每次开机分两页设定年月日与时分秒（**在此界面长拉过片拨杆 `≥ 600 ms` 可进入 4 Hz 三帧一致性光学时间同步 `T-SYNC`**，对准 [在线光传网页](https://weilinfox.github.io/c3m1-firmware/) 或离线 [`tools/c3m1_optical_tx.html`](./tools/c3m1_optical_tx.html) 的 `Time Sync` 模式 `< 1 s` 自动校时并直入取景，短按 `ASA` 返回手动设定）；关闭时以固件构建时间为基准运行 |
 | **`CAMERA SETTINGS > ANTI-FLICKER`** | `50HZ` / `60HZ` / `OFF`（默认 `50HZ`） | 地区工频抗频闪折点（`50HZ: 1/100↔1/50`，`60HZ: 1/120↔1/60`，`OFF` 无阶梯） |
 | **`CAMERA SETTINGS > COUNTER FORMAT`** | `STOCK` / `WEAR-LVL`（自动识别 Flash 格式） | 内部 Flash `0x08070000` 快门计数页存储格式切换（`<3.25V` 保护）：**`STOCK`** 原厂单槽格式（100% 兼容原厂固件）；**`WEAR-LVL`** 1,022 槽顺序追加磨损均衡（寿命 > 1,000 万次，随时可无损切回 `STOCK`） |
-| **`CAMERA SETTINGS > PC LINK`** | `>` | 进入独立**电脑联机界面**（支持 SWD RTT 与无线光传；按 **`ASA`** 随时退出；有线联机务必**仅接 3 线 `SWDIO/SWCLK/GND`、断开 `3.3V` 红线**）：以 1 ms 延迟响应 `scripts/c3m1_swd.py`（实测 DNG 拉取约 `75.9 KB/s`，详见 [BUILD.md §5](./BUILD_cn.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)）。**在此界面长拉过片拨杆（`≥ 600 ms`，底栏 `LEVER:OPT RX`）** 进入**无线光学接收模式（`C3OPT v1`）**，对准 [`tools/c3m1_optical_tx.html`](./tools/c3m1_optical_tx.html) 无线光传 `.c3fw` 固件或 `.c3f` 滤镜（默认 `8 FPS / FEC 4` + 自动 `BCJ+LZMA1` 压缩，284 KB 固件约 `54 秒` 传完；带实时 `FOC:cur/pk` 合焦读数、分段条带进度与按条带定向补传，短按 `ASA` 立即返回） |
+| **`CAMERA SETTINGS > PC LINK`** | `>` | 进入独立**电脑联机界面**（支持 SWD RTT 与无线光传；按 **`ASA`** 随时退出；有线联机务必**仅接 3 线 `SWDIO/SWCLK/GND`、断开 `3.3V` 红线**）：以 1 ms 延迟响应 `scripts/c3m1_swd.py`（实测 DNG 拉取约 `75.9 KB/s`，详见 [BUILD.md §5](./BUILD_cn.md#5-通过-st-link-实时连接电脑swd-rtt-命令行与导图)）。**在此界面长拉过片拨杆（`≥ 600 ms`，底栏 `LEVER:OPT RX`）** 进入**无线光学接收模式（`C3OPT v1`）**，对准 [在线光传网页（GitHub Pages）](https://weilinfox.github.io/c3m1-firmware/) 或离线 [`tools/c3m1_optical_tx.html`](./tools/c3m1_optical_tx.html) 直接选择固件版本或 `.c3f` 滤镜无线光传（默认 `8 FPS / FEC 4` + 自动 `BCJ+LZMA1` 压缩，284 KB 固件约 `54 秒` 传完；带实时 `FOC:cur/pk` 合焦读数、分段条带进度与按条带定向补传，短按 `ASA` 立即返回） |
 | **`CAMERA SETTINGS > FIRMWARE UPDATE`** | `>` | **SD 卡免拆机固件升级**（`/CAYE_FW/c3m1_app.c3fw`）：校验电池（`>= 3.45V`）与 `C3FW` 包头后软复位交由 Bootloader 完成校验刷写（绝不触碰 `0x08070000` 快门数；开机按住 `4X` 可进物理救砖模式） |
 | **`CAMERA SETTINGS > FORMAT SD`** | `>`（`NO / YES` 二次确认） | 机内格式化 SD 卡（自动按容量选 FAT32/exFAT，`<3.25V` 禁格，完成后自动重建 `/CAYE_CAM` 与配置） |
 | **`CAMERA SETTINGS > CAMERA INFO`** | `>` | 查看文件系统类型、`SD BUS` 速率与回退状态、SD 总容量/剩余容量、快门计数及格式（`STOCK` / `WL N`）、电池电压/百分比、配置路径、App 固件版本哈希及 Bootloader 版本/ABI *（隐藏入口：在此页长拉过片拨杆 `≥ 600 ms` 进入离线 CMOS 256 位随机密钥二维码生成器，详见下文）* |

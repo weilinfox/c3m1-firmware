@@ -11,9 +11,12 @@
     --steel: #182852;
     --cyan: #00ffff;
     --yellow: #ffe000;
+    --amber: #ffb74d;
     --dim: #9cb4cc;
     --green: #00e676;
     --red: #ff5252;
+    --panel: #081322;
+    --border: #233856;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -33,24 +36,32 @@
   header h1 {
     margin: 0; font-size: 16px; color: var(--yellow); letter-spacing: 0.5px;
   }
+  .hdr-right {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
   header .sub { font-size: 12px; color: var(--cyan); }
   .controls {
     background: #0a1424;
-    border-bottom: 1px solid #233856;
+    border-bottom: 1px solid var(--border);
     padding: 8px 16px;
-    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     font-size: 13px;
   }
-  .btn, label.btn {
+  .btn, label.btn, a.btn {
     background: var(--steel); color: var(--yellow);
     border: 1px solid var(--cyan);
     padding: 5px 12px; border-radius: 4px;
     cursor: pointer; font-family: inherit; font-size: 13px;
-    user-select: none;
+    user-select: none; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
   }
-  .btn:hover { background: #233c76; }
+  .btn:hover, label.btn:hover, a.btn:hover { background: #233c76; }
   .btn:disabled { opacity: 0.4; cursor: default; }
   .btn.active { background: var(--cyan); color: #001828; font-weight: bold; }
+  .btn.secondary {
+    background: #0d1c33; color: var(--cyan); border-color: #2f5885;
+  }
+  .btn.secondary:hover { background: #162e52; }
+  .btn.sm { padding: 3px 9px; font-size: 12px; }
   input[type=file] { display: none; }
   select, input[type=range] {
     background: var(--navy); color: var(--cyan);
@@ -67,14 +78,135 @@
     flex: 1; display: flex; align-items: center; justify-content: center;
     padding: 14px; position: relative; min-height: 0;
   }
+  main.catalog-open {
+    align-items: flex-start;
+    overflow-y: auto;
+  }
   #dropHint {
     border: 2px dashed var(--cyan); border-radius: 10px;
     padding: 36px 48px; text-align: center;
     background: rgba(0, 36, 66, 0.45);
-    max-width: 560px;
+    max-width: 600px;
   }
   #dropHint h2 { color: var(--yellow); margin-top: 0; font-size: 18px; }
   #dropHint p { line-height: 1.6; font-size: 13px; }
+  #catalogWrap {
+    display: none;
+    width: 100%; max-width: 1080px;
+    flex-direction: column; gap: 14px;
+    padding-bottom: 18px;
+  }
+  .cat-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .cat-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #1b2f4d;
+  }
+  .cat-head h2 {
+    margin: 0; font-size: 15px; color: var(--yellow);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .cat-sub { font-size: 12px; color: var(--dim); }
+  .fw-row {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  #fwSelect {
+    flex: 1 1 300px; min-width: 220px;
+    padding: 6px 10px; font-size: 13px;
+  }
+  .fw-meta {
+    margin-top: 10px;
+    display: flex; gap: 14px; flex-wrap: wrap;
+    font-size: 12px; color: var(--dim);
+  }
+  .fw-meta b { color: var(--cyan); }
+  .fw-note {
+    margin-top: 8px; font-size: 12px; color: #87a3bf; line-height: 1.5;
+  }
+  .filter-bar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .filter-btn {
+    background: #0c1a2e; color: var(--dim);
+    border: 1px solid #29466a; border-radius: 999px;
+    padding: 3px 10px; font-size: 12px; font-family: inherit;
+    cursor: pointer;
+  }
+  .filter-btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  .filter-btn.active {
+    background: rgba(0, 255, 255, 0.16);
+    border-color: var(--cyan); color: var(--yellow); font-weight: bold;
+  }
+  .lut-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 10px;
+  }
+  .lut-item {
+    background: #0b182b;
+    border: 1px solid #213a5c;
+    border-radius: 6px;
+    padding: 11px 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .lut-item.is-builtin {
+    border-color: rgba(255, 183, 77, 0.48);
+    background: linear-gradient(180deg, rgba(255, 183, 77, 0.06), rgba(11, 24, 43, 0.96));
+  }
+  .lut-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .lut-name {
+    font-size: 15px; font-weight: bold; color: var(--yellow);
+  }
+  .lut-tags {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+  }
+  .tag {
+    font-size: 11px; padding: 1px 6px; border-radius: 3px;
+    border: 1px solid #2e4e73; background: #0c1f38; color: var(--cyan);
+  }
+  .tag.mono { color: #e2ecf7; border-color: #6d849e; background: #1a2838; }
+  .tag.film { color: #9df5b6; border-color: rgba(0, 230, 118, 0.45); background: rgba(0, 230, 118, 0.08); }
+  .tag.builtin {
+    color: var(--amber); border-color: rgba(255, 183, 77, 0.65);
+    background: rgba(255, 183, 77, 0.14); font-weight: bold;
+  }
+  .lut-meta {
+    font-size: 11px; color: #84a5c7;
+    display: flex; gap: 10px; flex-wrap: wrap;
+  }
+  .lut-meta code { color: var(--cyan); }
+  .lut-desc {
+    font-size: 12px; color: var(--dim); line-height: 1.48; flex: 1;
+  }
+  .builtin-box {
+    font-size: 11.5px; line-height: 1.45;
+    color: #ffe0a8;
+    background: rgba(255, 183, 77, 0.12);
+    border: 1px solid rgba(255, 183, 77, 0.45);
+    border-radius: 4px;
+    padding: 6px 8px;
+  }
+  .builtin-box b { color: var(--yellow); }
+  .lut-actions {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 2px;
+  }
+  .quick-guide {
+    font-size: 12px; line-height: 1.55; color: var(--dim);
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; flex-wrap: wrap;
+    border-style: dashed; border-color: #2f5580;
+  }
+  .quick-guide code { color: var(--cyan); }
   #stageWrap {
     display: none; width: 100%; height: 100%;
     align-items: center; justify-content: center;
@@ -87,28 +219,34 @@
     box-shadow: 0 0 28px rgba(0, 255, 255, 0.25);
   }
   footer {
-    background: #070f1c; border-top: 1px solid #233856;
+    background: #070f1c; border-top: 1px solid var(--border);
     padding: 6px 16px; font-size: 12px;
     display: flex; justify-content: space-between; align-items: center; gap: 12px;
   }
   body.fs header, body.fs .controls, body.fs footer { display: none; }
-  body.fs main { padding: 0; background: #000; }
+  body.fs main { padding: 0; background: #000; overflow: hidden; align-items: center; }
   #fsHud {
     display: none; position: fixed; bottom: 8px; right: 12px;
     background: rgba(0, 24, 48, 0.78); border: 1px solid var(--cyan);
     color: var(--cyan); padding: 4px 10px; border-radius: 4px; font-size: 12px;
   }
   body.fs #fsHud { display: block; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <header>
   <h1>C3M1 OPTICAL TRANSMITTER &mdash; C3OPT v1</h1>
-  <span class="sub">48&times;36 8-Color &bull; 3&times;RS(204,176) + Cauchy RS(K+M,K) &bull; 100% Offline</span>
+  <div class="hdr-right">
+    <span id="hdrSub" class="sub">48&times;36 8-Color &bull; 3&times;RS(204,176) + Cauchy RS(K+M,K) &bull; 100% Offline</span>
+    <a id="repoLink" class="btn secondary sm hidden" target="_blank" rel="noopener">GitHub</a>
+    <button id="btnLang" class="btn secondary sm" type="button">中文</button>
+  </div>
 </header>
 
 <div class="controls">
-  <label class="btn" for="fileInput">Load .c3fw / .c3f</label>
+  <button id="btnCatalog" class="btn hidden" type="button">Online Library</button>
+  <label id="lblFileInput" class="btn" for="fileInput">Load .c3fw / .c3f</label>
   <input id="fileInput" type="file" accept=".c3fw,.c3f,*/*">
   <button id="btnTimeSync" class="btn">Time Sync</button>
   <button id="btnPlay" class="btn" disabled>Start</button>
@@ -143,9 +281,50 @@
 </div>
 
 <main id="dropZone">
+  <div id="catalogWrap">
+    <section class="cat-card">
+      <div class="cat-head">
+        <h2>
+          <span id="fwSectionTitle">Firmware Releases (.c3fw)</span>
+          <span id="fwCountTag" class="tag">0</span>
+        </h2>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button id="btnResumeTx" class="btn secondary sm hidden" type="button">Back to Optical TX</button>
+          <a id="fwAllReleasesLink" class="btn secondary sm hidden" target="_blank" rel="noopener">All Releases</a>
+        </div>
+      </div>
+      <div id="fwEmptyMsg" class="cat-sub hidden">No .c3fw releases published yet. Drop a local .c3fw file to flash.</div>
+      <div id="fwControlsWrap">
+        <div class="fw-row">
+          <select id="fwSelect"></select>
+          <button id="btnLoadFw" class="btn" type="button">Flash via Optical RX</button>
+          <a id="btnDlFw" class="btn secondary sm" download>Download .c3fw</a>
+          <a id="btnNotesFw" class="btn secondary sm" target="_blank" rel="noopener">Release Notes</a>
+        </div>
+        <div id="fwMetaRow" class="fw-meta"></div>
+      </div>
+      <div id="fwCompatNote" class="fw-note"></div>
+    </section>
+
+    <section class="cat-card">
+      <div class="cat-head">
+        <h2>
+          <span id="lutSectionTitle">Bundled LUTs (.c3f)</span>
+          <span id="lutCountTag" class="tag">0</span>
+        </h2>
+        <div id="lutFilterBar" class="filter-bar"></div>
+      </div>
+      <div id="lutGrid" class="lut-grid"></div>
+    </section>
+
+    <section class="cat-card quick-guide">
+      <div id="quickGuideText"></div>
+    </section>
+  </div>
+
   <div id="dropHint">
-    <h2>Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here &mdash; or click <b>Time Sync</b></h2>
-    <p>
+    <h2 id="dropHintTitle">Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here &mdash; or click <b>Time Sync</b></h2>
+    <p id="dropHintBody">
       <b>Firmware / LUT Transfer:</b><br>
       1. On C3M1: open <b>CAMERA SETTINGS &gt; PC LINK</b>, then <b>long-pull the film lever (&ge; 600 ms)</b>.<br>
       2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b>.<br>
@@ -901,6 +1080,11 @@
   let lastSyncSlot  = -1;
   let timeSyncSeq   = 0;
 
+  const btnCatalog     = document.getElementById('btnCatalog');
+  const btnLang        = document.getElementById('btnLang');
+  const hdrSub         = document.getElementById('hdrSub');
+  const repoLink       = document.getElementById('repoLink');
+  const lblFileInput   = document.getElementById('lblFileInput');
   const btnTimeSync    = document.getElementById('btnTimeSync');
   const btnPlay        = document.getElementById('btnPlay');
   const btnFs          = document.getElementById('btnFs');
@@ -914,9 +1098,459 @@
   const btnFilterClear = document.getElementById('btnFilterClear');
   const fileBadge      = document.getElementById('fileBadge');
   const statusLeft     = document.getElementById('statusLeft');
+  const statusRight    = document.getElementById('statusRight');
   const fsHud          = document.getElementById('fsHud');
+  const dropZone       = document.getElementById('dropZone');
   const dropHint       = document.getElementById('dropHint');
   const stageWrap      = document.getElementById('stageWrap');
+  const catalogWrap    = document.getElementById('catalogWrap');
+  const fwSectionTitle = document.getElementById('fwSectionTitle');
+  const fwCountTag     = document.getElementById('fwCountTag');
+  const btnResumeTx    = document.getElementById('btnResumeTx');
+  const fwAllReleases  = document.getElementById('fwAllReleasesLink');
+  const fwEmptyMsg     = document.getElementById('fwEmptyMsg');
+  const fwControlsWrap = document.getElementById('fwControlsWrap');
+  const fwSelect       = document.getElementById('fwSelect');
+  const btnLoadFw      = document.getElementById('btnLoadFw');
+  const btnDlFw        = document.getElementById('btnDlFw');
+  const btnNotesFw     = document.getElementById('btnNotesFw');
+  const fwMetaRow      = document.getElementById('fwMetaRow');
+  const fwCompatNote   = document.getElementById('fwCompatNote');
+  const lutSectionTitle = document.getElementById('lutSectionTitle');
+  const lutCountTag    = document.getElementById('lutCountTag');
+  const lutFilterBar   = document.getElementById('lutFilterBar');
+  const lutGrid        = document.getElementById('lutGrid');
+  const quickGuideText = document.getElementById('quickGuideText');
+
+  /* ==================== Bilingual UI Strings (EN / 中文) ==================== */
+  let lang = 'en';
+  try {
+    const savedLang = localStorage.getItem('c3m1_opt_lang');
+    if (savedLang === 'zh' || savedLang === 'en') {
+      lang = savedLang;
+    } else if ((navigator.language || '').toLowerCase().startsWith('zh')) {
+      lang = 'zh';
+    }
+  } catch (_) {
+    if ((navigator.language || '').toLowerCase().startsWith('zh')) lang = 'zh';
+  }
+
+  let catalogData = null;
+  let catalogVisible = false;
+  let lutFilter = 'all'; /* 'all' | 'external' | 'builtin' */
+  let remoteLoading = false;
+
+  const I18N = {
+    en: {
+      langBtn: '中文',
+      subOffline: '48\u00d736 8-Color \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 100% Offline',
+      subOnline: '48\u00d736 8-Color \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 Online + Offline',
+      btnCatalogOpen: 'Online Library',
+      btnCatalogClose: 'Close Library',
+      loadLocal: 'Local .c3fw / .c3f',
+      timeSync: 'Time Sync',
+      stopTimeSync: 'Stop Time Sync',
+      start: 'Start',
+      pause: 'Pause',
+      fullscreen: 'Fullscreen (F)',
+      noFile: 'No file loaded',
+      ready: 'Ready \u2014 pick a firmware/LUT from the library, drop a local file, or click Time Sync.',
+      readyOffline: 'Ready \u2014 load a firmware (.c3fw) / LUT (.c3f) or click Time Sync.',
+      shortcuts: 'Esc exits Fullscreen \u2022 Space toggles Play/Pause',
+      fwTitle: 'Firmware Releases (.c3fw)',
+      fwAllRel: 'All Releases',
+      resumeTx: 'Back to Optical TX',
+      fwEmpty: 'No .c3fw releases mirrored yet. Drop a local .c3fw file to flash.',
+      fwFlashBtn: 'Load & Optical TX',
+      fwLoading: 'Loading...',
+      fwDownload: 'Download .c3fw',
+      fwNotes: 'Release Notes',
+      fwCiRun: 'CI Build Log',
+      fwLatest: 'Latest',
+      fwDevTag: 'DEV (main)',
+      fwDevPrefix: '[DEV] ',
+      fwCompat: 'Optical RX flashing requires camera firmware v0.2.5+ (CAMERA SETTINGS > PC LINK > long-pull film lever). On v0.2.0\u2013v0.2.4, download .c3fw to SD card /CAYE_FW/c3m1_app.c3fw and run FIRMWARE UPDATE.',
+      metaVer: 'Version',
+      metaCommit: 'Commit',
+      metaSize: 'Size',
+      metaBl: 'Min BL',
+      metaSha: 'SHA-256',
+      lutTitle: 'LUT Library (.c3f)',
+      filterAll: 'All',
+      filterExt: 'External SD-Only',
+      filterBuiltin: 'Built-in in FW',
+      tag3d: '3D 9\u00d79\u00d79',
+      tagMono: 'MONO 1D',
+      tagFilm: 'Film-Inspired',
+      tagBuiltinPrefix: 'Built-in ',
+      rxPathLabel: 'Optical RX Save:',
+      wbLabel: 'Rec WB:',
+      lutFlashBtn: 'Optical TX',
+      lutFlashBuiltinBtn: 'Optical TX (Older FW)',
+      download: 'Download',
+      guideHtml: '<b>Quick Start:</b> On C3M1 open <b>CAMERA SETTINGS &gt; PC LINK</b>, long-pull the film lever (&ge; 600 ms), click <b>Fullscreen (F)</b> and aim ~30&ndash;50 cm at the screen. You can also <b>drag &amp; drop</b> any local <code>.c3fw</code> or <code>.c3f</code> file onto this window anytime.',
+      loadingAsset: (n) => `Fetching ${n} ...`,
+      loadFail: (n, msg) => `Failed to load ${n}: ${msg}`,
+    },
+    zh: {
+      langBtn: 'EN',
+      subOffline: '48\u00d736 8\u8272 \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 \u7eaf\u79bb\u7ebf',
+      subOnline: '48\u00d736 8\u8272 \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 \u5728\u7ebf\u9009\u5305 / \u79bb\u7ebf\u53ef\u7528',
+      btnCatalogOpen: '\u5728\u7ebf\u56fa\u4ef6 / LUT \u5e93',
+      btnCatalogClose: '\u8fd4\u56de\u5149\u4f20\u753b\u9762',
+      loadLocal: '\u672c\u5730 .c3fw / .c3f',
+      timeSync: '\u5149\u5b66\u6821\u65f6',
+      stopTimeSync: '\u505c\u6b62\u6821\u65f6',
+      start: '\u5f00\u59cb',
+      pause: '\u6682\u505c',
+      fullscreen: '\u5168\u5c4f (F)',
+      noFile: '\u672a\u52a0\u8f7d\u6587\u4ef6',
+      ready: '\u5c31\u7eea \u2014 \u53ef\u5728\u4e0a\u65b9\u76f4\u63a5\u9009\u62e9\u56fa\u4ef6\u7248\u672c / LUT\uff0c\u6216\u62d6\u5165\u672c\u5730\u6587\u4ef6 / \u70b9\u51fb\u5149\u5b66\u6821\u65f6\u3002',
+      readyOffline: '\u5c31\u7eea \u2014 \u8bf7\u52a0\u8f7d\u56fa\u4ef6 (.c3fw) / \u6ee4\u955c (.c3f) \u6216\u70b9\u51fb\u5149\u5b66\u6821\u65f6\u3002',
+      shortcuts: 'Esc \u9000\u51fa\u5168\u5c4f \u2022 \u7a7a\u683c \u64ad\u653e/\u6682\u505c',
+      fwTitle: '\u5728\u7ebf\u56fa\u4ef6\u7248\u672c (.c3fw)',
+      fwAllRel: '\u5168\u90e8 Releases',
+      resumeTx: '\u8fd4\u56de\u5149\u4f20\u753b\u9762',
+      fwEmpty: '\u6682\u65e0\u5df2\u53d1\u5e03\u7684 .c3fw \u56fa\u4ef6\u5305\uff0c\u53ef\u76f4\u63a5\u62d6\u5165\u672c\u5730 .c3fw \u6587\u4ef6\u3002',
+      fwFlashBtn: '\u52a0\u8f7d\u5e76\u5149\u4f20\u56fa\u4ef6',
+      fwLoading: '\u52a0\u8f7d\u4e2d...',
+      fwDownload: '\u4e0b\u8f7d .c3fw',
+      fwNotes: '\u66f4\u65b0\u65e5\u5fd7',
+      fwCiRun: 'CI \u6784\u5efa\u8be6\u60c5',
+      fwLatest: '\u6700\u65b0\u6b63\u5f0f/\u9884\u53d1\u5e03',
+      fwDevTag: '\u5f00\u53d1\u7248 (main)',
+      fwDevPrefix: '[\u5f00\u53d1\u7248] ',
+      fwCompat: '\u65e0\u7ebf\u5149\u4f20\u5237\u5199\u9700\u76f8\u673a\u5df2\u8fd0\u884c v0.2.5+ \u56fa\u4ef6\uff08\u76f8\u673a\u8bbe\u7f6e > \u7535\u8111\u8054\u673a > \u957f\u62c9\u8fc7\u7247\u62e8\u6746\uff09\u3002v0.2.0\u2013v0.2.4 \u8bf7\u4e0b\u8f7d .c3fw \u653e\u5165 SD \u5361 /CAYE_FW/c3m1_app.c3fw \u6267\u884c\u56fa\u4ef6\u5347\u7ea7\u3002',
+      metaVer: '\u7248\u672c',
+      metaCommit: '\u63d0\u4ea4',
+      metaSize: '\u5927\u5c0f',
+      metaBl: '\u6700\u4f4e BL',
+      metaSha: 'SHA-256',
+      lutTitle: '\u5728\u7ebf\u6ee4\u955c\u5e93 (.c3f)',
+      filterAll: '\u5168\u90e8',
+      filterExt: '\u5916\u7f6e\u72ec\u4eab',
+      filterBuiltin: '\u673a\u5185\u5df2\u5185\u7f6e',
+      tag3d: '3D 9\u00d79\u00d79',
+      tagMono: '\u4e13\u7528\u9ed1\u767d 1D',
+      tagFilm: '\u53c2\u6570\u5316\u4eff\u8272',
+      tagBuiltinPrefix: '\u5df2\u5185\u7f6e ',
+      rxPathLabel: '\u5149\u4f20\u5b58\u5361\u8def\u5f84:',
+      wbLabel: '\u63a8\u8350\u767d\u5e73\u8861:',
+      lutFlashBtn: '\u52a0\u8f7d\u5e76\u5149\u4f20',
+      lutFlashBuiltinBtn: '\u4ecd\u7136\u5149\u4f20\uff08\u65e7\u7248\u56fa\u4ef6\uff09',
+      download: '\u4e0b\u8f7d',
+      guideHtml: '<b>\u4f7f\u7528\u6b65\u9aa4\uff1a</b>\u5728 C3M1 \u4e0a\u6253\u5f00 <b>\u76f8\u673a\u8bbe\u7f6e &gt; \u7535\u8111\u8054\u673a</b>\uff0c<b>\u957f\u62c9\u8fc7\u7247\u62e8\u6746 (&ge; 600 ms)</b>\uff1b\u70b9\u51fb <b>\u5168\u5c4f (F)</b> \u5e76\u5c06\u955c\u5934\u8ddd\u5c4f\u5e55\u7ea6 30&ndash;50 cm \u5bf9\u51c6\u56db\u89d2\u9776\u6807\u3002\u968f\u65f6\u4e5f\u53ef\u76f4\u63a5<b>\u62d6\u5165</b>\u672c\u5730 <code>.c3fw</code> \u6216 <code>.c3f</code> \u6587\u4ef6\u3002',
+      loadingAsset: (n) => `\u6b63\u5728\u52a0\u8f7d ${n} ...`,
+      loadFail: (n, msg) => `\u52a0\u8f7d ${n} \u5931\u8d25: ${msg}`,
+    },
+  };
+  const tr = () => I18N[lang];
+
+  function isSafeRelativeUrl(u) {
+    if (typeof u !== 'string' || !u) return false;
+    const trimmed = u.trim();
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith('//') || trimmed.includes('..')) {
+      return false;
+    }
+    return true;
+  }
+
+  function isSafeHttpUrl(u) {
+    return typeof u === 'string' && /^https:\/\/github\.com\//.test(u.trim());
+  }
+
+  function fmtSize(bytes) {
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${bytes} B`;
+  }
+
+  function fmtDateShort(iso) {
+    if (!iso || typeof iso !== 'string') return '';
+    return iso.slice(0, 10);
+  }
+
+  function syncViewMode() {
+    const hasPayload = Boolean(timeSyncMode || (origFileBytes && frames.length));
+    if (catalogData && catalogVisible) {
+      dropZone.classList.add('catalog-open');
+      catalogWrap.style.display = 'flex';
+      dropHint.style.display = 'none';
+      stageWrap.style.display = 'none';
+      btnCatalog.classList.add('active');
+      btnCatalog.textContent = hasPayload ? tr().btnCatalogClose : tr().btnCatalogOpen;
+      btnResumeTx.classList.toggle('hidden', !hasPayload);
+    } else if (hasPayload) {
+      dropZone.classList.remove('catalog-open');
+      catalogWrap.style.display = 'none';
+      dropHint.style.display = 'none';
+      stageWrap.style.display = 'flex';
+      btnCatalog.classList.remove('active');
+      btnCatalog.textContent = tr().btnCatalogOpen;
+      btnResumeTx.classList.add('hidden');
+    } else {
+      dropZone.classList.remove('catalog-open');
+      catalogWrap.style.display = 'none';
+      dropHint.style.display = '';
+      stageWrap.style.display = 'none';
+      btnCatalog.classList.remove('active');
+      btnCatalog.textContent = tr().btnCatalogOpen;
+      btnResumeTx.classList.add('hidden');
+    }
+  }
+
+  function setCatalogVisible(show) {
+    if (!catalogData) return;
+    catalogVisible = Boolean(show);
+    if (catalogVisible && playing) setPlaying(false);
+    syncViewMode();
+  }
+
+  function applyStaticLabels() {
+    const t = tr();
+    btnLang.textContent = t.langBtn;
+    hdrSub.textContent = catalogData ? t.subOnline : t.subOffline;
+    lblFileInput.textContent = t.loadLocal;
+    btnTimeSync.textContent = timeSyncMode ? t.stopTimeSync : t.timeSync;
+    btnPlay.textContent = playing ? t.pause : t.start;
+    btnFs.textContent = t.fullscreen;
+    statusRight.textContent = t.shortcuts;
+    fwSectionTitle.textContent = t.fwTitle;
+    fwAllReleases.textContent = t.fwAllRel;
+    btnResumeTx.textContent = t.resumeTx;
+    fwEmptyMsg.textContent = t.fwEmpty;
+    btnLoadFw.textContent = remoteLoading ? t.fwLoading : t.fwFlashBtn;
+    btnDlFw.textContent = t.fwDownload;
+    btnNotesFw.textContent = t.fwNotes;
+    fwCompatNote.textContent = t.fwCompat;
+    lutSectionTitle.textContent = t.lutTitle;
+    quickGuideText.innerHTML = t.guideHtml;
+    if (!timeSyncMode && !origFileBytes) {
+      fileBadge.textContent = t.noFile;
+      statusLeft.textContent = catalogData ? t.ready : t.readyOffline;
+    }
+    if (catalogData) {
+      renderFwOptions();
+      renderLutGrid();
+    }
+    syncViewMode();
+  }
+
+  function renderFwMeta() {
+    const fws = (catalogData && Array.isArray(catalogData.firmwares)) ? catalogData.firmwares : [];
+    const idx = parseInt(fwSelect.value, 10) || 0;
+    const fw = fws[idx];
+    fwMetaRow.textContent = '';
+    if (!fw) return;
+
+    const t = tr();
+    if (fw.is_dev || fw.channel === 'dev') {
+      const devBadge = document.createElement('span');
+      devBadge.className = 'tag builtin';
+      devBadge.textContent = t.fwDevTag;
+      fwMetaRow.appendChild(devBadge);
+    }
+    const pairs = [
+      [t.metaVer, fw.fw_version || fw.tag || '--'],
+      [t.metaCommit, fw.git_hash || '--'],
+      [t.metaSize, fmtSize(fw.size || 0)],
+      [t.metaBl, fw.min_bl ? `v${fw.min_bl}` : '--'],
+      [t.metaSha, fw.sha256 ? fw.sha256.slice(0, 12) : '--'],
+    ];
+    for (const [k, v] of pairs) {
+      const span = document.createElement('span');
+      span.appendChild(document.createTextNode(`${k}: `));
+      const b = document.createElement('b');
+      b.textContent = v;
+      span.appendChild(b);
+      fwMetaRow.appendChild(span);
+    }
+
+    if (isSafeRelativeUrl(fw.url)) {
+      btnDlFw.href = fw.url;
+      btnDlFw.setAttribute('download', fw.filename || 'c3m1_app.c3fw');
+      btnDlFw.classList.remove('hidden');
+    } else {
+      btnDlFw.classList.add('hidden');
+    }
+    if (isSafeHttpUrl(fw.html_url)) {
+      btnNotesFw.href = fw.html_url;
+      btnNotesFw.textContent = (fw.is_dev || fw.channel === 'dev') ? t.fwCiRun : t.fwNotes;
+      btnNotesFw.classList.remove('hidden');
+    } else {
+      btnNotesFw.classList.add('hidden');
+    }
+  }
+
+  function renderFwOptions() {
+    const fws = (catalogData && Array.isArray(catalogData.firmwares)) ? catalogData.firmwares : [];
+    fwCountTag.textContent = String(fws.length);
+    if (!fws.length) {
+      fwEmptyMsg.classList.remove('hidden');
+      fwControlsWrap.classList.add('hidden');
+      return;
+    }
+    fwEmptyMsg.classList.add('hidden');
+    fwControlsWrap.classList.remove('hidden');
+
+    const prevIdx = Math.min(Math.max(0, parseInt(fwSelect.value, 10) || 0), fws.length - 1);
+    fwSelect.textContent = '';
+    const t = tr();
+    const firstRelIdx = fws.findIndex((x) => !(x.is_dev || x.channel === 'dev'));
+    fws.forEach((fw, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      const isDev = Boolean(fw.is_dev || fw.channel === 'dev');
+      const latestTag = (!isDev && idx === firstRelIdx) ? ` (${t.fwLatest})` : '';
+      const dt = fmtDateShort(fw.published_at);
+      const dtPart = dt ? ` \u00b7 ${dt}` : '';
+      const commitPart = fw.git_hash ? ` [${fw.git_hash}]` : '';
+      const label = isDev
+        ? `${t.fwDevPrefix}${fw.name || fw.tag}${commitPart}`
+        : `${fw.tag || fw.fw_version}${latestTag}${commitPart}`;
+      opt.textContent = `${label} \u2014 ${fmtSize(fw.size || 0)}${dtPart}`;
+      fwSelect.appendChild(opt);
+    });
+    fwSelect.value = String(prevIdx);
+    renderFwMeta();
+  }
+
+  function renderLutGrid() {
+    const luts = (catalogData && Array.isArray(catalogData.luts)) ? catalogData.luts : [];
+    const extCount = luts.filter((x) => !x.builtin).length;
+    const biCount = luts.filter((x) => Boolean(x.builtin)).length;
+    lutCountTag.textContent = String(luts.length);
+
+    const t = tr();
+    lutFilterBar.textContent = '';
+    const filters = [
+      ['all', `${t.filterAll} (${luts.length})`],
+      ['external', `${t.filterExt} (${extCount})`],
+      ['builtin', `${t.filterBuiltin} (${biCount})`],
+    ];
+    for (const [key, label] of filters) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'filter-btn' + (lutFilter === key ? ' active' : '');
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        lutFilter = key;
+        renderLutGrid();
+      });
+      lutFilterBar.appendChild(b);
+    }
+
+    lutGrid.textContent = '';
+    const shown = luts.filter((lut) => {
+      if (lutFilter === 'external') return !lut.builtin;
+      if (lutFilter === 'builtin') return Boolean(lut.builtin);
+      return true;
+    });
+
+    for (const lut of shown) {
+      const card = document.createElement('div');
+      card.className = 'lut-item' + (lut.builtin ? ' is-builtin' : '');
+
+      /* Top: Name + Type/Status badges */
+      const top = document.createElement('div');
+      top.className = 'lut-top';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'lut-name';
+      nameEl.textContent = lut.name || lut.filename;
+      top.appendChild(nameEl);
+
+      const tags = document.createElement('div');
+      tags.className = 'lut-tags';
+
+      const kindTag = document.createElement('span');
+      kindTag.className = 'tag' + (lut.kind === 'mono1d' ? ' mono' : '');
+      kindTag.textContent = `${lut.kind === 'mono1d' ? t.tagMono : t.tag3d} \u00b7 ${fmtSize(lut.size || 0)}`;
+      tags.appendChild(kindTag);
+
+      if (lut.is_film_inspired) {
+        const fTag = document.createElement('span');
+        fTag.className = 'tag film';
+        fTag.textContent = t.tagFilm;
+        tags.appendChild(fTag);
+      }
+
+      if (lut.builtin) {
+        const bTag = document.createElement('span');
+        bTag.className = 'tag builtin';
+        bTag.textContent = `${t.tagBuiltinPrefix}${lut.builtin.since || ''}`;
+        tags.appendChild(bTag);
+      }
+      top.appendChild(tags);
+      card.appendChild(top);
+
+      /* Meta: Optical RX path + WB recommendation */
+      const meta = document.createElement('div');
+      meta.className = 'lut-meta';
+      const pathSpan = document.createElement('span');
+      pathSpan.appendChild(document.createTextNode(`${t.rxPathLabel} `));
+      const pathCode = document.createElement('code');
+      pathCode.textContent = lut.optical_rx_path || `0:LUTS/${lut.filename}`;
+      pathSpan.appendChild(pathCode);
+      meta.appendChild(pathSpan);
+
+      if (lut.wb_hint) {
+        const wbSpan = document.createElement('span');
+        wbSpan.textContent = `${t.wbLabel} ${lut.wb_hint}`;
+        meta.appendChild(wbSpan);
+      }
+      card.appendChild(meta);
+
+      /* Description */
+      const desc = document.createElement('div');
+      desc.className = 'lut-desc';
+      desc.textContent = (lang === 'zh' ? lut.summary_zh : lut.summary_en) || lut.summary_en || '';
+      card.appendChild(desc);
+
+      /* Built-in equivalence banner */
+      if (lut.builtin) {
+        const biBox = document.createElement('div');
+        biBox.className = 'builtin-box';
+        const prefix = document.createElement('b');
+        const modeTxt = lang === 'zh'
+          ? (lut.builtin.mode_zh || lut.builtin.mode_en || '')
+          : (lut.builtin.mode_en || '');
+        prefix.textContent = lang === 'zh'
+          ? `\u2605 \u81ea ${lut.builtin.since} \u8d77\u4e0e\u673a\u5185\u300c${modeTxt}\u300d\u4e00\u81f4`
+          : `\u2605 Identical to built-in ${modeTxt} since ${lut.builtin.since}`;
+        biBox.appendChild(prefix);
+        const detail = (lang === 'zh' ? lut.builtin.note_zh : lut.builtin.note_en) || '';
+        if (detail) {
+          biBox.appendChild(document.createElement('br'));
+          biBox.appendChild(document.createTextNode(detail));
+        }
+        card.appendChild(biBox);
+      }
+
+      /* Actions */
+      const actions = document.createElement('div');
+      actions.className = 'lut-actions';
+
+      const flashBtn = document.createElement('button');
+      flashBtn.type = 'button';
+      flashBtn.className = lut.builtin ? 'btn secondary sm' : 'btn sm';
+      flashBtn.textContent = lut.builtin ? t.lutFlashBuiltinBtn : t.lutFlashBtn;
+      flashBtn.addEventListener('click', () => {
+        if (!isSafeRelativeUrl(lut.url)) return;
+        loadRemoteAsset(lut.url, lut.filename, flashBtn);
+      });
+      actions.appendChild(flashBtn);
+
+      if (isSafeRelativeUrl(lut.url)) {
+        const dlLink = document.createElement('a');
+        dlLink.className = 'btn secondary sm';
+        dlLink.href = lut.url;
+        dlLink.setAttribute('download', lut.filename);
+        dlLink.textContent = t.download;
+        actions.appendChild(dlLink);
+      }
+      card.appendChild(actions);
+      lutGrid.appendChild(card);
+    }
+  }
 
   function applyStripeFilter(rawText) {
     if (!frames.length) return;
@@ -1005,8 +1639,8 @@
     btnFilterClear.disabled = false;
     btnPlay.disabled = false;
     btnFs.disabled = false;
-    dropHint.style.display = 'none';
-    stageWrap.style.display = 'flex';
+    catalogVisible = false;
+    syncViewMode();
     renderCurrent();
     updateStats();
   }
@@ -1055,10 +1689,10 @@
     if (playing && playIndices.length) {
       const ms = Math.round(1000 / parseInt(fpsSlider.value, 10));
       timerId = setInterval(stepFrame, ms);
-      btnPlay.textContent = 'Pause';
+      btnPlay.textContent = tr().pause;
       btnPlay.classList.add('active');
     } else {
-      btnPlay.textContent = 'Start';
+      btnPlay.textContent = tr().start;
       btnPlay.classList.remove('active');
     }
   }
@@ -1092,63 +1726,148 @@
     if (timeSyncTimer) { clearInterval(timeSyncTimer); timeSyncTimer = null; }
     if (on) {
       setPlaying(false);
+      catalogVisible = false;
       btnTimeSync.classList.add('active');
-      btnTimeSync.textContent = 'Stop Time Sync';
+      btnTimeSync.textContent = tr().stopTimeSync;
       btnPlay.disabled = true;
       btnFs.disabled = false;
-      dropHint.style.display = 'none';
-      stageWrap.style.display = 'flex';
+      syncViewMode();
       lastSyncSlot = -1;
       renderTimeSyncFrame(true);
       timeSyncTimer = setInterval(() => renderTimeSyncFrame(false), 20);
     } else {
       btnTimeSync.classList.remove('active');
-      btnTimeSync.textContent = 'Time Sync';
+      btnTimeSync.textContent = tr().timeSync;
       if (origFileBytes && frames.length) {
         btnPlay.disabled = false;
         btnFs.disabled = false;
+        syncViewMode();
         renderCurrent();
         updateStats();
       } else {
         btnPlay.disabled = true;
         btnFs.disabled = true;
-        dropHint.style.display = '';
-        stageWrap.style.display = 'none';
-        fileBadge.textContent = 'No file loaded';
-        statusLeft.textContent = 'Ready — load a firmware (.c3fw) / LUT (.c3f) or click Time Sync.';
+        if (catalogData) catalogVisible = true;
+        syncViewMode();
+        fileBadge.textContent = tr().noFile;
+        statusLeft.textContent = catalogData ? tr().ready : tr().readyOffline;
       }
     }
   }
 
+  function loadBuffer(buf, name) {
+    if (!buf || buf.length === 0 || buf.length > 512 * 1024) {
+      alert('File must be between 1 B and 512 KB.');
+      return false;
+    }
+    if (timeSyncMode) setTimeSyncMode(false);
+    origFileBytes = buf;
+    fileBytes = buf;
+    fileName  = name;
+    /* Auto-detect C3FW vs C3F1 LUT magic */
+    const m0 = (buf.length >= 4) ? String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) : '';
+    if (m0 === 'C3F1' || name.toLowerCase().endsWith('.c3f')) {
+      fileTypeFlag = 1; /* C3OPT_TYPE_LUT */
+    } else {
+      fileTypeFlag = 0; /* C3OPT_TYPE_FW */
+    }
+    fileFlags = fileTypeFlag;
+    setPlaying(false);
+    rebuildFrames();
+    setPlaying(true);
+    return true;
+  }
+
   function loadFile(file) {
     if (!file) return;
-    if (timeSyncMode) setTimeSyncMode(false);
     const reader = new FileReader();
     reader.onload = () => {
-      const buf = new Uint8Array(reader.result);
-      if (buf.length === 0 || buf.length > 512 * 1024) {
-        alert('File must be between 1 B and 512 KB.');
-        return;
-      }
-      origFileBytes = buf;
-      fileBytes = buf;
-      fileName  = file.name;
-      /* Auto-detect C3FW vs C3F1 LUT magic */
-      const m0 = (buf.length >= 4) ? String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) : '';
-      if (m0 === 'C3F1' || file.name.toLowerCase().endsWith('.c3f')) {
-        fileTypeFlag = 1; /* C3OPT_TYPE_LUT */
-      } else {
-        fileTypeFlag = 0; /* C3OPT_TYPE_FW */
-      }
-      fileFlags = fileTypeFlag;
-      setPlaying(false);
-      rebuildFrames();
-      setPlaying(true);
+      loadBuffer(new Uint8Array(reader.result), file.name);
     };
     reader.readAsArrayBuffer(file);
   }
 
+  async function loadRemoteAsset(url, name, triggerBtn) {
+    if (remoteLoading) return;
+    if (!isSafeRelativeUrl(url)) return;
+    remoteLoading = true;
+    const origBtnText = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = tr().fwLoading;
+    }
+    statusLeft.textContent = tr().loadingAsset(name);
+    try {
+      const resp = await fetch(url, { cache: 'no-cache' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const ab = await resp.arrayBuffer();
+      const buf = new Uint8Array(ab);
+      const magic = (buf.length >= 4) ? String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) : '';
+      if (magic !== 'C3FW' && magic !== 'C3F1') {
+        throw new Error(`Unexpected file header "${magic}"`);
+      }
+      loadBuffer(buf, name);
+    } catch (err) {
+      statusLeft.textContent = tr().loadFail(name, err && err.message ? err.message : String(err));
+    } finally {
+      remoteLoading = false;
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = origBtnText;
+      }
+    }
+  }
+
+  async function initOnlineCatalog() {
+    if (window.location.protocol === 'file:') {
+      applyStaticLabels();
+      return;
+    }
+    try {
+      const resp = await fetch('./manifest.json', { cache: 'no-cache' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (!data || typeof data !== 'object' || !Array.isArray(data.luts)) {
+        throw new Error('Invalid manifest');
+      }
+      catalogData = data;
+      catalogVisible = !(timeSyncMode || (origFileBytes && frames.length));
+      btnCatalog.classList.remove('hidden');
+      if (isSafeHttpUrl(data.repo_url)) {
+        repoLink.href = data.repo_url;
+        repoLink.classList.remove('hidden');
+        fwAllReleases.href = `${data.repo_url}/releases`;
+        fwAllReleases.classList.remove('hidden');
+      }
+    } catch (_) {
+      catalogData = null;
+      catalogVisible = false;
+    }
+    applyStaticLabels();
+  }
+
   document.getElementById('fileInput').addEventListener('change', (e) => loadFile(e.target.files[0]));
+  btnCatalog.addEventListener('click', () => {
+    if (!catalogData) return;
+    if (catalogVisible && (timeSyncMode || (origFileBytes && frames.length))) {
+      setCatalogVisible(false);
+    } else {
+      setCatalogVisible(true);
+    }
+  });
+  btnResumeTx.addEventListener('click', () => setCatalogVisible(false));
+  btnLang.addEventListener('click', () => {
+    lang = (lang === 'zh') ? 'en' : 'zh';
+    try { localStorage.setItem('c3m1_opt_lang', lang); } catch (_) {}
+    applyStaticLabels();
+  });
+  fwSelect.addEventListener('change', renderFwMeta);
+  btnLoadFw.addEventListener('click', () => {
+    const fws = (catalogData && Array.isArray(catalogData.firmwares)) ? catalogData.firmwares : [];
+    const fw = fws[parseInt(fwSelect.value, 10) || 0];
+    if (!fw || !isSafeRelativeUrl(fw.url)) return;
+    loadRemoteAsset(fw.url, fw.filename || `${fw.tag}.c3fw`, btnLoadFw);
+  });
   btnTimeSync.addEventListener('click', () => setTimeSyncMode(!timeSyncMode));
   btnPlay.addEventListener('click', () => setPlaying(!playing));
   fpsSlider.addEventListener('input', () => {
@@ -1198,18 +1917,21 @@
     if (!document.fullscreenElement) document.body.classList.remove('fs');
   });
   document.addEventListener('keydown', (e) => {
-    if (document.activeElement === stripeFilter) return;
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (document.activeElement === stripeFilter || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (catalogVisible) return;
     if (e.key === 'f' || e.key === 'F') { if (timeSyncMode || frames.length) toggleFs(); }
     else if (e.key === ' ') { e.preventDefault(); if (!timeSyncMode && frames.length) setPlaying(!playing); }
     else if (e.key === 'Escape') { document.body.classList.remove('fs'); }
   });
 
-  const dropZone = document.getElementById('dropZone');
   ['dragenter', 'dragover'].forEach(ev => dropZone.addEventListener(ev, e => { e.preventDefault(); }));
   dropZone.addEventListener('drop', (e) => {
     e.preventDefault();
     if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
   });
+
+  initOnlineCatalog();
 })();
 </script>
 </body>

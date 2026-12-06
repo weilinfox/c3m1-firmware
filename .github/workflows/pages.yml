@@ -1,0 +1,107 @@
+name: Deploy Optical TX Pages (gh-pages)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'tools/c3m1_optical_tx.html'
+      - 'luts/*.c3f'
+      - 'scripts/build_pages_site.py'
+      - '.github/workflows/pages.yml'
+  release:
+    types: [published, edited, deleted]
+  workflow_run:
+    workflows:
+      - "Build Firmware"
+      - "Release Firmware (Pre-release)"
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: deploy-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name == 'Release Firmware (Pre-release)' ||
+        (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request')))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Build static GitHub Pages site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 scripts/build_pages_site.py --out-dir dist --include-main-dev
+
+      - name: Verify generated site artifacts
+        run: |
+          test -f dist/index.html
+          test -f dist/.nojekyll
+          test -f dist/manifest.json
+          python3 - <<'PY'
+          import json, pathlib, sys
+          m = json.loads(pathlib.Path("dist/manifest.json").read_text(encoding="utf-8"))
+          fws = m.get("firmwares", [])
+          luts = m.get("luts", [])
+          if not luts:
+              sys.exit("ERROR: manifest.json contains 0 LUTs")
+          for fw in fws:
+              p = pathlib.Path("dist") / fw["url"]
+              if not p.is_file():
+                  sys.exit(f"ERROR: missing firmware asset {p}")
+          for lut in luts:
+              p = pathlib.Path("dist") / lut["url"]
+              if not p.is_file():
+                  sys.exit(f"ERROR: missing LUT asset {p}")
+          print(f"Verified manifest.json: {len(fws)} firmware(s), {len(luts)} LUT(s)")
+          PY
+
+      - name: Record deployment summary
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          m = json.loads(pathlib.Path("dist/manifest.json").read_text(encoding="utf-8"))
+          fws = m.get("firmwares", [])
+          luts = m.get("luts", [])
+          bi = sum(1 for x in luts if x.get("builtin"))
+          devs = [x for x in fws if x.get("is_dev")]
+          rels = [x for x in fws if not x.get("is_dev")]
+          print("### C3M1 Optical TX GitHub Pages Build")
+          print("")
+          print(f"- **Site URL**: {m.get('pages_url', '')}")
+          print(f"- **Firmware Packages (.c3fw)**: `{len(fws)}` (`{len(rels)}` release(s) + `{len(devs)}` main dev build)")
+          if rels:
+              print(f"  - Latest Release: `{rels[0]['tag']}` (`{rels[0]['filename']}`, {rels[0]['size'] / 1024:.1f} KB)")
+          if devs:
+              print(f"  - Main Dev Build: `{devs[0]['tag']}` (`{devs[0]['filename']}`, {devs[0]['size'] / 1024:.1f} KB)")
+          print(f"- **Bundled LUTs (.c3f)**: `{len(luts)}` (`{len(luts) - bi}` external SD-only, `{bi}` built-in equivalents)")
+          PY
+
+      - name: Push static site to dedicated gh-pages branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          cd dist
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Deploy C3M1 Optical TX Pages (${SHORT_SHA})"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/gh-pages
