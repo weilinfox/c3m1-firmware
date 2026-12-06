@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-Generate reproducible, parametric Kodak Gold 200 3D LUTs (.cube + C3M1 9x9x9 .c3f)
+Generate reproducible, parametric Kodak Gold 200-inspired 3D LUTs (.cube + C3M1 9x9x9 .c3f)
 tuned for C3M1's OV7725 + v0.2.6 sRGB SOOC pipeline.
+
+Note: These are procedural stylistic approximations inspired by Kodak Gold 200 film aesthetics
+and tailored to C3M1's sensor response, NOT measured densitometric 1:1 film stock reproductions.
 
 Outputs two SD-card & Optical-RX-safe variants under luts/ (<= 8-char [A-Za-z0-9_-]
 header names and stems so Optical RX auto-naming 0:LUTS/<8chars>.c3f never collides):
-  - g200.{cube,c3f}  ("G200") : Sunny classic Kodak Gold 200 (crisp warm whites, golden warmth)
-  - g200v.{cube,c3f} ("G200V"): Vintage nostalgic Gold 200 (deeper amber + soft cream highlights)
+  - g200.{cube,c3f}  ("G200") : Sunny classic Gold 200-style look (crisp warm whites, golden warmth)
+  - g200v.{cube,c3f} ("G200V"): Vintage nostalgic Gold 200-style look (deeper amber + soft cream highlights)
 
 Design principles:
   1. Anchored clean pure blacks (0,0,0 -> 0,0,0) with grounded consumer-film shadow depth

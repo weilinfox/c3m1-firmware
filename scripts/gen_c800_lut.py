@@ -3,6 +3,9 @@
 Generate a reproducible, parametric CineStill 800T / Kodak Vision3 500T-inspired
 tungsten cinema 3D LUT (.cube + C3M1 9x9x9 .c3f) tuned for C3M1's OV7725 + v0.2.6 pipeline.
 
+Note: This is a procedural stylistic approximation inspired by CineStill 800T film aesthetics
+and tailored to C3M1's sensor response, NOT a measured densitometric 1:1 film stock reproduction.
+
 Outputs an SD-card & Optical-RX-safe LUT under luts/ (4-char header "C800" -> 0:LUTS/C800.c3f):
   - c800.{cube,c3f} ("C800")
 

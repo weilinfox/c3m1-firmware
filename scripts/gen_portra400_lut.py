@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-Generate reproducible, parametric Kodak Portra 400 3D LUTs (.cube + C3M1 9x9x9 .c3f)
+Generate reproducible, parametric Kodak Portra 400-inspired 3D LUTs (.cube + C3M1 9x9x9 .c3f)
 tuned for C3M1's OV7725 + v0.2.6 sRGB SOOC pipeline.
+
+Note: These are procedural stylistic approximations inspired by Kodak Portra 400 film aesthetics
+and tailored to C3M1's sensor response, NOT measured densitometric 1:1 film stock reproductions.
 
 Outputs two SD-card & Optical-RX-safe variants under luts/ (<= 8-char [A-Za-z0-9_-]
 header names and stems so Optical RX auto-naming 0:LUTS/<8chars>.c3f never collides):
-  - p400.{cube,c3f}     ("P400")    : Balanced authentic Portra 400
-  - p400plus.{cube,c3f} ("P400Plus"): Overexposed +0.8 EV airy pastel Portra 400
+  - p400.{cube,c3f}     ("P400")    : Balanced Portra 400-style look
+  - p400plus.{cube,c3f} ("P400Plus"): Overexposed +0.8 EV airy pastel Portra 400-style look
 
 Design principles:
   1. Anchored clean pure blacks (0,0,0 -> 0,0,0) with capped deep-shadow gain so
