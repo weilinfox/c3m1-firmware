@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cangye / CAYE C3M1 (C3 Mark I) — Optical Firmware &amp; LUT Transmitter (C3OPT v1)</title>
+<title>C3M1 (C3 Mark I) — Optical Firmware &amp; LUT Transmitter (C3OPT v1)</title>
 <style>
   :root {
     --bg: #050a12;
@@ -265,7 +265,7 @@
 </head>
 <body>
 <header>
-  <h1>Cangye / CAYE C3M1 (C3 Mark I) &mdash; C3OPT v1</h1>
+  <h1 id="hdrTitle">C3M1 (C3 Mark I) &mdash; C3OPT v1</h1>
   <div class="hdr-right">
     <span id="hdrSub" class="sub">48&times;36 8-Color &bull; 3&times;RS(204,176) + Cauchy RS(K+M,K) &bull; 100% Offline</span>
     <a id="repoLink" class="btn secondary sm hidden" target="_blank" rel="noopener">GitHub</a>
@@ -280,10 +280,10 @@
   <button id="btnTimeSync" class="btn">Time Sync</button>
   <button id="btnPlay" class="btn" disabled>Start</button>
   <button id="btnFs" class="btn" disabled>Fullscreen (F)</button>
-  <span class="pill">FPS: <b id="fpsVal">8</b>
+  <span class="pill"><span id="lblFps">FPS</span>: <b id="fpsVal">8</b>
     <input id="fpsSlider" type="range" min="1" max="12" step="1" value="8" style="width:90px;vertical-align:middle">
   </span>
-  <span class="pill">Temporal FEC (M):
+  <span class="pill"><span id="lblFec">Temporal FEC (M)</span>:
     <select id="fecSelect">
       <option value="0">0 (None)</option>
       <option value="2">2 (12.5%)</option>
@@ -292,16 +292,16 @@
       <option value="8">8 (50%, 4-blk RX buf)</option>
     </select>
   </span>
-  <span class="pill">Compress:
+  <span class="pill"><span id="lblComp">Compress</span>:
     <select id="compSelect">
       <option value="auto" selected>Auto (BCJ+LZMA)</option>
       <option value="off">Off (Raw)</option>
     </select>
   </span>
-  <span class="pill">Stripe:
+  <span class="pill"><span id="lblStripe">Stripe</span>:
     <select id="stripeJump" disabled><option>--</option></select>
   </span>
-  <span class="pill">Only Stripes:
+  <span class="pill"><span id="lblOnlyStripes">Only Stripes</span>:
     <input id="stripeFilter" type="text" placeholder="all (e.g. 3,17)" disabled style="width:116px;background:var(--navy);color:var(--yellow);border:1px solid #2b4c72;border-radius:3px;font-family:inherit;padding:2px 6px;font-size:12px">
     <button id="btnFilterApply" class="btn" style="padding:2px 7px;font-size:12px" disabled>Set</button>
     <button id="btnFilterClear" class="btn" style="padding:2px 7px;font-size:12px" disabled>All</button>
@@ -314,7 +314,7 @@
     <section class="cat-card intro-card">
       <div class="intro-head">
         <div style="flex:1 1 520px;min-width:240px">
-          <h2 id="introTitle" class="intro-title">Cangye / CAYE C3M1 (C3 Mark I) &mdash; Open-Source Firmware Optical Flasher</h2>
+          <h2 id="introTitle" class="intro-title">C3M1 (C3 Mark I) &mdash; Open-Source Firmware Optical Flasher</h2>
           <p id="introDesc" class="intro-desc"></p>
         </div>
         <div class="intro-links">
@@ -366,7 +366,7 @@
   </div>
 
   <div id="dropHint">
-    <h2 id="dropHintTitle">Cangye / CAYE C3M1 (C3 Mark I) &mdash; Optical Transmitter</h2>
+    <h2 id="dropHintTitle">C3M1 (C3 Mark I) &mdash; Optical Transmitter</h2>
     <div id="dropHintWarn" class="warn-banner" style="text-align:left;margin-bottom:12px">
       <b>Not compatible with stock factory firmware.</b> First-time installation requires a full wired ST-Link flash (<code>c3m1_full.hex</code> / <code>c3m1_full.bin</code>); Optical RX requires open-source firmware <b>v0.2.5+</b>.
     </div>
@@ -1129,9 +1129,15 @@
 
   const btnCatalog     = document.getElementById('btnCatalog');
   const btnLang        = document.getElementById('btnLang');
+  const hdrTitle       = document.getElementById('hdrTitle');
   const hdrSub         = document.getElementById('hdrSub');
   const repoLink       = document.getElementById('repoLink');
   const lblFileInput   = document.getElementById('lblFileInput');
+  const lblFps         = document.getElementById('lblFps');
+  const lblFec         = document.getElementById('lblFec');
+  const lblComp        = document.getElementById('lblComp');
+  const lblStripe      = document.getElementById('lblStripe');
+  const lblOnlyStripes = document.getElementById('lblOnlyStripes');
   const btnTimeSync    = document.getElementById('btnTimeSync');
   const btnPlay        = document.getElementById('btnPlay');
   const btnFs          = document.getElementById('btnFs');
@@ -1149,7 +1155,9 @@
   const fsHud          = document.getElementById('fsHud');
   const dropZone       = document.getElementById('dropZone');
   const dropHint       = document.getElementById('dropHint');
+  const dropHintTitle  = document.getElementById('dropHintTitle');
   const dropHintWarn   = document.getElementById('dropHintWarn');
+  const dropHintBody   = document.getElementById('dropHintBody');
   const stageWrap      = document.getElementById('stageWrap');
   const catalogWrap    = document.getElementById('catalogWrap');
   const introTitle     = document.getElementById('introTitle');
@@ -1196,6 +1204,7 @@
   const I18N = {
     en: {
       langBtn: '中文',
+      repoHdrBtn: 'GitHub',
       subOffline: '48\u00d736 8-Color \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 100% Offline',
       subOnline: '48\u00d736 8-Color \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 Online + Offline',
       btnCatalogOpen: 'Online Library',
@@ -1206,12 +1215,48 @@
       start: 'Start',
       pause: 'Pause',
       fullscreen: 'Fullscreen (F)',
+      lblFps: 'FPS',
+      lblFec: 'Temporal FEC (M)',
+      fecOpts: {
+        '0': '0 (None)',
+        '2': '2 (12.5%)',
+        '4': '4 (25%, Rec)',
+        '6': '6 (37.5%, 4-blk RX buf)',
+        '8': '8 (50%, 4-blk RX buf)',
+      },
+      lblComp: 'Compress',
+      compOpts: {
+        auto: 'Auto (BCJ+LZMA)',
+        off: 'Off (Raw)',
+      },
+      lblStripe: 'Stripe',
+      lblOnlyStripes: 'Only Stripes',
+      stripePh: 'all (e.g. 3,17)',
+      btnSet: 'Set',
+      btnAll: 'All',
       noFile: 'No file loaded',
+      typeFw: 'FW',
+      typeLut: 'LUT',
+      alertFileSize: 'File must be between 1 B and 512 KB.',
+      alertNoStripes: 'No matching stripes found. Enter stripe numbers like "3,17" or "3-5,17".',
+      dropHintTitle: 'C3M1 (C3 Mark I) \u2014 Optical Transmitter',
+      dropHintBodyHtml: 'Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here &mdash; or click <b>Time Sync</b>.<br><br><b>Firmware / LUT Transfer:</b><br>1. On C3M1: open <b>CAMERA SETTINGS &gt; PC LINK</b>, then <b>long-pull the film lever (&ge; 600 ms)</b>.<br>2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b>.<br>3. Hold steady until <b>100%</b> (<b style="color:var(--green)">Green</b>=data, <b style="color:var(--cyan)">Cyan</b>=Cauchy FEC rescued). Type missing stripes (e.g. <code>3,17</code>) into <b>Only Stripes</b> to fill holes.<br><br><b>Instant Optical Time Sync (4 Hz, 3-frame verified, &lt; 1 s):</b><br>Click <b>Time Sync</b> above, then on C3M1\'s <b>Boot Date/Time</b> screen <b>long-pull the film lever (&ge; 600 ms)</b> and aim at the screen.',
+      fmtFrameStatus: (pos, total, stripe, kind, sid, passSec, fps, filtTag) =>
+        `Frame ${pos}/${total} | Stripe ${stripe} (${kind}) | SID 0x${sid} | ~${passSec}s/pass @ ${fps} fps${filtTag}`,
+      fmtKindData: (i, k) => `DATA ${i}/${k}`,
+      fmtKindFec: (i, m) => `FEC ${i}/${m}`,
+      fmtBadgeTail: (typeStr, sizeStr, numStripes, frameCount) => ` (${typeStr}, ${sizeStr}, ${numStripes}S/${frameCount}f)`,
+      clockPrefix: 'CLOCK ',
+      clockSuffix: ' (Local, 4 Hz)',
+      timeSyncStatus: (ts, ms3) => `TIME SYNC 4Hz: ${ts}.${ms3} | Aim C3M1 from Boot Date/Time (long-pull lever >= 600 ms, 3-frame lock)`,
+      timeSyncHud: (ts, ms3) => `TIME SYNC 4Hz  ${ts}.${ms3}`,
       ready: 'Ready \u2014 pick a firmware/LUT from the library, drop a local file, or click Time Sync.',
       readyOffline: 'Ready \u2014 load a firmware (.c3fw) / LUT (.c3f) or click Time Sync.',
       shortcuts: 'Esc exits Fullscreen \u2022 Space toggles Play/Pause',
-      introTitle: 'Cangye / CAYE C3M1 (C3 Mark I) \u2014 Open-Source Firmware Optical Flasher & LUT Tool',
-      introDesc: 'Web optical transmitter (C3OPT v1) for the Cangye / CAYE C3M1 (C3 Mark I) digital camera running open-source custom firmware. Wirelessly flash .c3fw firmware updates, import .c3f custom LUTs, or sync camera date/time directly from your screen.',
+      pageTitle: 'C3M1 (C3 Mark I) \u2014 Optical Firmware & LUT Transmitter (C3OPT v1)',
+      hdrTitle: 'C3M1 (C3 Mark I) \u2014 C3OPT v1',
+      introTitle: 'C3M1 (C3 Mark I) \u2014 Open-Source Firmware Optical Flasher & LUT Tool',
+      introDesc: 'Web optical transmitter (C3OPT v1) for the C3M1 (C3 Mark I) digital camera running open-source custom firmware. Wirelessly flash .c3fw firmware updates, import .c3f custom LUTs, or sync camera date/time directly from your screen.',
       introWarnHtml: '<b>\u26a0 Stock factory firmware is NOT supported!</b> First-time installation from factory firmware requires a <b>full wired flash</b> (ST-Link: <code>c3m1_full.hex</code> / <code>c3m1_full.bin</code>) to install the dual-partition Bootloader v2 + App. Once running open-source firmware <b>v0.2.5+</b>, you can upgrade <code>.c3fw</code> and transfer <code>.c3f</code> LUTs wirelessly from this page.',
       introGuideBtn: 'First-Time Full Flash Guide',
       introRepoBtn: 'GitHub Repo',
@@ -1253,6 +1298,7 @@
     },
     zh: {
       langBtn: 'EN',
+      repoHdrBtn: 'GitHub \u4ed3\u5e93',
       subOffline: '48\u00d736 8\u8272 \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 \u7eaf\u79bb\u7ebf',
       subOnline: '48\u00d736 8\u8272 \u2022 3\u00d7RS(204,176) + Cauchy RS(K+M,K) \u2022 \u5728\u7ebf\u9009\u5305 / \u79bb\u7ebf\u53ef\u7528',
       btnCatalogOpen: '\u5728\u7ebf\u56fa\u4ef6 / LUT \u5e93',
@@ -1263,18 +1309,54 @@
       start: '\u5f00\u59cb',
       pause: '\u6682\u505c',
       fullscreen: '\u5168\u5c4f (F)',
+      lblFps: '\u5e27\u7387',
+      lblFec: '\u5197\u4f59\u6821\u9a8c (M)',
+      fecOpts: {
+        '0': '0 (\u65e0\u5197\u4f59)',
+        '2': '2 (12.5%)',
+        '4': '4 (25%, \u63a8\u8350)',
+        '6': '6 (37.5%, 4\u5757\u7f13\u51b2)',
+        '8': '8 (50%, 4\u5757\u7f13\u51b2)',
+      },
+      lblComp: '\u538b\u7f29',
+      compOpts: {
+        auto: '\u81ea\u52a8 (BCJ+LZMA)',
+        off: '\u5173\u95ed (\u539f\u59cb)',
+      },
+      lblStripe: '\u6761\u5e26',
+      lblOnlyStripes: '\u4ec5\u4f20\u6761\u5e26',
+      stripePh: '\u5168\u90e8 (\u5982 3,17)',
+      btnSet: '\u5e94\u7528',
+      btnAll: '\u5168\u90e8',
       noFile: '\u672a\u52a0\u8f7d\u6587\u4ef6',
+      typeFw: '\u56fa\u4ef6',
+      typeLut: '\u6ee4\u955c',
+      alertFileSize: '\u6587\u4ef6\u5927\u5c0f\u5fc5\u987b\u5728 1 B \u5230 512 KB \u4e4b\u95f4\u3002',
+      alertNoStripes: '\u672a\u627e\u5230\u5339\u914d\u7684\u6761\u5e26\u7f16\u53f7\uff0c\u8bf7\u8f93\u5165\u5982 "3,17" \u6216 "3-5,17"\u3002',
+      dropHintTitle: '\u6ca7\u91ce\u6570\u5b57\u5f71\u50cf\u7cfb\u7edf C3M1 (C3 Mark I) \u2014 \u5149\u5b66\u4f20\u8f93\u5de5\u5177',
+      dropHintBodyHtml: '\u5c06 <code>c3m1_app.c3fw</code> \u56fa\u4ef6\u6216 <code>*.c3f</code> \u6ee4\u955c\u62d6\u5165\u6b64\u5904\uff0c\u6216\u70b9\u51fb\u4e0a\u65b9 <b>\u5149\u5b66\u6821\u65f6</b>\u3002<br><br><b>\u56fa\u4ef6 / \u6ee4\u955c\u5149\u4f20\u6b65\u9aa4\uff1a</b><br>1. \u5728 C3M1 \u4e0a\u6253\u5f00 <b>\u76f8\u673a\u8bbe\u7f6e &gt; \u7535\u8111\u8054\u673a</b>\uff0c<b>\u957f\u62c9\u8fc7\u7247\u62e8\u6746 (&ge; 600 ms)</b>\u3002<br>2. \u70b9\u51fb <b>\u5168\u5c4f (F)</b> \u5e76\u5c06\u955c\u5934\u8ddd\u5c4f\u5e55\u7ea6 30&ndash;50 cm \u5bf9\u51c6\u753b\u9762\uff0c\u76f4\u81f3\u56db\u89d2\u9776\u6807\u5168\u90e8\u53d8 <b style="color:var(--green)">\u7eff\u8272</b>\u3002<br>3. \u4fdd\u6301\u7a33\u5b9a\u76f4\u81f3 <b>100%</b>\uff08<b style="color:var(--green)">\u7eff\u8272</b>=\u6570\u636e\u5757\uff0c<b style="color:var(--cyan)">\u9752\u8272</b>=Cauchy \u5197\u4f59\u6062\u590d\uff09\u3002\u5982\u6709\u7f3a\u6f0f\u6761\u5e26\uff0c\u53ef\u5728 <b>\u4ec5\u4f20\u6761\u5e26</b> \u8f93\u5165\u7f16\u53f7\uff08\u5982 <code>3,17</code>\uff09\u5b9a\u5411\u8865\u4f20\u3002<br><br><b>\u5149\u5b66\u6821\u65f6\uff084 Hz\uff0c\u4e09\u5e27\u6821\u9a8c\uff0c&lt; 1 \u79d2\uff09\uff1a</b><br>\u70b9\u51fb\u4e0a\u65b9 <b>\u5149\u5b66\u6821\u65f6</b>\uff0c\u5728 C3M1 \u5f00\u673a <b>\u65e5\u671f/\u65f6\u95f4\u8bbe\u5b9a</b> \u754c\u9762 <b>\u957f\u62c9\u8fc7\u7247\u62e8\u6746 (&ge; 600 ms)</b> \u5bf9\u51c6\u5c4f\u5e55\u5373\u53ef\u3002',
+      fmtFrameStatus: (pos, total, stripe, kind, sid, passSec, fps, filtTag) =>
+        `\u7b2c ${pos}/${total} \u5e27 | \u6761\u5e26 S${stripe} (${kind}) | \u4f1a\u8bdd 0x${sid} | \u7ea6 ${passSec}s/\u8f6e @ ${fps} fps${filtTag}`,
+      fmtKindData: (i, k) => `\u6570\u636e ${i}/${k}`,
+      fmtKindFec: (i, m) => `\u6821\u9a8c ${i}/${m}`,
+      fmtBadgeTail: (typeStr, sizeStr, numStripes, frameCount) => ` (${typeStr}, ${sizeStr}, ${numStripes}\u6761\u5e26/${frameCount}\u5e27)`,
+      clockPrefix: '\u672c\u5730\u65f6\u95f4 ',
+      clockSuffix: ' (4 Hz)',
+      timeSyncStatus: (ts, ms3) => `\u5149\u5b66\u6821\u65f6 4Hz: ${ts}.${ms3} | \u5728\u5f00\u673a\u65e5\u671f/\u65f6\u95f4\u754c\u9762\u957f\u62c9\u62e8\u6746 >= 600 ms \u5bf9\u51c6\u5c4f\u5e55\uff083 \u5e27\u9501\u5b9a\uff09`,
+      timeSyncHud: (ts, ms3) => `\u5149\u5b66\u6821\u65f6 4Hz  ${ts}.${ms3}`,
       ready: '\u5c31\u7eea \u2014 \u53ef\u5728\u4e0a\u65b9\u76f4\u63a5\u9009\u62e9\u56fa\u4ef6\u7248\u672c / LUT\uff0c\u6216\u62d6\u5165\u672c\u5730\u6587\u4ef6 / \u70b9\u51fb\u5149\u5b66\u6821\u65f6\u3002',
       readyOffline: '\u5c31\u7eea \u2014 \u8bf7\u52a0\u8f7d\u56fa\u4ef6 (.c3fw) / \u6ee4\u955c (.c3f) \u6216\u70b9\u51fb\u5149\u5b66\u6821\u65f6\u3002',
       shortcuts: 'Esc \u9000\u51fa\u5168\u5c4f \u2022 \u7a7a\u683c \u64ad\u653e/\u6682\u505c',
-      introTitle: '\u82cd\u91ce Cangye / CAYE C3M1\uff08C3 Mark I\uff09\u5f00\u6e90\u56fa\u4ef6 \u2014 \u5728\u7ebf\u5149\u4f20\u5237\u673a\u4e0e\u6ee4\u955c\u5de5\u5177',
-      introDesc: '\u672c\u7f51\u9875\u4e13\u7528\u4e8e Cangye / CAYE C3M1\uff08C3 Mark I\uff09\u5f00\u6e90\u81ea\u5b9a\u4e49\u56fa\u4ef6\uff0c\u901a\u8fc7\u5c4f\u5e55\u5149\u5b66\u7f16\u7801\uff08C3OPT v1\uff09\u65e0\u7ebf\u4f20\u8f93 .c3fw \u56fa\u4ef6\u5347\u7ea7\u5305\u3001.c3f \u5916\u7f6e\u6ee4\u955c\u53ca 4 Hz \u5149\u5b66\u5bf9\u65f6\u3002',
+      pageTitle: '\u6ca7\u91ce\u6570\u5b57\u5f71\u50cf\u7cfb\u7edf C3M1 (C3 Mark I) \u2014 \u5728\u7ebf\u5149\u4f20\u5237\u673a\u4e0e\u6ee4\u955c\u5de5\u5177',
+      hdrTitle: '\u6ca7\u91ce\u6570\u5b57\u5f71\u50cf\u7cfb\u7edf C3M1 (C3 Mark I) \u2014 C3OPT v1',
+      introTitle: '\u6ca7\u91ce\u6570\u5b57\u5f71\u50cf\u7cfb\u7edf C3M1\uff08C3 Mark I\uff09\u5f00\u6e90\u56fa\u4ef6 \u2014 \u5728\u7ebf\u5149\u4f20\u5237\u673a\u4e0e\u6ee4\u955c\u5de5\u5177',
+      introDesc: '\u672c\u7f51\u9875\u4e13\u7528\u4e8e\u6ca7\u91ce\u6570\u5b57\u5f71\u50cf\u7cfb\u7edf C3M1\uff08C3 Mark I\uff09\u5f00\u6e90\u81ea\u5b9a\u4e49\u56fa\u4ef6\uff0c\u901a\u8fc7\u5c4f\u5e55\u5149\u5b66\u7f16\u7801\uff08C3OPT v1\uff09\u65e0\u7ebf\u4f20\u8f93 .c3fw \u56fa\u4ef6\u5347\u7ea7\u5305\u3001.c3f \u5916\u7f6e\u6ee4\u955c\u53ca 4 Hz \u5149\u5b66\u5bf9\u65f6\u3002',
       introWarnHtml: '<b>\u26a0 \u539f\u5382\u56fa\u4ef6\u65e0\u6cd5\u4f7f\u7528\u672c\u7f51\u9875\uff01</b>\u9996\u6b21\u4ece\u539f\u5382\u56fa\u4ef6\u5237\u5165\u5f00\u6e90\u56fa\u4ef6\uff0c<b>\u5fc5\u987b\u5148\u4f7f\u7528 ST-Link \u6267\u884c\u4e00\u6b21\u5168\u91cf\u70e7\u5f55</b>\uff08<code>c3m1_full.hex</code> / <code>c3m1_full.bin</code>\uff0c\u5199\u5165\u53cc\u5206\u533a Bootloader v2 + App\uff09\u3002\u5237\u5165\u5f00\u6e90\u56fa\u4ef6 <b>v0.2.5+</b> \u540e\uff0c\u540e\u7eed\u5373\u53ef\u514d\u62c6\u673a\u901a\u8fc7\u672c\u9875\u65e0\u7ebf\u5149\u4f20\u5347\u7ea7 <code>.c3fw</code> \u4e0e\u5bfc\u5165 <code>.c3f</code> \u6ee4\u955c\u3002',
       introGuideBtn: '\u9996\u6b21\u5168\u91cf\u70e7\u5f55\u6559\u7a0b',
       introRepoBtn: 'GitHub \u9879\u76ee\u4e3b\u9875',
       guideDocPath: '/blob/main/BUILD_cn.md',
       fwTitle: '\u5728\u7ebf\u56fa\u4ef6\u7248\u672c (.c3fw)',
-      fwAllRel: '\u5168\u90e8 Releases',
+      fwAllRel: '\u5168\u90e8\u53d1\u884c\u7248',
       resumeTx: '\u8fd4\u56de\u5149\u4f20\u753b\u9762',
       fwEmpty: '\u6682\u65e0\u5df2\u53d1\u5e03\u7684 .c3fw \u56fa\u4ef6\u5305\uff0c\u53ef\u76f4\u63a5\u62d6\u5165\u672c\u5730 .c3fw \u6587\u4ef6\u3002',
       fwFlashBtn: '\u52a0\u8f7d\u5e76\u5149\u4f20\u56fa\u4ef6',
@@ -1289,7 +1371,7 @@
       metaVer: '\u7248\u672c',
       metaCommit: '\u63d0\u4ea4',
       metaSize: '\u5927\u5c0f',
-      metaBl: '\u6700\u4f4e BL',
+      metaBl: '\u6700\u4f4e Bootloader',
       metaSha: 'SHA-256',
       lutTitle: '\u5728\u7ebf\u6ee4\u955c\u5e93 (.c3f)',
       filterAll: '\u5168\u90e8',
@@ -1373,16 +1455,35 @@
   function applyStaticLabels() {
     const t = tr();
     btnLang.textContent = t.langBtn;
+    repoLink.textContent = t.repoHdrBtn;
     hdrSub.textContent = catalogData ? t.subOnline : t.subOffline;
     lblFileInput.textContent = t.loadLocal;
+    lblFps.textContent = t.lblFps;
+    lblFec.textContent = t.lblFec;
+    for (const opt of fecSelect.options) {
+      if (t.fecOpts[opt.value]) opt.textContent = t.fecOpts[opt.value];
+    }
+    lblComp.textContent = t.lblComp;
+    for (const opt of compSelect.options) {
+      if (t.compOpts[opt.value]) opt.textContent = t.compOpts[opt.value];
+    }
+    lblStripe.textContent = t.lblStripe;
+    lblOnlyStripes.textContent = t.lblOnlyStripes;
+    stripeFilter.placeholder = t.stripePh;
+    btnFilterApply.textContent = t.btnSet;
+    btnFilterClear.textContent = t.btnAll;
     btnTimeSync.textContent = timeSyncMode ? t.stopTimeSync : t.timeSync;
     btnPlay.textContent = playing ? t.pause : t.start;
     btnFs.textContent = t.fullscreen;
+    document.title = t.pageTitle;
+    hdrTitle.textContent = t.hdrTitle;
     statusRight.textContent = t.shortcuts;
     introTitle.textContent = t.introTitle;
     introDesc.textContent = t.introDesc;
     introWarn.innerHTML = t.introWarnHtml;
+    dropHintTitle.textContent = t.dropHintTitle;
     dropHintWarn.innerHTML = t.introWarnHtml;
+    dropHintBody.innerHTML = t.dropHintBodyHtml;
     introGuideLink.textContent = t.introGuideBtn;
     introRepoLink.textContent = t.introRepoBtn;
     const baseRepo = (catalogData && isSafeHttpUrl(catalogData.repo_url))
@@ -1401,7 +1502,12 @@
     fwCompatNote.textContent = t.fwCompat;
     lutSectionTitle.textContent = t.lutTitle;
     quickGuideText.innerHTML = t.guideHtml;
-    if (!timeSyncMode && !origFileBytes) {
+    if (timeSyncMode) {
+      renderTimeSyncFrame(true);
+    } else if (origFileBytes && frames.length) {
+      updateStats();
+      renderCurrent();
+    } else {
       fileBadge.textContent = t.noFile;
       statusLeft.textContent = catalogData ? t.ready : t.readyOffline;
     }
@@ -1655,7 +1761,7 @@
       if (want.has(frames[i].stripe)) subset.push(i);
     }
     if (!subset.length) {
-      alert('No matching stripes found. Enter stripe numbers like "3,17" or "3-5,17".');
+      alert(tr().alertNoStripes);
       return;
     }
     /* Keeps exact same sessionId so C3M1 seamlessly fills only the missing stripes! */
@@ -1724,22 +1830,24 @@
 
   function renderCurrent() {
     if (!playIndices.length) return;
+    const t = tr();
     const f = frames[playIndices[playPos]];
     drawFrame(f.raw);
-    const kind = f.sym < f.k ? `DATA ${f.sym + 1}/${f.k}` : `FEC ${f.sym - f.k + 1}/${f.m}`;
+    const kind = f.sym < f.k ? t.fmtKindData(f.sym + 1, f.k) : t.fmtKindFec(f.sym - f.k + 1, f.m);
     const fps  = parseInt(fpsSlider.value, 10);
     const passSec = (playIndices.length / fps).toFixed(1);
     const filtTag = filterLabel ? ` | ${filterLabel}` : '';
-    const txt = `Frame ${playPos + 1}/${playIndices.length} | Stripe ${f.stripe} (${kind}) | SID 0x${sessionId.toString(16).padStart(2,'0')} | ~${passSec}s/pass @ ${fps} fps${filtTag}`;
-    statusLeft.textContent = txt;
+    const sid = sessionId.toString(16).padStart(2, '0');
+    statusLeft.textContent = t.fmtFrameStatus(playPos + 1, playIndices.length, f.stripe, kind, sid, passSec, fps, filtTag);
     fsHud.textContent = `${playPos + 1}/${playIndices.length}  S${f.stripe} ${kind}${filterLabel ? '  ' + filterLabel : ''}`;
   }
 
   function updateStats() {
     if (!origFileBytes || !fileBytes) return;
+    const t = tr();
     const origKb = (origFileBytes.length / 1024).toFixed(1);
     const txKb   = (fileBytes.length / 1024).toFixed(1);
-    const typeStr = (fileFlags & 7) === 0 ? 'FW' : 'LUT';
+    const typeStr = (fileFlags & 7) === 0 ? t.typeFw : t.typeLut;
     const compMode = fileFlags & 0x18;
     const numStripes = Math.ceil(Math.ceil(fileBytes.length / BLOCK_BYTES) / STRIPE_MAX_K);
     let sizeStr = `${origKb} KB`;
@@ -1751,7 +1859,7 @@
     const b = document.createElement('b');
     b.textContent = fileName;
     fileBadge.appendChild(b);
-    fileBadge.appendChild(document.createTextNode(` (${typeStr}, ${sizeStr}, ${numStripes}S/${frames.length}f)`));
+    fileBadge.appendChild(document.createTextNode(t.fmtBadgeTail(typeStr, sizeStr, numStripes, frames.length)));
   }
 
   function stepFrame() {
@@ -1789,13 +1897,14 @@
     drawFrame(packTimeFrame(now, timeSyncSeq));
     const ts  = fmtLocalDateTime(now);
     const ms3 = String(now.getMilliseconds()).padStart(3, '0');
+    const t = tr();
     fileBadge.textContent = '';
     const b = document.createElement('b');
-    b.textContent = `CLOCK ${ts}`;
+    b.textContent = `${t.clockPrefix}${ts}`;
     fileBadge.appendChild(b);
-    fileBadge.appendChild(document.createTextNode(' (Local, 4 Hz)'));
-    statusLeft.textContent = `TIME SYNC 4Hz: ${ts}.${ms3} | Aim C3M1 from Boot Date/Time (long-pull lever >= 600 ms, 3-frame lock)`;
-    fsHud.textContent = `TIME SYNC 4Hz  ${ts}.${ms3}`;
+    fileBadge.appendChild(document.createTextNode(t.clockSuffix));
+    statusLeft.textContent = t.timeSyncStatus(ts, ms3);
+    fsHud.textContent = t.timeSyncHud(ts, ms3);
   }
 
   function setTimeSyncMode(on) {
@@ -1834,7 +1943,7 @@
 
   function loadBuffer(buf, name) {
     if (!buf || buf.length === 0 || buf.length > 512 * 1024) {
-      alert('File must be between 1 B and 512 KB.');
+      alert(tr().alertFileSize);
       return false;
     }
     if (timeSyncMode) setTimeSyncMode(false);
