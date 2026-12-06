@@ -261,7 +261,7 @@ def safe_path_segment(value: str) -> str:
 
 
 class _CrossHostStripAuthRedirect(urllib.request.HTTPRedirectHandler):
-    """Strip Authorization header when GitHub API redirects asset downloads to S3/CDN."""
+    """Strip GitHub auth/API headers when redirecting asset or artifact downloads to CDN/Blob."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -270,11 +270,27 @@ class _CrossHostStripAuthRedirect(urllib.request.HTTPRedirectHandler):
         old_host = urllib.parse.urlparse(req.full_url).hostname or ""
         new_host = urllib.parse.urlparse(newurl).hostname or ""
         if old_host.lower() != new_host.lower():
-            new_req.remove_header("Authorization")
+            return urllib.request.Request(
+                new_req.full_url,
+                headers={"User-Agent": "c3m1-pages-builder/1.0"},
+                origin_req_host=new_req.origin_req_host,
+                unverifiable=True,
+            )
         return new_req
 
 
 _URL_OPENER = urllib.request.build_opener(_CrossHostStripAuthRedirect())
+
+
+def _fmt_url_error(exc: urllib.error.URLError) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="replace").strip().replace("\n", " ")[:240]
+        except Exception:
+            pass
+        return f"HTTP {exc.code} {exc.reason}" + (f" ({body})" if body else "")
+    return str(exc)
 
 
 def github_get_json(url: str, token: str) -> Tuple[Any, Dict[str, str]]:
@@ -292,11 +308,18 @@ def github_get_json(url: str, token: str) -> Tuple[Any, Dict[str, str]]:
         return json.loads(body), resp_headers
 
 
-def github_download_bytes(url: str, token: str) -> bytes:
+def github_download_bytes(
+    url: str,
+    token: str,
+    accept: str = "application/octet-stream",
+    api_version: bool = False,
+) -> bytes:
     headers = {
-        "Accept": "application/octet-stream",
+        "Accept": accept,
         "User-Agent": "c3m1-pages-builder/1.0",
     }
+    if api_version:
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
@@ -338,7 +361,7 @@ def fetch_latest_main_dev_firmware(
     try:
         runs_data, _ = github_get_json(runs_url, token)
     except urllib.error.URLError as exc:
-        print(f"[pages] Warning: could not query {workflow_file} runs on {branch}: {exc}")
+        print(f"[pages] Warning: could not query {workflow_file} runs on {branch}: {_fmt_url_error(exc)}")
         return None
 
     runs = runs_data.get("workflow_runs") if isinstance(runs_data, dict) else None
@@ -356,7 +379,7 @@ def fetch_latest_main_dev_firmware(
         try:
             art_data, _ = github_get_json(art_url, token)
         except urllib.error.URLError as exc:
-            print(f"[pages] Warning: could not list artifacts for run {run_id}: {exc}")
+            print(f"[pages] Warning: could not list artifacts for run {run_id}: {_fmt_url_error(exc)}")
             continue
         artifacts = art_data.get("artifacts") if isinstance(art_data, dict) else None
         if not isinstance(artifacts, list):
@@ -376,9 +399,14 @@ def fetch_latest_main_dev_firmware(
         short_sha = head_sha[:7]
         print(f"[pages] Downloading main dev artifact from run #{run.get('run_number')} ({short_sha}) ...")
         try:
-            zip_bytes = github_download_bytes(str(chosen["archive_download_url"]), token)
+            zip_bytes = github_download_bytes(
+                str(chosen["archive_download_url"]),
+                token,
+                accept="application/vnd.github+json",
+                api_version=True,
+            )
         except urllib.error.URLError as exc:
-            print(f"[pages] Warning: failed to download artifact zip for run {run_id}: {exc}")
+            print(f"[pages] Warning: failed to download artifact zip for run {run_id}: {_fmt_url_error(exc)}")
             continue
 
         c3fw_blob = None
