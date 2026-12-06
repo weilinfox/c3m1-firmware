@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>C3M1 Optical Firmware &amp; LUT Transmitter (C3OPT v1)</title>
+<title>Cangye / CAYE C3M1 (C3 Mark I) — Optical Firmware &amp; LUT Transmitter (C3OPT v1)</title>
 <style>
   :root {
     --bg: #050a12;
@@ -102,6 +102,35 @@
     border-radius: 8px;
     padding: 14px 16px;
   }
+  .intro-card {
+    background: linear-gradient(180deg, rgba(0, 36, 66, 0.72), rgba(8, 19, 34, 0.96));
+    border-color: rgba(0, 255, 255, 0.45);
+  }
+  .intro-head {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .intro-title {
+    margin: 0 0 6px 0; font-size: 16px; color: var(--yellow);
+  }
+  .intro-desc {
+    margin: 0; font-size: 12.5px; line-height: 1.55; color: #c4d8ec;
+  }
+  .intro-links {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .warn-banner {
+    margin-top: 10px;
+    padding: 8px 11px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 82, 82, 0.58);
+    background: rgba(255, 82, 82, 0.12);
+    color: #ffd0d0;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  .warn-banner b { color: #ff8a80; }
+  .warn-banner code { color: var(--yellow); }
   .cat-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 10px; flex-wrap: wrap;
@@ -236,7 +265,7 @@
 </head>
 <body>
 <header>
-  <h1>C3M1 OPTICAL TRANSMITTER &mdash; C3OPT v1</h1>
+  <h1>Cangye / CAYE C3M1 (C3 Mark I) &mdash; C3OPT v1</h1>
   <div class="hdr-right">
     <span id="hdrSub" class="sub">48&times;36 8-Color &bull; 3&times;RS(204,176) + Cauchy RS(K+M,K) &bull; 100% Offline</span>
     <a id="repoLink" class="btn secondary sm hidden" target="_blank" rel="noopener">GitHub</a>
@@ -282,6 +311,20 @@
 
 <main id="dropZone">
   <div id="catalogWrap">
+    <section class="cat-card intro-card">
+      <div class="intro-head">
+        <div style="flex:1 1 520px;min-width:240px">
+          <h2 id="introTitle" class="intro-title">Cangye / CAYE C3M1 (C3 Mark I) &mdash; Open-Source Firmware Optical Flasher</h2>
+          <p id="introDesc" class="intro-desc"></p>
+        </div>
+        <div class="intro-links">
+          <a id="introGuideLink" class="btn sm" target="_blank" rel="noopener">First-Time Flash Guide</a>
+          <a id="introRepoLink" class="btn secondary sm hidden" target="_blank" rel="noopener">GitHub Repo</a>
+        </div>
+      </div>
+      <div id="introWarn" class="warn-banner"></div>
+    </section>
+
     <section class="cat-card">
       <div class="cat-head">
         <h2>
@@ -323,8 +366,12 @@
   </div>
 
   <div id="dropHint">
-    <h2 id="dropHintTitle">Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here &mdash; or click <b>Time Sync</b></h2>
+    <h2 id="dropHintTitle">Cangye / CAYE C3M1 (C3 Mark I) &mdash; Optical Transmitter</h2>
+    <div id="dropHintWarn" class="warn-banner" style="text-align:left;margin-bottom:12px">
+      <b>Not compatible with stock factory firmware.</b> First-time installation requires a full wired ST-Link flash (<code>c3m1_full.hex</code> / <code>c3m1_full.bin</code>); Optical RX requires open-source firmware <b>v0.2.5+</b>.
+    </div>
     <p id="dropHintBody">
+      Drop <code>c3m1_app.c3fw</code> or <code>*.c3f</code> LUT here &mdash; or click <b>Time Sync</b>.<br><br>
       <b>Firmware / LUT Transfer:</b><br>
       1. On C3M1: open <b>CAMERA SETTINGS &gt; PC LINK</b>, then <b>long-pull the film lever (&ge; 600 ms)</b>.<br>
       2. Click <b>Fullscreen (F)</b> and aim C3M1 at the screen (~30&ndash;50 cm away) until all 4 corner targets turn <b style="color:var(--green)">GREEN</b>.<br>
@@ -1102,8 +1149,14 @@
   const fsHud          = document.getElementById('fsHud');
   const dropZone       = document.getElementById('dropZone');
   const dropHint       = document.getElementById('dropHint');
+  const dropHintWarn   = document.getElementById('dropHintWarn');
   const stageWrap      = document.getElementById('stageWrap');
   const catalogWrap    = document.getElementById('catalogWrap');
+  const introTitle     = document.getElementById('introTitle');
+  const introDesc      = document.getElementById('introDesc');
+  const introWarn      = document.getElementById('introWarn');
+  const introGuideLink = document.getElementById('introGuideLink');
+  const introRepoLink  = document.getElementById('introRepoLink');
   const fwSectionTitle = document.getElementById('fwSectionTitle');
   const fwCountTag     = document.getElementById('fwCountTag');
   const btnResumeTx    = document.getElementById('btnResumeTx');
@@ -1157,6 +1210,12 @@
       ready: 'Ready \u2014 pick a firmware/LUT from the library, drop a local file, or click Time Sync.',
       readyOffline: 'Ready \u2014 load a firmware (.c3fw) / LUT (.c3f) or click Time Sync.',
       shortcuts: 'Esc exits Fullscreen \u2022 Space toggles Play/Pause',
+      introTitle: 'Cangye / CAYE C3M1 (C3 Mark I) \u2014 Open-Source Firmware Optical Flasher & LUT Tool',
+      introDesc: 'Web optical transmitter (C3OPT v1) for the Cangye / CAYE C3M1 (C3 Mark I) digital camera running open-source custom firmware. Wirelessly flash .c3fw firmware updates, import .c3f custom LUTs, or sync camera date/time directly from your screen.',
+      introWarnHtml: '<b>\u26a0 Stock factory firmware is NOT supported!</b> First-time installation from factory firmware requires a <b>full wired flash</b> (ST-Link: <code>c3m1_full.hex</code> / <code>c3m1_full.bin</code>) to install the dual-partition Bootloader v2 + App. Once running open-source firmware <b>v0.2.5+</b>, you can upgrade <code>.c3fw</code> and transfer <code>.c3f</code> LUTs wirelessly from this page.',
+      introGuideBtn: 'First-Time Full Flash Guide',
+      introRepoBtn: 'GitHub Repo',
+      guideDocPath: '/blob/main/BUILD.md',
       fwTitle: 'Firmware Releases (.c3fw)',
       fwAllRel: 'All Releases',
       resumeTx: 'Back to Optical TX',
@@ -1208,6 +1267,12 @@
       ready: '\u5c31\u7eea \u2014 \u53ef\u5728\u4e0a\u65b9\u76f4\u63a5\u9009\u62e9\u56fa\u4ef6\u7248\u672c / LUT\uff0c\u6216\u62d6\u5165\u672c\u5730\u6587\u4ef6 / \u70b9\u51fb\u5149\u5b66\u6821\u65f6\u3002',
       readyOffline: '\u5c31\u7eea \u2014 \u8bf7\u52a0\u8f7d\u56fa\u4ef6 (.c3fw) / \u6ee4\u955c (.c3f) \u6216\u70b9\u51fb\u5149\u5b66\u6821\u65f6\u3002',
       shortcuts: 'Esc \u9000\u51fa\u5168\u5c4f \u2022 \u7a7a\u683c \u64ad\u653e/\u6682\u505c',
+      introTitle: '\u82cd\u91ce Cangye / CAYE C3M1\uff08C3 Mark I\uff09\u5f00\u6e90\u56fa\u4ef6 \u2014 \u5728\u7ebf\u5149\u4f20\u5237\u673a\u4e0e\u6ee4\u955c\u5de5\u5177',
+      introDesc: '\u672c\u7f51\u9875\u4e13\u7528\u4e8e Cangye / CAYE C3M1\uff08C3 Mark I\uff09\u5f00\u6e90\u81ea\u5b9a\u4e49\u56fa\u4ef6\uff0c\u901a\u8fc7\u5c4f\u5e55\u5149\u5b66\u7f16\u7801\uff08C3OPT v1\uff09\u65e0\u7ebf\u4f20\u8f93 .c3fw \u56fa\u4ef6\u5347\u7ea7\u5305\u3001.c3f \u5916\u7f6e\u6ee4\u955c\u53ca 4 Hz \u5149\u5b66\u5bf9\u65f6\u3002',
+      introWarnHtml: '<b>\u26a0 \u539f\u5382\u56fa\u4ef6\u65e0\u6cd5\u4f7f\u7528\u672c\u7f51\u9875\uff01</b>\u9996\u6b21\u4ece\u539f\u5382\u56fa\u4ef6\u5237\u5165\u5f00\u6e90\u56fa\u4ef6\uff0c<b>\u5fc5\u987b\u5148\u4f7f\u7528 ST-Link \u6267\u884c\u4e00\u6b21\u5168\u91cf\u70e7\u5f55</b>\uff08<code>c3m1_full.hex</code> / <code>c3m1_full.bin</code>\uff0c\u5199\u5165\u53cc\u5206\u533a Bootloader v2 + App\uff09\u3002\u5237\u5165\u5f00\u6e90\u56fa\u4ef6 <b>v0.2.5+</b> \u540e\uff0c\u540e\u7eed\u5373\u53ef\u514d\u62c6\u673a\u901a\u8fc7\u672c\u9875\u65e0\u7ebf\u5149\u4f20\u5347\u7ea7 <code>.c3fw</code> \u4e0e\u5bfc\u5165 <code>.c3f</code> \u6ee4\u955c\u3002',
+      introGuideBtn: '\u9996\u6b21\u5168\u91cf\u70e7\u5f55\u6559\u7a0b',
+      introRepoBtn: 'GitHub \u9879\u76ee\u4e3b\u9875',
+      guideDocPath: '/blob/main/BUILD_cn.md',
       fwTitle: '\u5728\u7ebf\u56fa\u4ef6\u7248\u672c (.c3fw)',
       fwAllRel: '\u5168\u90e8 Releases',
       resumeTx: '\u8fd4\u56de\u5149\u4f20\u753b\u9762',
@@ -1314,6 +1379,18 @@
     btnPlay.textContent = playing ? t.pause : t.start;
     btnFs.textContent = t.fullscreen;
     statusRight.textContent = t.shortcuts;
+    introTitle.textContent = t.introTitle;
+    introDesc.textContent = t.introDesc;
+    introWarn.innerHTML = t.introWarnHtml;
+    dropHintWarn.innerHTML = t.introWarnHtml;
+    introGuideLink.textContent = t.introGuideBtn;
+    introRepoLink.textContent = t.introRepoBtn;
+    const baseRepo = (catalogData && isSafeHttpUrl(catalogData.repo_url))
+      ? catalogData.repo_url
+      : 'https://github.com/weilinfox/c3m1-firmware';
+    introGuideLink.href = baseRepo + t.guideDocPath;
+    introRepoLink.href = baseRepo;
+    introRepoLink.classList.remove('hidden');
     fwSectionTitle.textContent = t.fwTitle;
     fwAllReleases.textContent = t.fwAllRel;
     btnResumeTx.textContent = t.resumeTx;
