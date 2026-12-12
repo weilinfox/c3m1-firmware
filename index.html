@@ -1,0 +1,2916 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cangye / CAYE C3M1 / C3 Mark 1 — Optical Firmware &amp; LUT Transmitter (C3OPT v1)</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --surface: #121722;
+    --surface-2: #171e2c;
+    --surface-hover: #1d2638;
+    --border: #252f43;
+    --border-strong: #364561;
+    --text: #e8eef8;
+    --text-dim: #9aa9c1;
+    --text-muted: #6c7d97;
+    --accent: #38bdf8;
+    --accent-solid: #0ea5e9;
+    --accent-hover: #0284c7;
+    --amber: #f59e0b;
+    --amber-bg: rgba(245, 158, 11, 0.11);
+    --amber-border: rgba(245, 158, 11, 0.42);
+    --emerald: #22c55e;
+    --emerald-bg: rgba(34, 197, 94, 0.11);
+    --emerald-border: rgba(34, 197, 94, 0.38);
+    --rose: #f87171;
+    --rose-bg: rgba(248, 113, 113, 0.10);
+    --rose-border: rgba(248, 113, 113, 0.42);
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --radius: 10px;
+    --radius-sm: 6px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  code, .mono { font-family: var(--font-mono); }
+  a { color: inherit; }
+  button, input, select { font-family: inherit; }
+  .hidden { display: none !important; }
+
+  /* ==================== App Shell ==================== */
+  #app {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* ==================== Browse Workspace ==================== */
+  #workspaceView {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .topbar {
+    height: 56px;
+    flex-shrink: 0;
+    background: rgba(18, 23, 34, 0.94);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 28px; height: 28px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #1a2438, #0f1624);
+    border: 1px solid var(--border-strong);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--accent);
+  }
+  .brand-text {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .brand-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brand-proto {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  .nav-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+  }
+  .nav-tab {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    padding: 5px 13px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.15s, color 0.15s;
+    white-space: nowrap;
+  }
+  .nav-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+  .nav-tab.active {
+    background: var(--surface-hover);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+  .tab-count {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 0 5px;
+    border-radius: 999px;
+  }
+  .nav-tab.active .tab-count { color: var(--accent); background: rgba(56, 189, 248, 0.14); }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  /* Buttons */
+  .btn, label.btn, a.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s, transform 0.08s;
+  }
+  .btn:hover, label.btn:hover, a.btn:hover {
+    background: var(--surface-hover);
+    border-color: #4b5e80;
+  }
+  .btn:active { transform: translateY(0.5px); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.primary {
+    background: var(--accent-solid);
+    border-color: #38bdf8;
+    color: #031522;
+    font-weight: 600;
+  }
+  .btn.primary:hover { background: #38bdf8; border-color: #7dd3fc; }
+  .btn.ghost {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--text-dim);
+  }
+  .btn.ghost:hover { color: var(--text); background: var(--surface-2); border-color: var(--border-strong); }
+  .btn.emerald {
+    background: var(--emerald-bg);
+    border-color: var(--emerald-border);
+    color: #86efac;
+  }
+  .btn.emerald:hover { background: rgba(34, 197, 94, 0.2); }
+  .btn.sm { padding: 5px 10px; font-size: 12px; }
+  .btn.lg { padding: 10px 18px; font-size: 14px; }
+  .btn.full { width: 100%; }
+  input[type=file] { display: none; }
+
+  .lang-switch {
+    display: inline-flex;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px;
+  }
+  .lang-opt {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .lang-opt.active {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  /* Scrollable Workspace Container */
+  .ws-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 20px 32px;
+  }
+  .ws-inner {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* Compatibility Notice Banner */
+  .compat-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    background: linear-gradient(90deg, rgba(248, 113, 113, 0.10), rgba(18, 23, 34, 0.92) 55%);
+    border: 1px solid var(--rose-border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+  }
+  .compat-body {
+    flex: 1 1 520px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: #dbe4f2;
+  }
+  .compat-icon {
+    color: var(--rose);
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .compat-body strong { color: #fca5a5; font-weight: 600; }
+  .compat-body code {
+    font-size: 11.5px;
+    background: rgba(255, 255, 255, 0.08);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #fde68a;
+  }
+
+  /* Badges / Chips */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .chip.mono-chip { font-family: var(--font-mono); }
+  .chip.sky { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.38); background: rgba(56, 189, 248, 0.10); }
+  .chip.emerald { color: #86efac; border-color: var(--emerald-border); background: var(--emerald-bg); }
+  .chip.amber { color: #fcd34d; border-color: var(--amber-border); background: var(--amber-bg); }
+  .chip.silver { color: #e2e8f0; border-color: #64748b; background: rgba(148, 163, 184, 0.14); }
+
+  /* ==================== Tab 1: Firmware Split Layout ==================== */
+  .fw-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .panel-head {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .panel-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .fw-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .fw-row-btn {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(37, 47, 67, 0.65);
+    padding: 12px 16px;
+    color: inherit;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    transition: background 0.12s;
+  }
+  .fw-row-btn:last-child { border-bottom: none; }
+  .fw-row-btn:hover { background: rgba(255, 255, 255, 0.03); }
+  .fw-row-btn.selected {
+    background: rgba(56, 189, 248, 0.09);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .fw-row-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .fw-tag {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .fw-commit {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .fw-row-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    flex-shrink: 0;
+  }
+  .fw-date { color: var(--text-muted); font-size: 11.5px; }
+
+  .inspector-body {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .insp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .insp-ver {
+    font-family: var(--font-mono);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text);
+    margin: 0;
+  }
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .meta-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+  }
+  .meta-k {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+  .meta-v {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text);
+    word-break: break-all;
+  }
+  .insp-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .insp-sub-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .steps-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 11px 12px;
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--text-dim);
+  }
+  .steps-box-title {
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 6px;
+    font-size: 12.5px;
+  }
+  .steps-list {
+    margin: 0;
+    padding-left: 18px;
+  }
+  .steps-list li { margin-bottom: 3px; }
+  .steps-list b { color: var(--text); font-weight: 600; }
+  .sd-note {
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--text-muted);
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+  }
+  .sd-note code { color: var(--text-dim); }
+
+  /* Offline / Dropzone Fallback */
+  .offline-card {
+    background: var(--surface);
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius);
+    padding: 36px 28px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .offline-card h2 { margin: 0; font-size: 18px; color: var(--text); }
+  .offline-card p { margin: 0; max-width: 560px; font-size: 13px; line-height: 1.65; color: var(--text-dim); }
+  .offline-btns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+  /* ==================== Tab 2: LUT Library ==================== */
+  .lut-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .filter-pills {
+    display: inline-flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .filter-pill {
+    background: var(--surface);
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .filter-pill:hover { border-color: var(--border-strong); color: var(--text); }
+  .filter-pill.active {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #7dd3fc;
+  }
+  .lut-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .lut-hint code { color: var(--text-dim); }
+
+  .lut-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 14px;
+  }
+  .lut-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 0.15s, transform 0.12s;
+  }
+  .lut-card:hover { border-color: var(--border-strong); }
+  .lut-card.is-builtin { border-color: rgba(245, 158, 11, 0.34); }
+  .lut-swatch {
+    height: 4px;
+    width: 100%;
+    flex-shrink: 0;
+  }
+  .lut-body {
+    padding: 14px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    flex: 1;
+  }
+  .lut-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .lut-name {
+    font-family: var(--font-mono);
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .lut-chips {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .lut-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .lut-meta code {
+    color: var(--text-dim);
+    background: var(--bg);
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+  }
+  .lut-desc {
+    font-size: 12.5px;
+    line-height: 1.58;
+    color: var(--text-dim);
+    flex: 1;
+  }
+  .builtin-callout {
+    background: var(--amber-bg);
+    border: 1px solid var(--amber-border);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #fde68a;
+  }
+  .builtin-callout strong { color: #fbbf24; font-weight: 600; }
+  .lut-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  /* ==================== Optical TX Stage View ==================== */
+  #stageView {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: #06080c;
+  }
+  .stage-bar {
+    height: 52px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .stage-left, .stage-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .payload-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    font-size: 12.5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .payload-name {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .payload-stats {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .adv-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--amber);
+    display: inline-block;
+  }
+
+  /* Collapsible Advanced / Missing Stripes Drawer */
+  #advDrawer {
+    flex-shrink: 0;
+    background: #0e131e;
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+  }
+  .adv-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-dim);
+  }
+  .adv-group label { white-space: nowrap; font-size: 12px; }
+  .adv-group select, .adv-group input[type=text] {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .adv-group input[type=range] {
+    width: 92px;
+    accent-color: var(--accent);
+  }
+  .fps-num {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--accent);
+    min-width: 18px;
+    text-align: right;
+  }
+
+  .stage-canvas-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    position: relative;
+    background: #05070a;
+  }
+  #txCanvas {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    background: #ffffff;
+    image-rendering: pixelated;
+    border-radius: 2px;
+  }
+
+  .stage-dock {
+    flex-shrink: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 8px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .dock-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1 1 360px;
+    min-width: 0;
+  }
+  .progress-track {
+    width: 120px;
+    height: 6px;
+    background: var(--bg);
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    transition: width 0.08s linear;
+  }
+  .telemetry {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dock-cue {
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  /* Fullscreen Mode */
+  body.fs #workspaceView,
+  body.fs .stage-bar,
+  body.fs #advDrawer,
+  body.fs .stage-dock { display: none !important; }
+  body.fs #stageView { display: flex !important; background: #000; }
+  body.fs .stage-canvas-wrap { padding: 0; background: #000; }
+  #fsHud {
+    display: none;
+    position: fixed;
+    bottom: 12px;
+    right: 14px;
+    background: rgba(11, 14, 20, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #e2e8f0;
+    font-family: var(--font-mono);
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    pointer-events: none;
+  }
+  body.fs #fsHud { display: block; }
+
+  /* Global Drag & Drop Overlay */
+  #dropOverlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(11, 14, 20, 0.86);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .drop-box {
+    border: 2px dashed var(--accent);
+    background: var(--surface);
+    border-radius: 14px;
+    padding: 34px 48px;
+    text-align: center;
+    color: var(--text);
+  }
+  .drop-box h3 { margin: 0 0 6px; font-size: 18px; }
+  .drop-box p { margin: 0; font-size: 13px; color: var(--text-dim); }
+
+  /* Responsive */
+  @media (max-width: 880px) {
+    .topbar { height: auto; padding: 10px 14px; flex-wrap: wrap; }
+    .fw-layout { grid-template-columns: 1fr; }
+    .ws-scroll { padding: 14px 14px 28px; }
+    .payload-stats, .dock-cue { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- ==================== MODE 1: BROWSE WORKSPACE ==================== -->
+  <div id="workspaceView">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="5" width="18" height="14" rx="2"/>
+            <circle cx="12" cy="12" r="3.5"/>
+            <path d="M7 5l1.5-2h7L17 5"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span id="brandTitle" class="brand-title">Cangye / CAYE C3M1 / C3 Mark 1</span>
+          <span class="brand-proto">C3OPT v1</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Primary">
+        <button id="tabFw" class="nav-tab active" type="button">
+          <span id="tabFwLbl">Firmware</span>
+          <span id="tabFwCnt" class="tab-count hidden">0</span>
+        </button>
+        <button id="tabLut" class="nav-tab" type="button">
+          <span id="tabLutLbl">LUTs</span>
+          <span id="tabLutCnt" class="tab-count hidden">0</span>
+        </button>
+        <button id="tabTime" class="nav-tab" type="button">
+          <span id="tabTimeLbl">Time Sync</span>
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <button id="btnBackToStage" class="btn emerald sm hidden" type="button">Active TX</button>
+        <label id="lblLocalFile" class="btn sm" for="fileInput">Local File</label>
+        <input id="fileInput" type="file" accept=".c3fw,.c3f,*/*">
+        <a id="repoLink" class="btn ghost sm" target="_blank" rel="noopener">GitHub</a>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button id="btnLangZh" class="lang-opt" type="button">中文</button>
+          <button id="btnLangEn" class="lang-opt" type="button">EN</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="ws-scroll">
+      <div class="ws-inner">
+        <!-- Compatibility & First-Time Full-Flash Strip -->
+        <section class="compat-strip">
+          <div class="compat-body">
+            <span class="compat-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                <line x1="12" y1="9" x2="12" y2="13"/>
+                <line x1="12" y1="17" x2="12.01" y2="17"/>
+              </svg>
+            </span>
+            <div id="compatText"></div>
+          </div>
+          <a id="guideLink" class="btn sm" target="_blank" rel="noopener">First-Time Flash Guide ↗</a>
+        </section>
+
+        <!-- TAB 1: FIRMWARE -->
+        <section id="paneFw">
+          <div id="fwOnlineWrap" class="fw-layout hidden">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 id="fwListTitle" class="panel-title">Select Firmware Version (.c3fw)</h2>
+                <a id="allRelLink" class="btn ghost sm" target="_blank" rel="noopener">All Releases ↗</a>
+              </div>
+              <div id="fwList" class="fw-list"></div>
+            </div>
+
+            <aside class="panel">
+              <div class="inspector-body">
+                <div class="insp-header">
+                  <h3 id="inspVer" class="insp-ver">--</h3>
+                  <span id="inspChannelChip" class="chip"></span>
+                </div>
+                <div id="inspMeta" class="meta-grid"></div>
+                <div class="insp-actions">
+                  <button id="btnFlashFw" class="btn primary lg full" type="button">Start Optical Flash</button>
+                  <div class="insp-sub-actions">
+                    <a id="btnDlFw" class="btn sm" download>Download .c3fw</a>
+                    <a id="btnNotesFw" class="btn ghost sm" target="_blank" rel="noopener">Release Notes ↗</a>
+                  </div>
+                </div>
+                <div class="steps-box">
+                  <div id="fwStepsTitle" class="steps-box-title">How to Receive on Camera</div>
+                  <ol id="fwStepsList" class="steps-list"></ol>
+                </div>
+                <div id="fwSdNote" class="sd-note"></div>
+              </div>
+            </aside>
+          </div>
+
+          <!-- Offline / Fallback Dropzone -->
+          <div id="fwOfflineWrap" class="offline-card">
+            <h2 id="offlineTitle">Drop .c3fw Firmware or .c3f LUT Here</h2>
+            <p id="offlineDesc"></p>
+            <div class="offline-btns">
+              <label id="btnOfflinePick" class="btn primary lg" for="fileInput">Choose Local File</label>
+              <button id="btnOfflineTime" class="btn lg" type="button">Optical Time Sync (4 Hz)</button>
+            </div>
+            <div class="steps-box" style="max-width:600px;text-align:left;width:100%">
+              <div id="offStepsTitle" class="steps-box-title"></div>
+              <ol id="offStepsList" class="steps-list"></ol>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: LUT LIBRARY -->
+        <section id="paneLut" class="hidden">
+          <div id="lutOnlineWrap" style="display:flex;flex-direction:column;gap:14px">
+            <div class="lut-toolbar">
+              <div id="lutFilters" class="filter-pills"></div>
+              <div id="lutHint" class="lut-hint"></div>
+            </div>
+            <div id="lutGrid" class="lut-grid"></div>
+          </div>
+          <div id="lutOfflineMsg" class="offline-card hidden">
+            <h2 id="lutOffTitle">Offline Mode</h2>
+            <p id="lutOffDesc"></p>
+            <label id="lutOffBtn" class="btn primary" for="fileInput">Choose Local .c3f LUT</label>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODE 2: OPTICAL TX STAGE ==================== -->
+  <div id="stageView" class="hidden">
+    <div class="stage-bar">
+      <div class="stage-left">
+        <button id="btnStageBack" class="btn sm" type="button">← Back</button>
+        <div class="payload-pill">
+          <span id="stagePayloadName" class="payload-name">--</span>
+          <span id="stagePayloadStats" class="payload-stats"></span>
+        </div>
+      </div>
+      <div class="stage-right">
+        <button id="btnAdvToggle" class="btn ghost sm" type="button">
+          <span id="advToggleLbl">Advanced / Missing Stripes</span>
+          <span id="advActiveDot" class="adv-dot hidden"></span>
+        </button>
+        <button id="btnFs" class="btn primary sm" type="button">Fullscreen (F)</button>
+      </div>
+    </div>
+
+    <div id="advDrawer" class="hidden">
+      <div class="adv-group">
+        <label id="lblFps" for="fpsSlider">FPS</label>
+        <input id="fpsSlider" type="range" min="1" max="12" step="1" value="8">
+        <span id="fpsVal" class="fps-num">8</span>
+      </div>
+      <div class="adv-group">
+        <label id="lblFec" for="fecSelect">Temporal FEC (M)</label>
+        <select id="fecSelect">
+          <option value="0">0 (None)</option>
+          <option value="2">2 (12.5%)</option>
+          <option value="4" selected>4 (25%, Rec)</option>
+          <option value="6">6 (37.5%, 4-blk RX buf)</option>
+          <option value="8">8 (50%, 4-blk RX buf)</option>
+        </select>
+      </div>
+      <div class="adv-group">
+        <label id="lblComp" for="compSelect">Compress</label>
+        <select id="compSelect">
+          <option value="auto" selected>Auto (BCJ+LZMA)</option>
+          <option value="off">Off (Raw)</option>
+        </select>
+      </div>
+      <div class="adv-group">
+        <label id="lblStripe" for="stripeJump">Jump Stripe</label>
+        <select id="stripeJump" disabled><option>--</option></select>
+      </div>
+      <div class="adv-group">
+        <label id="lblOnlyStripes" for="stripeFilter">Only Stripes</label>
+        <input id="stripeFilter" type="text" placeholder="e.g. 3,17" disabled style="width:118px">
+        <button id="btnFilterApply" class="btn sm" type="button" disabled>Apply</button>
+        <button id="btnFilterClear" class="btn ghost sm" type="button" disabled>All</button>
+      </div>
+    </div>
+
+    <div class="stage-canvas-wrap">
+      <canvas id="txCanvas" width="1080" height="840"></canvas>
+    </div>
+
+    <div class="stage-dock">
+      <div class="dock-left">
+        <button id="btnPlay" class="btn sm" type="button">Pause</button>
+        <div id="progressTrack" class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+        <span id="statusLeft" class="telemetry"></span>
+      </div>
+      <span id="dockCue" class="dock-cue"></span>
+    </div>
+  </div>
+</div>
+
+<div id="fsHud"></div>
+<div id="dropOverlay" class="hidden">
+  <div class="drop-box">
+    <h3 id="dropOvTitle">Drop .c3fw or .c3f file</h3>
+    <p id="dropOvSub">Release to load into the optical transmitter</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ==================== C3OPT v1 Protocol Constants ==================== */
+  const C3OPT_MAGIC      = 0x4F33;
+  const GRID_COLS        = 48;
+  const GRID_ROWS        = 36;
+  const RS_N             = 204;
+  const RS_K             = 176;
+  const RS_PAR           = 28;
+  const RS_BLOCKS        = 3;
+  const PLAIN_BYTES      = 528;
+  const BLOCK_BYTES      = 512;
+  const STRIPE_MAX_K     = 16;
+  const FRAME_RAW_BYTES  = 612;
+  const COMP_NONE        = 0x00;
+  const COMP_LZMA        = 0x08;
+  const COMP_BCJ_LZMA    = 0x10;
+  const COMP_MAGIC       = 0x315A3343; /* "C3Z1" LE */
+  const C3OPT_TYPE_TIME  = 2;
+  const C3OPT_TIME_MAGIC = 0x4D543343; /* "C3TM" LE */
+  const LZMA_DICT_SIZE   = 16384;
+  const COLORS_8 = [
+    '#000000', // 0: 000 Black
+    '#0000FF', // 1: 001 Blue
+    '#00FF00', // 2: 010 Green
+    '#00FFFF', // 3: 011 Cyan
+    '#FF0000', // 4: 100 Red
+    '#FF00FF', // 5: 101 Magenta
+    '#FFFF00', // 6: 110 Yellow
+    '#FFFFFF', // 7: 111 White
+  ];
+
+  /* ==================== GF(256) (poly 0x11D, alpha = 2) ==================== */
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      GF_EXP[i] = x;
+      GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11D;
+    }
+    for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+  }
+  const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+  const gfInv = (a) => (a === 0) ? 0 : GF_EXP[255 - GF_LOG[a]];
+
+  /* Precompute RS(204,176) generator polynomial prod_{j=0..27}(x - alpha^j) */
+  const RS_GEN = new Uint8Array(RS_PAR + 1);
+  RS_GEN[0] = 1;
+  for (let i = 0; i < RS_PAR; i++) {
+    const root = GF_EXP[i];
+    for (let j = i + 1; j > 0; j--) {
+      RS_GEN[j] ^= gfMul(RS_GEN[j - 1], root);
+    }
+  }
+
+  function rsEncode204(data, outParity) {
+    outParity.fill(0);
+    for (let i = 0; i < RS_K; i++) {
+      const fb = data[i] ^ outParity[0];
+      for (let j = 0; j + 1 < RS_PAR; j++) {
+        outParity[j] = outParity[j + 1] ^ gfMul(RS_GEN[j + 1], fb);
+      }
+      outParity[RS_PAR - 1] = gfMul(RS_GEN[RS_PAR], fb);
+    }
+  }
+
+  /* IEEE 802.3 CRC-32 */
+  const CRC_TBL = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let b = 0; b < 8; b++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
+    CRC_TBL[i] = c >>> 0;
+  }
+  function crc32(buf, len) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < len; i++) c = CRC_TBL[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  /* Outer Cauchy parity block for stripe */
+  function cauchyEncode(stripeData, k, pIdx) {
+    const out = new Uint8Array(BLOCK_BYTES);
+    for (let d = 0; d < k; d++) {
+      const coeff = gfInv((16 + pIdx) ^ d);
+      const off = d * BLOCK_BYTES;
+      for (let b = 0; b < BLOCK_BYTES; b++) {
+        out[b] ^= gfMul(coeff, stripeData[off + b]);
+      }
+    }
+    return out;
+  }
+
+  /* ==================== ARM Thumb-2 BL BCJ + LZMA1 (d=16KB, lc=2, lp=0, pb=2) ==================== */
+  function armThumbBcjEncode(src) {
+    const b = new Uint8Array(src);
+    const end = b.length - 4;
+    let i = 0;
+    while (i <= end) {
+      if ((b[i + 1] & 0xF8) === 0xF0 && (b[i + 3] & 0xF8) === 0xF8) {
+        const rel = (((b[i + 1] & 7) << 19) | (b[i] << 11) | ((b[i + 3] & 7) << 8) | b[i + 2]) << 1;
+        const abs = ((rel + i + 4) >>> 1);
+        b[i + 1] = 0xF0 | ((abs >>> 19) & 7);
+        b[i]     = (abs >>> 11) & 0xFF;
+        b[i + 3] = 0xF8 | ((abs >>> 8) & 7);
+        b[i + 2] = abs & 0xFF;
+        i += 4;
+      } else {
+        i += 2;
+      }
+    }
+    return b;
+  }
+
+  /* Exact LZMA bit-price table in 1/16-bit units (kNumBitPriceShiftBits = 4) */
+  const PROB_PRICE = new Uint16Array(512);
+  for (let i = 0; i < 512; i++) {
+    const p = Math.max(1, i * 4 + 2);
+    PROB_PRICE[i] = Math.round(-Math.log2(p / 2048) * 16);
+  }
+  const bitPrice0 = (p) => PROB_PRICE[p >>> 2];
+  const bitPrice1 = (p) => PROB_PRICE[(2048 - p) >>> 2];
+  const bitPrice  = (p, b) => b ? bitPrice1(p) : bitPrice0(p);
+
+  function getPosSlot(dist) {
+    if (dist < 4) return dist;
+    const msb = 31 - Math.clz32(dist);
+    return (msb << 1) + ((dist >>> (msb - 1)) & 1);
+  }
+
+  /* Pure-JS spec-compliant LZMA1 encoder (fixed dict=16KB, lc=2, lp=0, pb=2) */
+  function lzma1EncodeRaw(data) {
+    const n = data.length;
+    const P_IS_MATCH     = 0;
+    const P_IS_REP       = 192;
+    const P_IS_REP_G0    = 204;
+    const P_IS_REP_G1    = 216;
+    const P_IS_REP_G2    = 228;
+    const P_IS_REP0_LONG = 240;
+    const P_POS_SLOT     = 432;
+    const P_SPEC_POS     = 688;
+    const P_ALIGN        = 802;
+    const P_LEN          = 818;
+    const P_REP_LEN      = 1332;
+    const P_LITERAL      = 1846;
+    const probs = new Uint16Array(1846 + (768 << 2));
+    probs.fill(1024);
+
+    /* Range coder state (low uses exact JS 53-bit integer to avoid 32-bit shift truncation) */
+    let low = 0;
+    let range = 0xFFFFFFFF;
+    let cache = 0;
+    let cacheSize = 1;
+    const out = [];
+
+    function shiftLow() {
+      const lowHi = Math.floor(low / 0x100000000);
+      const lowLo = low - lowHi * 0x100000000;
+      if (lowHi !== 0 || lowLo < 0xFF000000) {
+        let temp = cache;
+        do {
+          out.push((temp + lowHi) & 0xFF);
+          temp = 0xFF;
+        } while (--cacheSize > 0);
+        cache = (lowLo >>> 24) & 0xFF;
+      }
+      cacheSize++;
+      low = (lowLo << 8) >>> 0;
+    }
+
+    function encBit(idx, bit) {
+      const p = probs[idx];
+      const bound = (range >>> 11) * p;
+      if (bit === 0) {
+        range = bound;
+        probs[idx] = p + ((2048 - p) >>> 5);
+      } else {
+        low += bound;
+        range = (range - bound) >>> 0;
+        probs[idx] = p - (p >>> 5);
+      }
+      if (range < 0x01000000) {
+        range = (range << 8) >>> 0;
+        shiftLow();
+      }
+    }
+
+    function encBitTree(base, numBits, sym) {
+      let m = 1;
+      for (let i = numBits - 1; i >= 0; i--) {
+        const bit = (sym >>> i) & 1;
+        encBit(base + m, bit);
+        m = (m << 1) | bit;
+      }
+    }
+
+    function encBitTreeRev(base, numBits, sym) {
+      let m = 1;
+      for (let i = 0; i < numBits; i++) {
+        const bit = sym & 1;
+        encBit(base + m, bit);
+        m = (m << 1) | bit;
+        sym >>>= 1;
+      }
+    }
+
+    function encDirectBits(val, numBits) {
+      for (let i = numBits - 1; i >= 0; i--) {
+        range >>>= 1;
+        if ((val >>> i) & 1) low += range;
+        if (range < 0x01000000) {
+          range = (range << 8) >>> 0;
+          shiftLow();
+        }
+      }
+    }
+
+    function encLen(lp, len, posState) {
+      const s = len - 2;
+      if (s < 8) {
+        encBit(lp, 0);
+        encBitTree(lp + 2 + (posState << 3), 3, s);
+      } else if (s < 16) {
+        encBit(lp, 1);
+        encBit(lp + 1, 0);
+        encBitTree(lp + 130 + (posState << 3), 3, s - 8);
+      } else {
+        encBit(lp, 1);
+        encBit(lp + 1, 1);
+        encBitTree(lp + 258, 8, s - 16);
+      }
+    }
+
+    function priceBitTree(base, numBits, sym) {
+      let price = 0, m = 1;
+      for (let i = numBits - 1; i >= 0; i--) {
+        const bit = (sym >>> i) & 1;
+        price += bitPrice(probs[base + m], bit);
+        m = (m << 1) | bit;
+      }
+      return price;
+    }
+
+    function priceBitTreeRev(base, numBits, sym) {
+      let price = 0, m = 1;
+      for (let i = 0; i < numBits; i++) {
+        const bit = sym & 1;
+        price += bitPrice(probs[base + m], bit);
+        m = (m << 1) | bit;
+        sym >>>= 1;
+      }
+      return price;
+    }
+
+    function priceLen(lp, len, posState) {
+      const s = len - 2;
+      if (s < 8) {
+        return bitPrice0(probs[lp]) + priceBitTree(lp + 2 + (posState << 3), 3, s);
+      }
+      if (s < 16) {
+        return bitPrice1(probs[lp]) + bitPrice0(probs[lp + 1]) +
+               priceBitTree(lp + 130 + (posState << 3), 3, s - 8);
+      }
+      return bitPrice1(probs[lp]) + bitPrice1(probs[lp + 1]) + priceBitTree(lp + 258, 8, s - 16);
+    }
+
+    function priceDist(dist, len) {
+      const lenState = len - 2 < 4 ? len - 2 : 3;
+      const slot = getPosSlot(dist);
+      let price = priceBitTree(P_POS_SLOT + (lenState << 6), 6, slot);
+      if (slot >= 4) {
+        const numDir = (slot >>> 1) - 1;
+        const base = (2 | (slot & 1)) << numDir;
+        const rem = dist - base;
+        if (slot < 14) {
+          price += priceBitTreeRev(P_SPEC_POS + base - slot - 1, numDir, rem);
+        } else {
+          price += ((numDir - 4) << 4) + priceBitTreeRev(P_ALIGN, 4, rem & 15);
+        }
+      }
+      return price;
+    }
+
+    function priceLit(pos, state, rep0) {
+      const prev = pos > 0 ? data[pos - 1] : 0;
+      const litBase = P_LITERAL + 768 * (prev >>> 6);
+      const cur = data[pos];
+      let price = 0, sym = 1;
+      if (state >= 7) {
+        let mb = data[pos - rep0 - 1];
+        for (let i = 7; i >= 0; i--) {
+          const mbit = (mb >>> 7) & 1;
+          mb = (mb << 1) & 0xFF;
+          const bit = (cur >>> i) & 1;
+          price += bitPrice(probs[litBase + ((1 + mbit) << 8) + sym], bit);
+          sym = (sym << 1) | bit;
+          if (mbit !== bit) {
+            for (let j = i - 1; j >= 0; j--) {
+              const b2 = (cur >>> j) & 1;
+              price += bitPrice(probs[litBase + sym], b2);
+              sym = (sym << 1) | b2;
+            }
+            return price;
+          }
+        }
+        return price;
+      }
+      for (let i = 7; i >= 0; i--) {
+        const bit = (cur >>> i) & 1;
+        price += bitPrice(probs[litBase + sym], bit);
+        sym = (sym << 1) | bit;
+      }
+      return price;
+    }
+
+    /* 2-byte + 3-byte hash-chain match finder (16 KB window) */
+    const HASH2_SZ = 1 << 12;
+    const HASH3_SZ = 1 << 15;
+    const head2 = new Int32Array(HASH2_SZ).fill(-1);
+    const head3 = new Int32Array(HASH3_SZ).fill(-1);
+    const prev3 = new Int32Array(LZMA_DICT_SIZE).fill(-1);
+    const DICT_MASK = LZMA_DICT_SIZE - 1;
+    let insertedUpTo = -1;
+
+    function insertPos(p) {
+      while (insertedUpTo < p) {
+        insertedUpTo++;
+        const i = insertedUpTo;
+        if (i + 1 < n) {
+          const h2 = ((data[i] << 4) ^ data[i + 1]) & (HASH2_SZ - 1);
+          head2[h2] = i;
+        }
+        if (i + 2 < n) {
+          const h3 = (((data[i] << 10) ^ (data[i + 1] << 5) ^ data[i + 2]) * 0x9E3779B1 >>> 17) & (HASH3_SZ - 1);
+          prev3[i & DICT_MASK] = head3[h3];
+          head3[h3] = i;
+        }
+      }
+    }
+
+    /* Find best action at pos: returns { kind, len, dist, repIdx, save } where save = litCostEstimate - actionCost */
+    const matchDistByLen = new Int32Array(274);
+    function findBest(pos, state, reps) {
+      const posState = pos & 3;
+      const maxLen = Math.min(273, n - pos);
+      const isMatchP = probs[P_IS_MATCH + (state << 4) + posState];
+      const litPrice = bitPrice0(isMatchP) + priceLit(pos, state, reps[0]);
+      const matchBaseP = bitPrice1(isMatchP);
+      const isRepP = probs[P_IS_REP + state];
+      const repBaseP = matchBaseP + bitPrice1(isRepP);
+      const normBaseP = matchBaseP + bitPrice0(isRepP);
+
+      /* Default: Literal (baseline value = 0 savings per byte vs literal) */
+      let best = { kind: 0, len: 1, dist: 0, repIdx: 0, cost: litPrice, score: -litPrice };
+
+      /* 1. Check ShortRep & Rep0..3 */
+      const repG0P = probs[P_IS_REP_G0 + state];
+      const repG1P = probs[P_IS_REP_G1 + state];
+      const repG2P = probs[P_IS_REP_G2 + state];
+      for (let r = 0; r < 4; r++) {
+        const d = reps[r];
+        if (d >= pos) continue;
+        const ref = pos - d - 1;
+        if (data[ref] !== data[pos]) continue;
+        let rl = 1;
+        while (rl < maxLen && data[ref + rl] === data[pos + rl]) rl++;
+        if (r === 0) {
+          /* ShortRep (len = 1) */
+          const srCost = repBaseP + bitPrice0(repG0P) + bitPrice0(probs[P_IS_REP0_LONG + (state << 4) + posState]);
+          if (srCost < best.cost) {
+            best = { kind: 1, len: 1, dist: d, repIdx: 0, cost: srCost, score: litPrice - srCost };
+          }
+        }
+        if (rl >= 2) {
+          let rp = repBaseP;
+          if (r === 0) {
+            rp += bitPrice0(repG0P) + bitPrice1(probs[P_IS_REP0_LONG + (state << 4) + posState]);
+          } else if (r === 1) {
+            rp += bitPrice1(repG0P) + bitPrice0(repG1P);
+          } else if (r === 2) {
+            rp += bitPrice1(repG0P) + bitPrice1(repG1P) + bitPrice0(repG2P);
+          } else {
+            rp += bitPrice1(repG0P) + bitPrice1(repG1P) + bitPrice1(repG2P);
+          }
+          const c = rp + priceLen(P_REP_LEN, rl, posState);
+          const sc = (rl - 1) * 112 + litPrice - c; /* ~7 bits/byte avg literal cost */
+          if (sc > best.score) {
+            best = { kind: 2, len: rl, dist: d, repIdx: r, cost: c, score: sc };
+          }
+        }
+      }
+
+      if (maxLen < 2) return best;
+
+      /* 2. Check 2-byte match + 3+ byte hash chain */
+      let topLen = 1;
+      const h2 = ((data[pos] << 4) ^ data[pos + 1]) & (HASH2_SZ - 1);
+      const p2 = head2[h2];
+      if (p2 >= 0) {
+        const d2 = pos - p2 - 1;
+        if (d2 >= 0 && d2 < 128 && data[p2] === data[pos] && data[p2 + 1] === data[pos + 1]) {
+          matchDistByLen[2] = d2;
+          topLen = 2;
+        }
+      }
+
+      if (maxLen >= 3) {
+        const h3 = (((data[pos] << 10) ^ (data[pos + 1] << 5) ^ data[pos + 2]) * 0x9E3779B1 >>> 17) & (HASH3_SZ - 1);
+        let cur = head3[h3];
+        let steps = 48;
+        const minPos = Math.max(0, pos - LZMA_DICT_SIZE);
+        while (cur >= minPos && steps-- > 0) {
+          if (data[cur + topLen] === data[pos + topLen] &&
+              data[cur] === data[pos] && data[cur + 1] === data[pos + 1] && data[cur + 2] === data[pos + 2]) {
+            let ml = 3;
+            while (ml < maxLen && data[cur + ml] === data[pos + ml]) ml++;
+            const d = pos - cur - 1;
+            for (let k = topLen + 1; k <= ml; k++) matchDistByLen[k] = d;
+            topLen = ml;
+            if (ml >= 128 || ml === maxLen) break;
+          }
+          const nxt = prev3[cur & DICT_MASK];
+          if (nxt >= cur) break;
+          cur = nxt;
+        }
+      }
+
+      for (let ml = 2; ml <= topLen; ml++) {
+        const d = matchDistByLen[ml];
+        const c = normBaseP + priceLen(P_LEN, ml, posState) + priceDist(d, ml);
+        const sc = (ml - 1) * 112 + litPrice - c;
+        if (sc > best.score) {
+          best = { kind: 3, len: ml, dist: d, repIdx: 0, cost: c, score: sc };
+        }
+      }
+      return best;
+    }
+
+    let state = 0;
+    const reps = [0, 0, 0, 0];
+    let pos = 0;
+
+    while (pos < n) {
+      let act = findBest(pos, state, reps);
+      insertPos(pos);
+
+      /* 1-step lazy evaluation: if a match of modest length is beat by literal + next match, emit literal */
+      if (act.kind >= 2 && act.len < 48 && pos + 1 < n) {
+        const nextState = state < 4 ? 0 : (state < 10 ? state - 3 : state - 6);
+        const nxt = findBest(pos + 1, nextState, reps);
+        if (nxt.kind >= 2 && nxt.score > act.score + 24) {
+          act = { kind: 0, len: 1, dist: 0, repIdx: 0 };
+        }
+      }
+
+      const posState = pos & 3;
+      if (act.kind === 0) {
+        /* Literal */
+        encBit(P_IS_MATCH + (state << 4) + posState, 0);
+        const prev = pos > 0 ? data[pos - 1] : 0;
+        const litBase = P_LITERAL + 768 * (prev >>> 6);
+        const cur = data[pos];
+        let sym = 1;
+        if (state >= 7) {
+          let mb = data[pos - reps[0] - 1];
+          let matched = true;
+          for (let i = 7; i >= 0; i--) {
+            const bit = (cur >>> i) & 1;
+            if (matched) {
+              const mbit = (mb >>> 7) & 1;
+              mb = (mb << 1) & 0xFF;
+              encBit(litBase + ((1 + mbit) << 8) + sym, bit);
+              if (mbit !== bit) matched = false;
+            } else {
+              encBit(litBase + sym, bit);
+            }
+            sym = (sym << 1) | bit;
+          }
+        } else {
+          for (let i = 7; i >= 0; i--) {
+            const bit = (cur >>> i) & 1;
+            encBit(litBase + sym, bit);
+            sym = (sym << 1) | bit;
+          }
+        }
+        state = state < 4 ? 0 : (state < 10 ? state - 3 : state - 6);
+        pos++;
+      } else if (act.kind === 1) {
+        /* ShortRep (len = 1) */
+        encBit(P_IS_MATCH + (state << 4) + posState, 1);
+        encBit(P_IS_REP + state, 1);
+        encBit(P_IS_REP_G0 + state, 0);
+        encBit(P_IS_REP0_LONG + (state << 4) + posState, 0);
+        state = state < 7 ? 9 : 11;
+        pos++;
+      } else if (act.kind === 2) {
+        /* Rep0..3 */
+        encBit(P_IS_MATCH + (state << 4) + posState, 1);
+        encBit(P_IS_REP + state, 1);
+        const r = act.repIdx;
+        if (r === 0) {
+          encBit(P_IS_REP_G0 + state, 0);
+          encBit(P_IS_REP0_LONG + (state << 4) + posState, 1);
+        } else {
+          encBit(P_IS_REP_G0 + state, 1);
+          const d = reps[r];
+          if (r === 1) {
+            encBit(P_IS_REP_G1 + state, 0);
+          } else {
+            encBit(P_IS_REP_G1 + state, 1);
+            if (r === 2) {
+              encBit(P_IS_REP_G2 + state, 0);
+            } else {
+              encBit(P_IS_REP_G2 + state, 1);
+              reps[3] = reps[2];
+            }
+            reps[2] = reps[1];
+          }
+          reps[1] = reps[0];
+          reps[0] = d;
+        }
+        encLen(P_REP_LEN, act.len, posState);
+        state = state < 7 ? 8 : 11;
+        pos += act.len;
+        if (pos > 0) insertPos(pos - 1);
+      } else {
+        /* Normal Match */
+        encBit(P_IS_MATCH + (state << 4) + posState, 1);
+        encBit(P_IS_REP + state, 0);
+        reps[3] = reps[2];
+        reps[2] = reps[1];
+        reps[1] = reps[0];
+        reps[0] = act.dist;
+        encLen(P_LEN, act.len, posState);
+        state = state < 7 ? 7 : 10;
+
+        const lenState = act.len - 2 < 4 ? act.len - 2 : 3;
+        const slot = getPosSlot(act.dist);
+        encBitTree(P_POS_SLOT + (lenState << 6), 6, slot);
+        if (slot >= 4) {
+          const numDir = (slot >>> 1) - 1;
+          const base = (2 | (slot & 1)) << numDir;
+          const rem = act.dist - base;
+          if (slot < 14) {
+            encBitTreeRev(P_SPEC_POS + base - slot - 1, numDir, rem);
+          } else {
+            encDirectBits(rem >>> 4, numDir - 4);
+            encBitTreeRev(P_ALIGN, 4, rem & 15);
+          }
+        }
+        pos += act.len;
+        if (pos > 0) insertPos(pos - 1);
+      }
+    }
+
+    for (let i = 0; i < 5; i++) shiftLow();
+    return new Uint8Array(out);
+  }
+
+  /* Pack 12B C3Z1 header + raw LZMA1 stream (auto-selects BCJ for FW, falls back to raw if no savings) */
+  function compressPayload(origBytes, typeFlag, enableComp) {
+    if (!enableComp || origBytes.length < 128) {
+      return { bytes: origBytes, flags: typeFlag | COMP_NONE };
+    }
+    const useBcj = (typeFlag === 0); /* ARM Thumb-2 BCJ for FW .c3fw */
+    const pre = useBcj ? armThumbBcjEncode(origBytes) : origBytes;
+    const lz = lzma1EncodeRaw(pre);
+    if (12 + lz.length >= origBytes.length) {
+      return { bytes: origBytes, flags: typeFlag | COMP_NONE };
+    }
+    const out = new Uint8Array(12 + lz.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, COMP_MAGIC, true);
+    dv.setUint32(4, origBytes.length >>> 0, true);
+    dv.setUint32(8, crc32(origBytes, origBytes.length), true);
+    out.set(lz, 12);
+    return { bytes: out, flags: typeFlag | (useBcj ? COMP_BCJ_LZMA : COMP_LZMA) };
+  }
+
+  /* Pack 1 live 4 Hz Optical Time Sync frame (C3OPT_TYPE_TIME = 2, "C3TM" + local Y/M/D/h/m/s/ms + seq) */
+  function packTimeFrame(d, seq) {
+    const pay = new Uint8Array(BLOCK_BYTES);
+    const yr = d.getFullYear();
+    const mo = d.getMonth() + 1;
+    const dy = d.getDate();
+    const hh = d.getHours();
+    const mm = d.getMinutes();
+    const ss = d.getSeconds();
+    const ms = d.getMilliseconds();
+    pay[0]  = C3OPT_TIME_MAGIC & 0xFF;
+    pay[1]  = (C3OPT_TIME_MAGIC >>> 8) & 0xFF;
+    pay[2]  = (C3OPT_TIME_MAGIC >>> 16) & 0xFF;
+    pay[3]  = (C3OPT_TIME_MAGIC >>> 24) & 0xFF;
+    pay[4]  = yr & 0xFF;
+    pay[5]  = (yr >>> 8) & 0xFF;
+    pay[6]  = mo & 0xFF;
+    pay[7]  = dy & 0xFF;
+    pay[8]  = hh & 0xFF;
+    pay[9]  = mm & 0xFF;
+    pay[10] = ss & 0xFF;
+    pay[11] = ms & 0xFF;
+    pay[12] = (ms >>> 8) & 0xFF;
+    pay[13] = seq & 0xFF;
+    /* Balanced 8-color deterministic fill for crisp focus-meter contrast (protected by RS+CRC32) */
+    let x = (((seq + 1) * 0x45D9F3B) ^ (ms * 0x9E37) ^ 0xA5A55A5A) | 1;
+    for (let i = 14; i < BLOCK_BYTES; i++) {
+      x ^= (x << 13); x ^= (x >>> 17); x ^= (x << 5);
+      pay[i] = x & 0xFF;
+    }
+    return packFrame(C3OPT_TYPE_TIME, ((seq + 1) & 0xFF) || 1, 14, 0, 0, 1, 0, pay);
+  }
+
+  /* Pack 1 C3OPT v1 frame (528 B plain -> 3-way interleaved RS(204,176) = 612 B) */
+  function packFrame(flags, sessionId, fileSize, stripeIdx, symIdx, kCur, mPar, payload512) {
+    const plain = new Uint8Array(PLAIN_BYTES);
+    plain[0]  = C3OPT_MAGIC & 0xFF;
+    plain[1]  = (C3OPT_MAGIC >>> 8) & 0xFF;
+    plain[2]  = flags & 0xFF;
+    plain[3]  = sessionId & 0xFF;
+    plain[4]  = fileSize & 0xFF;
+    plain[5]  = (fileSize >>> 8) & 0xFF;
+    plain[6]  = (fileSize >>> 16) & 0xFF;
+    plain[7]  = (fileSize >>> 24) & 0xFF;
+    plain[8]  = stripeIdx & 0xFF;
+    plain[9]  = (stripeIdx >>> 8) & 0xFF;
+    plain[10] = symIdx & 0xFF;
+    plain[11] = (((kCur - 1) & 0x0F) << 4) | (mPar & 0x0F);
+    plain.set(payload512, 12);
+    const c = crc32(plain, PLAIN_BYTES - 4);
+    plain[524] = c & 0xFF;
+    plain[525] = (c >>> 8) & 0xFF;
+    plain[526] = (c >>> 16) & 0xFF;
+    plain[527] = (c >>> 24) & 0xFF;
+
+    const raw = new Uint8Array(FRAME_RAW_BYTES);
+    const blk = new Uint8Array(RS_K);
+    const par = new Uint8Array(RS_PAR);
+    for (let b = 0; b < RS_BLOCKS; b++) {
+      for (let i = 0; i < RS_K; i++) blk[i] = plain[i * RS_BLOCKS + b];
+      rsEncode204(blk, par);
+      for (let i = 0; i < RS_K; i++) raw[i * RS_BLOCKS + b] = blk[i];
+      for (let i = 0; i < RS_PAR; i++) raw[(RS_K + i) * RS_BLOCKS + b] = par[i];
+    }
+    return raw;
+  }
+
+  /* Grid topology matching c3opt_cell_role() in Core/Src/c3m1_opt_rx.c */
+  function isCornerCell(r, c) {
+    return (r < 4 || r >= GRID_ROWS - 4) && (c < 4 || c >= GRID_COLS - 4);
+  }
+  function isCalCell(r, c) {
+    return ((r === 0 || r === GRID_ROWS - 1) && c >= 20 && c <= 27) ||
+           ((c === 0 || c === GRID_COLS - 1) && r >= 14 && r <= 21);
+  }
+
+  /* Render 612-byte raw frame onto 48x36 canvas with 3-cell white quiet border */
+  const BORDER_CELLS = 3;
+  const CELL_PX = 20;
+  const canvas = document.getElementById('txCanvas');
+  canvas.width  = (GRID_COLS + 2 * BORDER_CELLS) * CELL_PX;
+  canvas.height = (GRID_ROWS + 2 * BORDER_CELLS) * CELL_PX;
+  const ctx2d = canvas.getContext('2d', { alpha: false });
+
+  function drawFrame(rawBytes) {
+    const ox = BORDER_CELLS * CELL_PX;
+    const oy = BORDER_CELLS * CELL_PX;
+    ctx2d.fillStyle = '#FFFFFF';
+    ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+
+    /* 4 Corner finders: 3x3 black ring with 1x1 white center (+ white separator already white) */
+    const cr0 = [0, 0, GRID_ROWS - 3, GRID_ROWS - 3];
+    const cc0 = [0, GRID_COLS - 3, 0, GRID_COLS - 3];
+    for (let q = 0; q < 4; q++) {
+      ctx2d.fillStyle = '#000000';
+      ctx2d.fillRect(ox + cc0[q] * CELL_PX, oy + cr0[q] * CELL_PX, 3 * CELL_PX, 3 * CELL_PX);
+      ctx2d.fillStyle = '#FFFFFF';
+      ctx2d.fillRect(ox + (cc0[q] + 1) * CELL_PX, oy + (cr0[q] + 1) * CELL_PX, CELL_PX, CELL_PX);
+    }
+
+    /* 4 Edge 8-color calibration bars */
+    for (let k = 0; k < 8; k++) {
+      ctx2d.fillStyle = COLORS_8[k];
+      ctx2d.fillRect(ox + (20 + k) * CELL_PX, oy + 0 * CELL_PX, CELL_PX, CELL_PX);
+      ctx2d.fillRect(ox + (20 + k) * CELL_PX, oy + (GRID_ROWS - 1) * CELL_PX, CELL_PX, CELL_PX);
+      ctx2d.fillRect(ox + 0 * CELL_PX, oy + (14 + k) * CELL_PX, CELL_PX, CELL_PX);
+      ctx2d.fillRect(ox + (GRID_COLS - 1) * CELL_PX, oy + (14 + k) * CELL_PX, CELL_PX, CELL_PX);
+    }
+
+    /* 1,632 Data cells (3 bits/cell = 612 B) */
+    let bi = 0;
+    const sym8 = new Uint8Array(8);
+    let si = 8;
+    for (let r = 0; r < GRID_ROWS; r++) {
+      const py = oy + r * CELL_PX;
+      for (let c = 0; c < GRID_COLS; c++) {
+        if (isCornerCell(r, c) || isCalCell(r, c)) continue;
+        if (si === 8) {
+          const b0 = rawBytes[bi++], b1 = rawBytes[bi++], b2 = rawBytes[bi++];
+          sym8[0] = (b0 >>> 5) & 7;
+          sym8[1] = (b0 >>> 2) & 7;
+          sym8[2] = ((b0 & 3) << 1) | ((b1 >>> 7) & 1);
+          sym8[3] = (b1 >>> 4) & 7;
+          sym8[4] = (b1 >>> 1) & 7;
+          sym8[5] = ((b1 & 1) << 2) | ((b2 >>> 6) & 3);
+          sym8[6] = (b2 >>> 3) & 7;
+          sym8[7] = b2 & 7;
+          si = 0;
+        }
+        ctx2d.fillStyle = COLORS_8[sym8[si++]];
+        ctx2d.fillRect(ox + c * CELL_PX, py, CELL_PX, CELL_PX);
+      }
+    }
+  }
+
+  /* ==================== Pre-Build Transfer Schedule ==================== */
+  let origFileBytes = null;
+  let fileBytes     = null;
+  let fileName      = '';
+  let fileTypeFlag  = 0;
+  let fileFlags     = 0;
+  let sessionId     = 1;
+  let frames        = []; // Array of { stripe, sym, k, m, raw }
+  let playIndices   = []; // Active frame indices (all frames or selective missing-stripe subset)
+  let filterLabel   = '';
+  let playPos       = 0;
+  let playing       = false;
+  let timerId       = null;
+  let timeSyncMode  = false;
+  let timeSyncTimer = null;
+  let lastSyncSlot  = -1;
+  let timeSyncSeq   = 0;
+
+  /* ==================== LUT Swatch Palette (Visual Tone Hint) ==================== */
+  const LUT_SWATCHES = {
+    p400:     'linear-gradient(90deg, #4b5548 0%, #c79f84 48%, #f2d8bf 100%)',
+    p400plus: 'linear-gradient(90deg, #748573 0%, #dfb89d 50%, #fbf0e2 100%)',
+    g200:     'linear-gradient(90deg, #54412b 0%, #d99b43 52%, #fbe0a6 100%)',
+    g200v:    'linear-gradient(90deg, #3e5257 0%, #c69658 55%, #f0dbb8 100%)',
+    c800:     'linear-gradient(90deg, #0d3b4c 0%, #1d707f 45%, #f59e42 82%, #fde6a8 100%)',
+    silver:   'linear-gradient(90deg, #16181c 0%, #6f757e 52%, #e6e8ec 100%)',
+    candy_2:  'linear-gradient(90deg, #5e6d88 0%, #e7a1b3 50%, #fce3e8 100%)',
+    candy:    'linear-gradient(90deg, #6b5878 0%, #f095b4 50%, #ffdde8 100%)',
+    clear_s:  'linear-gradient(90deg, #5a7d91 0%, #a9d6e5 52%, #f4fbff 100%)',
+    ink_bw:   'linear-gradient(90deg, #050505 0%, #3d3d3d 48%, #f8f8f8 100%)',
+  };
+
+  /* ==================== DOM Refs ==================== */
+  const workspaceView    = document.getElementById('workspaceView');
+  const stageView        = document.getElementById('stageView');
+  const brandTitle       = document.getElementById('brandTitle');
+  const tabFw            = document.getElementById('tabFw');
+  const tabLut           = document.getElementById('tabLut');
+  const tabTime          = document.getElementById('tabTime');
+  const tabFwLbl         = document.getElementById('tabFwLbl');
+  const tabLutLbl        = document.getElementById('tabLutLbl');
+  const tabTimeLbl       = document.getElementById('tabTimeLbl');
+  const tabFwCnt         = document.getElementById('tabFwCnt');
+  const tabLutCnt        = document.getElementById('tabLutCnt');
+  const btnBackToStage   = document.getElementById('btnBackToStage');
+  const lblLocalFile     = document.getElementById('lblLocalFile');
+  const fileInput        = document.getElementById('fileInput');
+  const repoLink         = document.getElementById('repoLink');
+  const btnLangZh        = document.getElementById('btnLangZh');
+  const btnLangEn        = document.getElementById('btnLangEn');
+  const compatText       = document.getElementById('compatText');
+  const guideLink        = document.getElementById('guideLink');
+
+  const paneFw           = document.getElementById('paneFw');
+  const paneLut          = document.getElementById('paneLut');
+  const fwOnlineWrap     = document.getElementById('fwOnlineWrap');
+  const fwOfflineWrap    = document.getElementById('fwOfflineWrap');
+  const fwListTitle      = document.getElementById('fwListTitle');
+  const allRelLink       = document.getElementById('allRelLink');
+  const fwList           = document.getElementById('fwList');
+  const inspVer          = document.getElementById('inspVer');
+  const inspChannelChip  = document.getElementById('inspChannelChip');
+  const inspMeta         = document.getElementById('inspMeta');
+  const btnFlashFw       = document.getElementById('btnFlashFw');
+  const btnDlFw          = document.getElementById('btnDlFw');
+  const btnNotesFw       = document.getElementById('btnNotesFw');
+  const fwStepsTitle     = document.getElementById('fwStepsTitle');
+  const fwStepsList      = document.getElementById('fwStepsList');
+  const fwSdNote         = document.getElementById('fwSdNote');
+
+  const offlineTitle     = document.getElementById('offlineTitle');
+  const offlineDesc      = document.getElementById('offlineDesc');
+  const btnOfflinePick   = document.getElementById('btnOfflinePick');
+  const btnOfflineTime   = document.getElementById('btnOfflineTime');
+  const offStepsTitle    = document.getElementById('offStepsTitle');
+  const offStepsList     = document.getElementById('offStepsList');
+
+  const lutOnlineWrap    = document.getElementById('lutOnlineWrap');
+  const lutOfflineMsg    = document.getElementById('lutOfflineMsg');
+  const lutOffTitle      = document.getElementById('lutOffTitle');
+  const lutOffDesc       = document.getElementById('lutOffDesc');
+  const lutOffBtn        = document.getElementById('lutOffBtn');
+  const lutFilters       = document.getElementById('lutFilters');
+  const lutHint          = document.getElementById('lutHint');
+  const lutGrid          = document.getElementById('lutGrid');
+
+  const btnStageBack     = document.getElementById('btnStageBack');
+  const stagePayloadName = document.getElementById('stagePayloadName');
+  const stagePayloadStats = document.getElementById('stagePayloadStats');
+  const btnAdvToggle     = document.getElementById('btnAdvToggle');
+  const advToggleLbl     = document.getElementById('advToggleLbl');
+  const advActiveDot     = document.getElementById('advActiveDot');
+  const btnFs            = document.getElementById('btnFs');
+  const advDrawer        = document.getElementById('advDrawer');
+  const lblFps           = document.getElementById('lblFps');
+  const fpsSlider        = document.getElementById('fpsSlider');
+  const fpsVal           = document.getElementById('fpsVal');
+  const lblFec           = document.getElementById('lblFec');
+  const fecSelect        = document.getElementById('fecSelect');
+  const lblComp          = document.getElementById('lblComp');
+  const compSelect       = document.getElementById('compSelect');
+  const lblStripe        = document.getElementById('lblStripe');
+  const stripeJump       = document.getElementById('stripeJump');
+  const lblOnlyStripes   = document.getElementById('lblOnlyStripes');
+  const stripeFilter     = document.getElementById('stripeFilter');
+  const btnFilterApply   = document.getElementById('btnFilterApply');
+  const btnFilterClear   = document.getElementById('btnFilterClear');
+  const btnPlay          = document.getElementById('btnPlay');
+  const progressTrack    = document.getElementById('progressTrack');
+  const progressFill     = document.getElementById('progressFill');
+  const statusLeft       = document.getElementById('statusLeft');
+  const dockCue          = document.getElementById('dockCue');
+  const fsHud            = document.getElementById('fsHud');
+  const dropOverlay      = document.getElementById('dropOverlay');
+  const dropOvTitle      = document.getElementById('dropOvTitle');
+  const dropOvSub        = document.getElementById('dropOvSub');
+
+  /* ==================== App State ==================== */
+  let lang = 'en';
+  try {
+    const saved = localStorage.getItem('c3m1_opt_lang');
+    if (saved === 'zh' || saved === 'en') {
+      lang = saved;
+    } else if ((navigator.language || '').toLowerCase().startsWith('zh')) {
+      lang = 'zh';
+    }
+  } catch (_) {
+    if ((navigator.language || '').toLowerCase().startsWith('zh')) lang = 'zh';
+  }
+
+  let catalogData    = null;
+  let activeMode     = 'workspace'; /* 'workspace' | 'stage' */
+  let activeTab      = 'fw';        /* 'fw' | 'lut' */
+  let selectedFwIdx  = 0;
+  let lutFilter      = 'all';       /* 'all' | 'external' | 'builtin' */
+  let advOpen        = false;
+  let remoteLoading  = false;
+  let dragDepth      = 0;
+
+  /* ==================== Natural Human Copy (ZH / EN) ==================== */
+  const I18N = {
+    zh: {
+      htmlLang: 'zh-CN',
+      pageTitle: '沧野数字影像系统 C3M1 / C3 Mark 1 — 网页光传工具',
+      brandTitle: '沧野数字影像系统 C3M1 / C3 Mark 1',
+      tabFw: '刷固件',
+      tabLut: '传滤镜',
+      tabTime: '对时间',
+      backToStage: '回到光传',
+      localFile: '本地文件',
+      repoBtn: 'GitHub',
+      compatHtml:
+        '给<strong>沧野数字影像系统 C3M1 / C3 Mark 1</strong> 开源固件用的网页光传工具。' +
+        '<strong>原厂固件不能用</strong>——第一次刷必须先用 ST-Link 线刷全量包（<code>c3m1_full.hex</code> / <code>.bin</code>）；' +
+        '刷过 <b>v0.2.5</b> 以上版本后，以后就能直接在这页对着屏幕传固件、导滤镜和对时间。',
+      guideBtn: '首次刷机教程 ↗',
+      guidePath: '/blob/main/BUILD_cn.md',
+      fwListTitle: '选一个固件版本',
+      allRel: '全部版本 ↗',
+      chipLatest: '最新',
+      chipDev: '开发版 (main)',
+      chipRel: '历史版本',
+      metaVer: '版本',
+      metaCommit: '提交',
+      metaSize: '大小',
+      metaBl: '兼容 Bootloader',
+      metaSha: 'SHA-256',
+      btnFlashFw: '开始光传刷写',
+      btnLoading: '正在拉取...',
+      btnDlFw: '下载 .c3fw',
+      btnNotes: '更新说明 ↗',
+      btnCiRun: '构建记录 ↗',
+      fwStepsTitle: '相机上怎么操作',
+      fwSteps: [
+        '打开 <b>相机设置 &gt; 电脑联机</b>',
+        '<b>长拉过片拨杆</b>（超过 0.6 秒）进入光传接收',
+        '点右上角<b>全屏</b>，镜头离屏幕 30–50 cm 对准，等四角变绿跑到 100%',
+      ],
+      fwSdNoteHtml:
+        '相机现在是 <code>v0.2.0–v0.2.4</code>？那几个版本还没有光传功能，点上面下载 <code>.c3fw</code> 拷进 SD 卡 <code>/CAYE_FW/c3m1_app.c3fw</code>，在菜单选「固件升级」就行。',
+      offlineTitle: '把 .c3fw 固件或 .c3f 滤镜拖进来',
+      offlineDesc: '现在是离线打开模式，可以直接选本地文件光传给相机，或者点下面直接对着屏幕对时间。',
+      btnOfflinePick: '选本地文件',
+      btnOfflineTime: '光学对时间（4 Hz）',
+      lutOffTitle: '离线模式',
+      lutOffDesc: '本地直接打开网页不会拉取在线滤镜列表，可以直接选电脑上的 .c3f 文件光传给相机。',
+      lutOffBtn: '选本地 .c3f 文件',
+      filterAll: '全部',
+      filterExt: '外置滤镜',
+      filterBuiltin: '机内已有',
+      lutHintHtml: '传完自动存进 SD 卡 <code>0:LUTS/</code>，在相机「色彩模式 &gt; SD 滤镜」里选用',
+      tag3d: '3D 彩色',
+      tagMono: '专用黑白',
+      tagFilm: '胶片仿色',
+      tagBuiltin: (since) => `${since}+ 已有`,
+      wbLabel: '建议白平衡',
+      saveLabel: '存卡',
+      btnSendLut: '光传到相机',
+      btnSendLutOld: '旧固件仍要传',
+      btnDownload: '下载',
+      stageBack: '← 返回',
+      advToggle: '参数 / 补传',
+      fullscreen: '全屏 (F)',
+      lblFps: '帧率',
+      lblFec: '冗余 (FEC)',
+      fecOpts: {
+        '0': '0（无）',
+        '2': '2（12.5%）',
+        '4': '4（25%，推荐）',
+        '6': '6（37.5%）',
+        '8': '8（50%）',
+      },
+      lblComp: '压缩',
+      compOpts: {
+        auto: '自动（BCJ+LZMA）',
+        off: '不压缩',
+      },
+      lblStripe: '跳到条带',
+      lblOnlyStripes: '只补缺块',
+      stripePh: '如 3,17',
+      btnApply: '应用',
+      btnAll: '全部',
+      pause: '暂停',
+      resume: '继续',
+      typeFw: '固件',
+      typeLut: '滤镜',
+      fmtStats: (typeStr, sizeStr, stripes, frameCnt) => `${typeStr} · ${sizeStr} · ${stripes} 条带 / ${frameCnt} 帧`,
+      fmtKindData: (i, k) => `数据 ${i}/${k}`,
+      fmtKindFec: (i, m) => `校验 ${i}/${m}`,
+      fmtTelemetry: (pos, total, stripe, kind, sid, passSec, fps, filt) =>
+        `第 ${pos}/${total} 帧 · 条带 ${stripe}（${kind}）· 约 ${passSec}s/轮 @ ${fps} fps${filt}`,
+      cueData: '相机：电脑联机 → 长拉拨杆',
+      cueTime: '相机：开机设时间页 → 长拉拨杆',
+      timePayloadTitle: '光学对时间',
+      timePayloadStats: '4 Hz · 本地时钟',
+      timeTelemetry: (ts, ms3) => `${ts}.${ms3} · 连续锁定 3 帧即同步`,
+      timeHud: (ts, ms3) => `对时间 4Hz  ${ts}.${ms3}`,
+      dropOvTitle: '松手加载文件',
+      dropOvSub: '支持 .c3fw 固件包和 .c3f 滤镜',
+      alertFileSize: '文件大小需要在 1 B 到 512 KB 之间。',
+      alertNoStripes: '没找到对应的条带编号，请输入像 "3,17" 或 "3-5,17" 这样的格式。',
+      loadFail: (name, msg) => `拉取 ${name} 失败：${msg}`,
+    },
+    en: {
+      htmlLang: 'en',
+      pageTitle: 'Cangye / CAYE C3M1 / C3 Mark 1 — Optical Web Flasher',
+      brandTitle: 'Cangye / CAYE C3M1 / C3 Mark 1',
+      tabFw: 'Firmware',
+      tabLut: 'LUTs',
+      tabTime: 'Time Sync',
+      backToStage: 'Back to TX',
+      localFile: 'Local File',
+      repoBtn: 'GitHub',
+      compatHtml:
+        'Optical web flasher for <strong>Cangye / CAYE C3M1 / C3 Mark 1</strong> open-source firmware. ' +
+        '<strong>Won\'t work on stock factory firmware</strong> — first-time install needs a wired ST-Link full flash (<code>c3m1_full.hex</code> / <code>.bin</code>). ' +
+        'Once you\'re on <b>v0.2.5+</b>, you can flash firmware, send LUTs, and sync time right from your screen.',
+      guideBtn: 'First-Time Guide ↗',
+      guidePath: '/blob/main/BUILD.md',
+      fwListTitle: 'Pick a version',
+      allRel: 'All Releases ↗',
+      chipLatest: 'Latest',
+      chipDev: 'Dev (main)',
+      chipRel: 'Release',
+      metaVer: 'Version',
+      metaCommit: 'Commit',
+      metaSize: 'Size',
+      metaBl: 'Bootloader Compat',
+      metaSha: 'SHA-256',
+      btnFlashFw: 'Start Optical Flash',
+      btnLoading: 'Loading...',
+      btnDlFw: 'Download .c3fw',
+      btnNotes: 'Release Notes ↗',
+      btnCiRun: 'CI Build ↗',
+      fwStepsTitle: 'On the camera',
+      fwSteps: [
+        'Open <b>CAMERA SETTINGS &gt; PC LINK</b>',
+        '<b>Hold the film lever</b> (&ge; 0.6s) to enter Optical RX',
+        'Hit <b>Fullscreen</b>, hold the lens 30–50 cm from the screen until all 4 corners turn green, then wait for 100%',
+      ],
+      fwSdNoteHtml:
+        'On <code>v0.2.0–v0.2.4</code>? Optical RX isn\'t in those builds yet — download <code>.c3fw</code> to <code>/CAYE_FW/c3m1_app.c3fw</code> on your SD card and run <b>FIRMWARE UPDATE</b>.',
+      offlineTitle: 'Drop a .c3fw firmware or .c3f LUT here',
+      offlineDesc: 'Running offline — pick any local file to transmit, or launch 4 Hz optical time sync right away.',
+      btnOfflinePick: 'Choose Local File',
+      btnOfflineTime: 'Optical Time Sync (4 Hz)',
+      lutOffTitle: 'Offline Mode',
+      lutOffDesc: 'Online LUT catalog isn\'t loaded over file://. Pick a local .c3f file from your computer to send it.',
+      lutOffBtn: 'Choose Local .c3f',
+      filterAll: 'All',
+      filterExt: 'External',
+      filterBuiltin: 'Already Built-in',
+      lutHintHtml: 'Saved to <code>0:LUTS/</code> on your SD card — pick it under <b>COLOR MODE &gt; SD LUT</b>',
+      tag3d: '3D Color',
+      tagMono: 'Mono 1D',
+      tagFilm: 'Film-inspired',
+      tagBuiltin: (since) => `Built-in ${since}+`,
+      wbLabel: 'Suggested WB',
+      saveLabel: 'Saves to',
+      btnSendLut: 'Send to Camera',
+      btnSendLutOld: 'Send Anyway (Old FW)',
+      btnDownload: 'Download',
+      stageBack: '← Back',
+      advToggle: 'Options / Retry',
+      fullscreen: 'Fullscreen (F)',
+      lblFps: 'FPS',
+      lblFec: 'FEC (M)',
+      fecOpts: {
+        '0': '0 (Off)',
+        '2': '2 (12.5%)',
+        '4': '4 (25%, Rec)',
+        '6': '6 (37.5%)',
+        '8': '8 (50%)',
+      },
+      lblComp: 'Compression',
+      compOpts: {
+        auto: 'Auto (BCJ+LZMA)',
+        off: 'Off (Raw)',
+      },
+      lblStripe: 'Jump to',
+      lblOnlyStripes: 'Retry stripes',
+      stripePh: 'e.g. 3,17',
+      btnApply: 'Set',
+      btnAll: 'All',
+      pause: 'Pause',
+      resume: 'Resume',
+      typeFw: 'FW',
+      typeLut: 'LUT',
+      fmtStats: (typeStr, sizeStr, stripes, frameCnt) => `${typeStr} · ${sizeStr} · ${stripes} stripes / ${frameCnt} frames`,
+      fmtKindData: (i, k) => `Data ${i}/${k}`,
+      fmtKindFec: (i, m) => `FEC ${i}/${m}`,
+      fmtTelemetry: (pos, total, stripe, kind, sid, passSec, fps, filt) =>
+        `${pos}/${total} · S${stripe} (${kind}) · ~${passSec}s/pass @ ${fps} fps${filt}`,
+      cueData: 'Camera: PC LINK → hold lever',
+      cueTime: 'Camera: Boot Date/Time → hold lever',
+      timePayloadTitle: 'Optical Time Sync',
+      timePayloadStats: '4 Hz · Local Clock',
+      timeTelemetry: (ts, ms3) => `${ts}.${ms3} · locks in 3 frames (< 1s)`,
+      timeHud: (ts, ms3) => `TIME SYNC 4Hz  ${ts}.${ms3}`,
+      dropOvTitle: 'Drop to load file',
+      dropOvSub: 'Supports .c3fw firmware packages and .c3f LUTs',
+      alertFileSize: 'File size must be between 1 B and 512 KB.',
+      alertNoStripes: 'No matching stripes found. Try something like "3,17" or "3-5,17".',
+      loadFail: (name, msg) => `Could not load ${name}: ${msg}`,
+    },
+  };
+  const tr = () => I18N[lang];
+
+  /* ==================== Helpers ==================== */
+  function isSafeRelativeUrl(u) {
+    if (typeof u !== 'string' || !u) return false;
+    const s = u.trim();
+    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s) && !s.startsWith('//') && !s.includes('..');
+  }
+  function isSafeHttpUrl(u) {
+    return typeof u === 'string' && /^https:\/\/github\.com\//.test(u.trim());
+  }
+  function fmtSize(bytes) {
+    return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
+  }
+  function fmtDateShort(iso) {
+    return (typeof iso === 'string' && iso.length >= 10) ? iso.slice(0, 10) : '';
+  }
+  function fmtLocalDateTime(d) {
+    const p2 = (v) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  }
+  function baseRepoUrl() {
+    return (catalogData && isSafeHttpUrl(catalogData.repo_url))
+      ? catalogData.repo_url
+      : 'https://github.com/weilinfox/c3m1-firmware';
+  }
+  function hasLoadedPayload() {
+    return Boolean(origFileBytes && frames.length);
+  }
+
+  /* ==================== Mode & View Switching ==================== */
+  function setMode(mode) {
+    activeMode = mode;
+    if (mode === 'stage') {
+      workspaceView.classList.add('hidden');
+      stageView.classList.remove('hidden');
+      btnAdvToggle.classList.toggle('hidden', timeSyncMode);
+      advDrawer.classList.toggle('hidden', timeSyncMode || !advOpen);
+      btnPlay.classList.toggle('hidden', timeSyncMode);
+      progressTrack.classList.toggle('hidden', timeSyncMode);
+      dockCue.textContent = timeSyncMode ? tr().cueTime : tr().cueData;
+    } else {
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      document.body.classList.remove('fs');
+      if (timeSyncMode) setTimeSyncMode(false, false);
+      if (playing) setPlaying(false);
+      stageView.classList.add('hidden');
+      workspaceView.classList.remove('hidden');
+      btnBackToStage.classList.toggle('hidden', !hasLoadedPayload());
+    }
+  }
+
+  function setTab(tab) {
+    activeTab = tab;
+    tabFw.classList.toggle('active', tab === 'fw');
+    tabLut.classList.toggle('active', tab === 'lut');
+    paneFw.classList.toggle('hidden', tab !== 'fw');
+    paneLut.classList.toggle('hidden', tab !== 'lut');
+  }
+
+  /* ==================== Render Workspace ==================== */
+  function renderSteps(olEl, items) {
+    olEl.textContent = '';
+    for (const html of items) {
+      const li = document.createElement('li');
+      li.innerHTML = html;
+      olEl.appendChild(li);
+    }
+  }
+
+  function renderFwList() {
+    const fws = (catalogData && Array.isArray(catalogData.firmwares)) ? catalogData.firmwares : [];
+    const online = fws.length > 0;
+    fwOnlineWrap.classList.toggle('hidden', !online);
+    fwOfflineWrap.classList.toggle('hidden', online);
+    tabFwCnt.textContent = String(fws.length);
+    tabFwCnt.classList.toggle('hidden', !online);
+    if (!online) return;
+
+    if (selectedFwIdx < 0 || selectedFwIdx >= fws.length) selectedFwIdx = 0;
+    const t = tr();
+    const firstRelIdx = fws.findIndex((x) => !(x.is_dev || x.channel === 'dev'));
+    fwList.textContent = '';
+
+    fws.forEach((fw, idx) => {
+      const isDev = Boolean(fw.is_dev || fw.channel === 'dev');
+      const isLatest = !isDev && idx === firstRelIdx;
+
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'fw-row-btn' + (idx === selectedFwIdx ? ' selected' : '');
+
+      const left = document.createElement('div');
+      left.className = 'fw-row-left';
+
+      const tagEl = document.createElement('span');
+      tagEl.className = 'fw-tag';
+      tagEl.textContent = isDev ? 'main' : (fw.tag || fw.fw_version || '--');
+      left.appendChild(tagEl);
+
+      if (isDev) {
+        const chip = document.createElement('span');
+        chip.className = 'chip amber';
+        chip.textContent = t.chipDev;
+        left.appendChild(chip);
+      } else if (isLatest) {
+        const chip = document.createElement('span');
+        chip.className = 'chip emerald';
+        chip.textContent = t.chipLatest;
+        left.appendChild(chip);
+      }
+
+      if (fw.git_hash) {
+        const hashEl = document.createElement('span');
+        hashEl.className = 'fw-commit';
+        hashEl.textContent = fw.git_hash;
+        left.appendChild(hashEl);
+      }
+
+      const right = document.createElement('div');
+      right.className = 'fw-row-right';
+      const dt = fmtDateShort(fw.published_at);
+      if (dt) {
+        const dtEl = document.createElement('span');
+        dtEl.className = 'fw-date';
+        dtEl.textContent = dt;
+        right.appendChild(dtEl);
+      }
+      const szEl = document.createElement('span');
+      szEl.textContent = fmtSize(fw.size || 0);
+      right.appendChild(szEl);
+
+      row.appendChild(left);
+      row.appendChild(right);
+      row.addEventListener('click', () => {
+        selectedFwIdx = idx;
+        renderFwList();
+      });
+      fwList.appendChild(row);
+    });
+
+    renderFwInspector();
+  }
+
+  function renderFwInspector() {
+    const fws = (catalogData && Array.isArray(catalogData.firmwares)) ? catalogData.firmwares : [];
+    const fw = fws[selectedFwIdx];
+    if (!fw) return;
+
+    const t = tr();
+    const isDev = Boolean(fw.is_dev || fw.channel === 'dev');
+    const firstRelIdx = fws.findIndex((x) => !(x.is_dev || x.channel === 'dev'));
+    const isLatest = !isDev && selectedFwIdx === firstRelIdx;
+
+    inspVer.textContent = isDev ? `main (${fw.git_hash || 'dev'})` : (fw.tag || fw.fw_version || '--');
+    inspChannelChip.className = 'chip ' + (isDev ? 'amber' : (isLatest ? 'emerald' : ''));
+    inspChannelChip.textContent = isDev ? t.chipDev : (isLatest ? t.chipLatest : t.chipRel);
+
+    inspMeta.textContent = '';
+    const items = [
+      [t.metaVer, fw.fw_version || fw.tag || '--'],
+      [t.metaCommit, fw.git_hash || '--'],
+      [t.metaSize, fmtSize(fw.size || 0)],
+      [t.metaBl, fw.min_bl ? `v${fw.min_bl}` : '--'],
+    ];
+    for (const [k, v] of items) {
+      const box = document.createElement('div');
+      box.className = 'meta-box';
+      const kEl = document.createElement('div');
+      kEl.className = 'meta-k';
+      kEl.textContent = k;
+      const vEl = document.createElement('div');
+      vEl.className = 'meta-v';
+      vEl.textContent = v;
+      box.appendChild(kEl);
+      box.appendChild(vEl);
+      inspMeta.appendChild(box);
+    }
+
+    btnFlashFw.textContent = remoteLoading ? t.btnLoading : t.btnFlashFw;
+    btnDlFw.textContent = t.btnDlFw;
+    if (isSafeRelativeUrl(fw.url)) {
+      btnDlFw.href = fw.url;
+      btnDlFw.setAttribute('download', fw.filename || 'c3m1_app.c3fw');
+      btnDlFw.classList.remove('hidden');
+    } else {
+      btnDlFw.classList.add('hidden');
+    }
+
+    btnNotesFw.textContent = isDev ? t.btnCiRun : t.btnNotes;
+    if (isSafeHttpUrl(fw.html_url)) {
+      btnNotesFw.href = fw.html_url;
+      btnNotesFw.classList.remove('hidden');
+    } else {
+      btnNotesFw.classList.add('hidden');
+    }
+  }
+
+  function formatBuiltinText(lut) {
+    const b = lut.builtin;
+    if (!b) return '';
+    if (lang === 'zh') {
+      if (lut.id === 'candy') {
+        return 'v0.2.5 里是内置「糖果色」，v0.2.6 起改叫「糖果色 2」——机身已自带，不用重复传。';
+      }
+      const mode = b.mode_zh || b.mode_en || '';
+      return `${b.since} 起机内已有，和内置「${mode}」一模一样，不用重复传。`;
+    }
+    if (lut.id === 'candy') {
+      return 'Built in as CANDY on v0.2.5 and CANDY 2 since v0.2.6 — no need to send it.';
+    }
+    return `Already built in since ${b.since} (same as ${b.mode_en}) — no need to send it.`;
+  }
+
+  function renderLutCatalog() {
+    const luts = (catalogData && Array.isArray(catalogData.luts)) ? catalogData.luts : [];
+    const online = luts.length > 0;
+    lutOnlineWrap.classList.toggle('hidden', !online);
+    lutOfflineMsg.classList.toggle('hidden', online);
+    tabLutCnt.textContent = String(luts.length);
+    tabLutCnt.classList.toggle('hidden', !online);
+    if (!online) return;
+
+    const t = tr();
+    const extCnt = luts.filter((x) => !x.builtin).length;
+    const biCnt  = luts.filter((x) => Boolean(x.builtin)).length;
+
+    lutFilters.textContent = '';
+    const defs = [
+      ['all', `${t.filterAll} (${luts.length})`],
+      ['external', `${t.filterExt} (${extCnt})`],
+      ['builtin', `${t.filterBuiltin} (${biCnt})`],
+    ];
+    for (const [key, label] of defs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'filter-pill' + (lutFilter === key ? ' active' : '');
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        lutFilter = key;
+        renderLutCatalog();
+      });
+      lutFilters.appendChild(btn);
+    }
+
+    lutGrid.textContent = '';
+    const visible = luts.filter((x) => {
+      if (lutFilter === 'external') return !x.builtin;
+      if (lutFilter === 'builtin') return Boolean(x.builtin);
+      return true;
+    });
+
+    for (const lut of visible) {
+      const card = document.createElement('article');
+      card.className = 'lut-card' + (lut.builtin ? ' is-builtin' : '');
+
+      const swatch = document.createElement('div');
+      swatch.className = 'lut-swatch';
+      swatch.style.background = LUT_SWATCHES[lut.id] ||
+        (lut.kind === 'mono1d'
+          ? 'linear-gradient(90deg, #15171a 0%, #808690 50%, #f0f2f5 100%)'
+          : 'linear-gradient(90deg, #1d4ed8 0%, #38bdf8 50%, #f59e0b 100%)');
+      card.appendChild(swatch);
+
+      const body = document.createElement('div');
+      body.className = 'lut-body';
+
+      const head = document.createElement('div');
+      head.className = 'lut-head';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'lut-name';
+      nameEl.textContent = lut.name || lut.filename;
+      head.appendChild(nameEl);
+
+      const chips = document.createElement('div');
+      chips.className = 'lut-chips';
+      const kindChip = document.createElement('span');
+      kindChip.className = 'chip mono-chip ' + (lut.kind === 'mono1d' ? 'silver' : 'sky');
+      kindChip.textContent = `${lut.kind === 'mono1d' ? t.tagMono : t.tag3d} · ${fmtSize(lut.size || 0)}`;
+      chips.appendChild(kindChip);
+
+      if (lut.is_film_inspired) {
+        const fChip = document.createElement('span');
+        fChip.className = 'chip emerald';
+        fChip.textContent = t.tagFilm;
+        chips.appendChild(fChip);
+      }
+      if (lut.builtin) {
+        const bChip = document.createElement('span');
+        bChip.className = 'chip amber';
+        bChip.textContent = t.tagBuiltin(lut.builtin.since || '');
+        chips.appendChild(bChip);
+      }
+      head.appendChild(chips);
+      body.appendChild(head);
+
+      const meta = document.createElement('div');
+      meta.className = 'lut-meta';
+      const pSpan = document.createElement('span');
+      pSpan.appendChild(document.createTextNode(`${t.saveLabel} `));
+      const pCode = document.createElement('code');
+      pCode.textContent = lut.optical_rx_path || `0:LUTS/${lut.filename}`;
+      pSpan.appendChild(pCode);
+      meta.appendChild(pSpan);
+
+      if (lut.wb_hint) {
+        const wbSpan = document.createElement('span');
+        wbSpan.textContent = `${t.wbLabel}: ${lut.wb_hint}`;
+        meta.appendChild(wbSpan);
+      }
+      body.appendChild(meta);
+
+      const desc = document.createElement('div');
+      desc.className = 'lut-desc';
+      desc.textContent = (lang === 'zh' ? lut.summary_zh : lut.summary_en) || lut.summary_en || '';
+      body.appendChild(desc);
+
+      if (lut.builtin) {
+        const callout = document.createElement('div');
+        callout.className = 'builtin-callout';
+        callout.textContent = formatBuiltinText(lut);
+        body.appendChild(callout);
+      }
+
+      const foot = document.createElement('div');
+      foot.className = 'lut-footer';
+
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = lut.builtin ? 'btn ghost sm' : 'btn primary sm';
+      sendBtn.textContent = lut.builtin ? t.btnSendLutOld : t.btnSendLut;
+      sendBtn.addEventListener('click', () => {
+        if (!isSafeRelativeUrl(lut.url)) return;
+        loadRemoteAsset(lut.url, lut.filename, sendBtn);
+      });
+      foot.appendChild(sendBtn);
+
+      if (isSafeRelativeUrl(lut.url)) {
+        const dl = document.createElement('a');
+        dl.className = 'btn ghost sm';
+        dl.href = lut.url;
+        dl.setAttribute('download', lut.filename);
+        dl.textContent = t.btnDownload;
+        foot.appendChild(dl);
+      }
+      body.appendChild(foot);
+      card.appendChild(body);
+      lutGrid.appendChild(card);
+    }
+  }
+
+  function applyLanguage() {
+    const t = tr();
+    document.documentElement.lang = t.htmlLang;
+    document.title = t.pageTitle;
+    btnLangZh.classList.toggle('active', lang === 'zh');
+    btnLangEn.classList.toggle('active', lang === 'en');
+
+    brandTitle.textContent = t.brandTitle;
+    tabFwLbl.textContent = t.tabFw;
+    tabLutLbl.textContent = t.tabLut;
+    tabTimeLbl.textContent = t.tabTime;
+    btnBackToStage.textContent = t.backToStage;
+    lblLocalFile.textContent = t.localFile;
+    repoLink.textContent = t.repoBtn;
+    repoLink.href = baseRepoUrl();
+    compatText.innerHTML = t.compatHtml;
+    guideLink.textContent = t.guideBtn;
+    guideLink.href = baseRepoUrl() + t.guidePath;
+
+    fwListTitle.textContent = t.fwListTitle;
+    allRelLink.textContent = t.allRel;
+    allRelLink.href = baseRepoUrl() + '/releases';
+    fwStepsTitle.textContent = t.fwStepsTitle;
+    renderSteps(fwStepsList, t.fwSteps);
+    fwSdNote.innerHTML = t.fwSdNoteHtml;
+
+    offlineTitle.textContent = t.offlineTitle;
+    offlineDesc.textContent = t.offlineDesc;
+    btnOfflinePick.textContent = t.btnOfflinePick;
+    btnOfflineTime.textContent = t.btnOfflineTime;
+    offStepsTitle.textContent = t.fwStepsTitle;
+    renderSteps(offStepsList, t.fwSteps);
+
+    lutOffTitle.textContent = t.lutOffTitle;
+    lutOffDesc.textContent = t.lutOffDesc;
+    lutOffBtn.textContent = t.lutOffBtn;
+    lutHint.innerHTML = t.lutHintHtml;
+
+    btnStageBack.textContent = t.stageBack;
+    advToggleLbl.textContent = t.advToggle;
+    btnFs.textContent = t.fullscreen;
+    lblFps.textContent = t.lblFps;
+    lblFec.textContent = t.lblFec;
+    for (const opt of fecSelect.options) {
+      if (t.fecOpts[opt.value]) opt.textContent = t.fecOpts[opt.value];
+    }
+    lblComp.textContent = t.lblComp;
+    for (const opt of compSelect.options) {
+      if (t.compOpts[opt.value]) opt.textContent = t.compOpts[opt.value];
+    }
+    lblStripe.textContent = t.lblStripe;
+    lblOnlyStripes.textContent = t.lblOnlyStripes;
+    stripeFilter.placeholder = t.stripePh;
+    btnFilterApply.textContent = t.btnApply;
+    btnFilterClear.textContent = t.btnAll;
+    btnPlay.textContent = playing ? t.pause : t.resume;
+    dropOvTitle.textContent = t.dropOvTitle;
+    dropOvSub.textContent = t.dropOvSub;
+
+    renderFwList();
+    renderLutCatalog();
+
+    if (activeMode === 'stage') {
+      dockCue.textContent = timeSyncMode ? t.cueTime : t.cueData;
+      if (timeSyncMode) {
+        renderTimeSyncFrame(true);
+      } else if (hasLoadedPayload()) {
+        updateStageHeader();
+        renderCurrent();
+      }
+    }
+  }
+
+  /* ==================== Transfer Schedule & Playback ==================== */
+  function applyStripeFilter(rawText) {
+    if (!frames.length) return;
+    const txt = (rawText || '').trim();
+    if (!txt) {
+      playIndices = frames.map((_, i) => i);
+      filterLabel = '';
+      playPos = 0;
+      advActiveDot.classList.add('hidden');
+      renderCurrent();
+      return;
+    }
+    const want = new Set();
+    for (const part of txt.split(/[\s,;]+/)) {
+      if (!part) continue;
+      const rm = part.match(/^(\d+)-(\d+)$/);
+      if (rm) {
+        const a = parseInt(rm[1], 10), b = parseInt(rm[2], 10);
+        for (let s = Math.min(a, b); s <= Math.max(a, b); s++) want.add(s);
+      } else if (/^\d+$/.test(part)) {
+        want.add(parseInt(part, 10));
+      }
+    }
+    const subset = [];
+    for (let i = 0; i < frames.length; i++) {
+      if (want.has(frames[i].stripe)) subset.push(i);
+    }
+    if (!subset.length) {
+      alert(tr().alertNoStripes);
+      return;
+    }
+    /* Keeps exact same sessionId so C3M1 seamlessly fills only missing stripes */
+    playIndices = subset;
+    filterLabel = `S[${Array.from(want).sort((a, b) => a - b).join(',')}]`;
+    playPos = 0;
+    advActiveDot.classList.remove('hidden');
+    renderCurrent();
+  }
+
+  function updateStageHeader() {
+    if (!origFileBytes || !fileBytes) return;
+    const t = tr();
+    const origKb = (origFileBytes.length / 1024).toFixed(1);
+    const txKb   = (fileBytes.length / 1024).toFixed(1);
+    const typeStr = (fileFlags & 7) === 0 ? t.typeFw : t.typeLut;
+    const compMode = fileFlags & 0x18;
+    const numStripes = Math.ceil(Math.ceil(fileBytes.length / BLOCK_BYTES) / STRIPE_MAX_K);
+    let sizeStr = `${origKb} KB`;
+    if (compMode !== COMP_NONE) {
+      const pct = Math.round((1 - fileBytes.length / origFileBytes.length) * 100);
+      sizeStr = `${origKb}→${txKb} KB (-${pct}%)`;
+    }
+    stagePayloadName.textContent = fileName;
+    stagePayloadStats.textContent = t.fmtStats(typeStr, sizeStr, numStripes, frames.length);
+  }
+
+  function rebuildFrames() {
+    if (!origFileBytes) return;
+    const comp = compressPayload(origFileBytes, fileTypeFlag, compSelect.value !== 'off');
+    fileBytes = comp.bytes;
+    fileFlags = comp.flags;
+    const mPar = parseInt(fecSelect.value, 10) || 0;
+    const totalBlocks = Math.ceil(fileBytes.length / BLOCK_BYTES);
+    const numStripes  = Math.ceil(totalBlocks / STRIPE_MAX_K);
+    sessionId = ((sessionId + 1) & 0xFF) || 1;
+    frames = [];
+
+    stripeJump.textContent = '';
+    for (let st = 0; st < numStripes; st++) {
+      const opt = document.createElement('option');
+      opt.value = String(frames.length);
+      opt.textContent = `S${st} / ${numStripes - 1}`;
+      stripeJump.appendChild(opt);
+
+      const b0   = st * STRIPE_MAX_K;
+      const kCur = Math.min(STRIPE_MAX_K, totalBlocks - b0);
+      const stripeBuf = new Uint8Array(kCur * BLOCK_BYTES);
+      const srcStart = b0 * BLOCK_BYTES;
+      const srcEnd   = Math.min(fileBytes.length, srcStart + kCur * BLOCK_BYTES);
+      stripeBuf.set(fileBytes.subarray(srcStart, srcEnd), 0);
+
+      for (let d = 0; d < kCur; d++) {
+        const pay = stripeBuf.subarray(d * BLOCK_BYTES, (d + 1) * BLOCK_BYTES);
+        frames.push({
+          stripe: st, sym: d, k: kCur, m: mPar,
+          raw: packFrame(fileFlags, sessionId, fileBytes.length, st, d, kCur, mPar, pay)
+        });
+      }
+      for (let p = 0; p < mPar; p++) {
+        const par = cauchyEncode(stripeBuf, kCur, p);
+        frames.push({
+          stripe: st, sym: kCur + p, k: kCur, m: mPar,
+          raw: packFrame(fileFlags, sessionId, fileBytes.length, st, kCur + p, kCur, mPar, par)
+        });
+      }
+    }
+
+    playIndices = frames.map((_, i) => i);
+    filterLabel = '';
+    stripeFilter.value = '';
+    advActiveDot.classList.add('hidden');
+    playPos = 0;
+    stripeJump.disabled = false;
+    stripeFilter.disabled = false;
+    btnFilterApply.disabled = false;
+    btnFilterClear.disabled = false;
+
+    setMode('stage');
+    updateStageHeader();
+    renderCurrent();
+  }
+
+  function renderCurrent() {
+    if (!playIndices.length) return;
+    const t = tr();
+    const f = frames[playIndices[playPos]];
+    drawFrame(f.raw);
+    const kind = f.sym < f.k ? t.fmtKindData(f.sym + 1, f.k) : t.fmtKindFec(f.sym - f.k + 1, f.m);
+    const fps  = parseInt(fpsSlider.value, 10);
+    const passSec = (playIndices.length / fps).toFixed(1);
+    const filtTag = filterLabel ? ` · ${filterLabel}` : '';
+    const sid = sessionId.toString(16).padStart(2, '0');
+    const pct = Math.round(((playPos + 1) / playIndices.length) * 100);
+    progressFill.style.width = `${pct}%`;
+    statusLeft.textContent = t.fmtTelemetry(playPos + 1, playIndices.length, f.stripe, kind, sid, passSec, fps, filtTag);
+    fsHud.textContent = `${playPos + 1}/${playIndices.length}  S${f.stripe} ${kind}${filterLabel ? '  ' + filterLabel : ''}`;
+  }
+
+  function stepFrame() {
+    if (!playIndices.length) return;
+    playPos = (playPos + 1) % playIndices.length;
+    renderCurrent();
+  }
+
+  function setPlaying(on) {
+    playing = on;
+    if (timerId) { clearInterval(timerId); timerId = null; }
+    if (playing && playIndices.length) {
+      const ms = Math.round(1000 / parseInt(fpsSlider.value, 10));
+      timerId = setInterval(stepFrame, ms);
+      btnPlay.textContent = tr().pause;
+    } else {
+      btnPlay.textContent = tr().resume;
+    }
+  }
+
+  /* ==================== Optical Time Sync (4 Hz) ==================== */
+  function renderTimeSyncFrame(force) {
+    const nowMs = Date.now();
+    const slot  = Math.floor(nowMs / 250);
+    if (!force && slot === lastSyncSlot) return;
+    lastSyncSlot = slot;
+    timeSyncSeq = (timeSyncSeq + 1) & 0xFF;
+    const now = new Date(nowMs);
+    drawFrame(packTimeFrame(now, timeSyncSeq));
+    const ts  = fmtLocalDateTime(now);
+    const ms3 = String(now.getMilliseconds()).padStart(3, '0');
+    const t = tr();
+    stagePayloadName.textContent = t.timePayloadTitle;
+    stagePayloadStats.textContent = t.timePayloadStats;
+    statusLeft.textContent = t.timeTelemetry(ts, ms3);
+    fsHud.textContent = t.timeHud(ts, ms3);
+  }
+
+  function setTimeSyncMode(on, switchView = true) {
+    timeSyncMode = on;
+    if (timeSyncTimer) { clearInterval(timeSyncTimer); timeSyncTimer = null; }
+    if (on) {
+      setPlaying(false);
+      advOpen = false;
+      if (switchView) setMode('stage');
+      lastSyncSlot = -1;
+      renderTimeSyncFrame(true);
+      timeSyncTimer = setInterval(() => renderTimeSyncFrame(false), 20);
+    } else if (switchView) {
+      setMode('workspace');
+    }
+  }
+
+  /* ==================== Loading Local & Remote Packages ==================== */
+  function loadBuffer(buf, name) {
+    if (!buf || buf.length === 0 || buf.length > 512 * 1024) {
+      alert(tr().alertFileSize);
+      return false;
+    }
+    if (timeSyncMode) setTimeSyncMode(false, false);
+    origFileBytes = buf;
+    fileBytes = buf;
+    fileName  = name;
+    const m0 = (buf.length >= 4) ? String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) : '';
+    fileTypeFlag = (m0 === 'C3F1' || name.toLowerCase().endsWith('.c3f')) ? 1 : 0;
+    fileFlags = fileTypeFlag;
+    setPlaying(false);
+    rebuildFrames();
+    setPlaying(true);
+    return true;
+  }
+
+  function loadFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => loadBuffer(new Uint8Array(reader.result), file.name);
+    reader.readAsArrayBuffer(file);
+  }
+
+  async function loadRemoteAsset(url, name, btn) {
+    if (remoteLoading || !isSafeRelativeUrl(url)) return;
+    remoteLoading = true;
+    const origTxt = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = tr().btnLoading;
+    }
+    try {
+      const resp = await fetch(url, { cache: 'no-cache' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      const magic = (buf.length >= 4) ? String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) : '';
+      if (magic !== 'C3FW' && magic !== 'C3F1') throw new Error(`Invalid header "${magic}"`);
+      loadBuffer(buf, name);
+    } catch (err) {
+      alert(tr().loadFail(name, err && err.message ? err.message : String(err)));
+    } finally {
+      remoteLoading = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    }
+  }
+
+  async function initCatalog() {
+    if (window.location.protocol !== 'file:') {
+      try {
+        const resp = await fetch('./manifest.json', { cache: 'no-cache' });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && typeof data === 'object' && Array.isArray(data.luts)) {
+            catalogData = data;
+          }
+        }
+      } catch (_) {
+        catalogData = null;
+      }
+    }
+    applyLanguage();
+    setTab('fw');
+  }
+
+  /* ==================== Event Bindings ==================== */
+  tabFw.addEventListener('click', () => setTab('fw'));
+  tabLut.addEventListener('click', () => setTab('lut'));
+  tabTime.addEventListener('click', () => setTimeSyncMode(true, true));
+  btnOfflineTime.addEventListener('click', () => setTimeSyncMode(true, true));
+
+  btnBackToStage.addEventListener('click', () => {
+    if (!hasLoadedPayload()) return;
+    setMode('stage');
+    updateStageHeader();
+    renderCurrent();
+    setPlaying(true);
+  });
+
+  btnStageBack.addEventListener('click', () => setMode('workspace'));
+
+  btnAdvToggle.addEventListener('click', () => {
+    if (timeSyncMode) return;
+    advOpen = !advOpen;
+    advDrawer.classList.toggle('hidden', !advOpen);
+  });
+
+  btnLangZh.addEventListener('click', () => {
+    if (lang === 'zh') return;
+    lang = 'zh';
+    try { localStorage.setItem('c3m1_opt_lang', lang); } catch (_) {}
+    applyLanguage();
+  });
+  btnLangEn.addEventListener('click', () => {
+    if (lang === 'en') return;
+    lang = 'en';
+    try { localStorage.setItem('c3m1_opt_lang', lang); } catch (_) {}
+    applyLanguage();
+  });
+
+  btnFlashFw.addEventListener('click', () => {
+    const fws = (catalogData && Array.isArray(catalogData.firmwares)) ? catalogData.firmwares : [];
+    const fw = fws[selectedFwIdx];
+    if (!fw || !isSafeRelativeUrl(fw.url)) return;
+    loadRemoteAsset(fw.url, fw.filename || `${fw.tag}.c3fw`, btnFlashFw);
+  });
+
+  fileInput.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+      loadFile(e.target.files[0]);
+      e.target.value = '';
+    }
+  });
+
+  btnPlay.addEventListener('click', () => setPlaying(!playing));
+
+  fpsSlider.addEventListener('input', () => {
+    fpsVal.textContent = fpsSlider.value;
+    if (playing) setPlaying(true);
+    renderCurrent();
+  });
+  fecSelect.addEventListener('change', () => {
+    const wasPlaying = playing;
+    setPlaying(false);
+    rebuildFrames();
+    if (wasPlaying) setPlaying(true);
+  });
+  compSelect.addEventListener('change', () => {
+    const wasPlaying = playing;
+    setPlaying(false);
+    rebuildFrames();
+    if (wasPlaying) setPlaying(true);
+  });
+  stripeJump.addEventListener('change', () => {
+    const idx = parseInt(stripeJump.value, 10) || 0;
+    if (filterLabel) {
+      stripeFilter.value = '';
+      applyStripeFilter('');
+    }
+    playPos = idx;
+    renderCurrent();
+  });
+  btnFilterApply.addEventListener('click', () => applyStripeFilter(stripeFilter.value));
+  btnFilterClear.addEventListener('click', () => {
+    stripeFilter.value = '';
+    applyStripeFilter('');
+  });
+  stripeFilter.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') applyStripeFilter(stripeFilter.value);
+  });
+
+  function toggleFs() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+      document.body.classList.add('fs');
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+      document.body.classList.remove('fs');
+    }
+  }
+  btnFs.addEventListener('click', toggleFs);
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) document.body.classList.remove('fs');
+  });
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (activeMode !== 'stage') return;
+    if (e.key === 'f' || e.key === 'F') {
+      toggleFs();
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      if (!timeSyncMode && frames.length) setPlaying(!playing);
+    } else if (e.key === 'Escape') {
+      document.body.classList.remove('fs');
+    }
+  });
+
+  /* Global Drag & Drop with Clean Overlay */
+  window.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    dragDepth++;
+    dropOverlay.classList.remove('hidden');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+  });
+  window.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dropOverlay.classList.add('hidden');
+  });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    dropOverlay.classList.add('hidden');
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      loadFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  initCatalog();
+})();
+</script>
+</body>
+</html>
