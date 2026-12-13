@@ -104,7 +104,7 @@ static uint8_t  g_pending_btn_evts     = BTN_EVT_NONE; /* Captured mid-frame so 
 static uint8_t  s_sd_io_buf[4096] __attribute__((aligned(8)));
 
 /* Always-RAW live viewfinder AE / AWB / LUT state */
-static uint16_t g_auto_aec             = 240U; /* ~1/140s initial auto shutter @CLKRC=0x00 */
+static uint16_t g_auto_aec             = 77U;  /* ~1/100s initial auto shutter @7,653 lines/s */
 static uint16_t g_auto_gain_q4         = 16U;  /* 16 = 1.0x (ISO 100) .. 256 = 16.0x (ISO 1600) */
 static uint16_t g_wb_r_q8              = 290U; /* 1.13x OV7725 5500K daylight R gain */
 static uint16_t g_wb_b_q8              = 444U; /* 1.73x OV7725 5500K daylight B gain */
@@ -1298,9 +1298,9 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
 }
 
 /*
- * Map an exposure-value product (ev = aec_lines * gain_q4 @22,959 lines/s) onto the
+ * Map an exposure-value product (ev = aec_lines * gain_q4 @7,653 lines/s) onto the
  * configurable 4-zone anti-flicker P-curve:
- *   Zone 1 (Bright): ISO 100, shutter 1/23000..z1_aec (1/100 @50Hz, 1/120 @60Hz)
+ *   Zone 1 (Bright): ISO 100, shutter 1/7653..z1_aec (1/100 @50Hz, 1/120 @60Hz)
  *   Zone 2 (Indoor): diagonal ramp z1_aec..z2_aec & ISO 100..z2_gain
  *   Zone 3 (Dim):    hold z2_aec (1/50 @50Hz, 1/60 @60Hz), ramp ISO -> max_gain_q4
  *   Zone 4 (Dark):   if MIN AUTO SHT allows > z2_aec, extend shutter -> max_aec @ max_gain_q4
@@ -1309,8 +1309,8 @@ static void ae_apply_p_curve_ev(uint32_t new_ev, uint32_t ratio_q8)
 {
     uint16_t max_gain_q4 = c3m1_cfg_max_auto_gain_q4(&g_cfg);
     uint16_t max_aec     = c3m1_cfg_min_auto_aec(&g_cfg);
-    uint16_t z1_aec      = (g_cfg.flicker_mode == 1U) ? 191U : 230U; /* 1/120 @60Hz, 1/100 @50Hz/OFF */
-    uint16_t z2_aec      = (g_cfg.flicker_mode == 1U) ? 383U : 459U; /* 1/60  @60Hz, 1/50  @50Hz/OFF */
+    uint16_t z1_aec      = (g_cfg.flicker_mode == 1U) ? 64U : 77U;   /* 1/120 @60Hz, 1/100 @50Hz/OFF */
+    uint16_t z2_aec      = (g_cfg.flicker_mode == 1U) ? 128U : 153U; /* 1/60  @60Hz, 1/50  @50Hz/OFF */
     if (z1_aec > max_aec) z1_aec = max_aec;
     if (z2_aec > max_aec) z2_aec = max_aec;
     uint16_t z2_gain_q4 = (max_gain_q4 < 64U) ? max_gain_q4 : 64U;
@@ -1361,7 +1361,7 @@ static void ae_apply_p_curve_ev(uint32_t new_ev, uint32_t ratio_q8)
 /*
  * Seed AUTO shutter/ISO state from the current physical exposure when switching from a
  * manual shutter or fixed ISO into AUTO, preventing stale-AEC + pegged-ISO exposure spikes
- * (e.g., 1/8000s @ AUTO ISO 1600 -> AUTO shutter flashing white and rebounding to 1/23000s).
+ * (e.g., 1/8000s @ AUTO ISO 1600 -> AUTO shutter flashing white and rebounding to 1/7653s).
  */
 static void ae_seed_on_mode_transition(uint8_t prev_dial, uint8_t prev_iso)
 {
@@ -1557,9 +1557,9 @@ static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint
             if (tb < 180UL)  tb = 180UL;
             if (tb > 1152UL) tb = 1152UL; /* Up to 4.5x blue gain for warm ~2500-2800K indoor lighting */
 
-            /* Bright outdoor daylight ceiling guard (AEC <= 25, ISO 100-125): softly compress
-             * sky-dominated high-CCT (> 6500K, ratio > 198) while preserving green-magenta balance */
-            if (aec_fast <= 25U && g_lut_last_gain_x <= 1U)
+            /* Bright outdoor daylight ceiling guard (AEC <= 8 @7,653 lines/s ~1/957s, ISO 100-125):
+             * softly compress sky-dominated high-CCT (> 6500K, ratio > 198) while preserving G-M balance */
+            if (aec_fast <= 8U && g_lut_last_gain_x <= 1U)
             {
                 uint32_t ratio = (tr * 256UL + (tb >> 1)) / tb;
                 if (ratio > 198UL)
@@ -5084,7 +5084,7 @@ static void wait_skip_frames(uint8_t count)
 {
     for (uint8_t skipped = 0U; skipped < count; skipped++)
     {
-        if (!wait_vsync_state(2U, 250UL))
+        if (!wait_vsync_state(2U, 300UL))
         {
             vsync_reset_idle();
             break;
@@ -5137,9 +5137,9 @@ static uint8_t jpg_sd_write(void *user, const uint8_t *data, uint32_t len)
 static void camera_lines_to_exp_rational(uint32_t fast_lines, uint32_t *out_num, uint32_t *out_den)
 {
     if (fast_lines < 1UL) fast_lines = 1UL;
-    if (fast_lines >= 22959UL)
+    if (fast_lines >= OV7725_LINES_PER_SEC)
     {
-        uint32_t tenths = (fast_lines * 10UL + 11479UL) / 22959UL;
+        uint32_t tenths = (fast_lines * 10UL + (OV7725_LINES_PER_SEC >> 1)) / OV7725_LINES_PER_SEC;
         if ((tenths % 10UL) == 0UL)
         {
             *out_num = tenths / 10UL;
@@ -5156,15 +5156,15 @@ static void camera_lines_to_exp_rational(uint32_t fast_lines, uint32_t *out_num,
     *out_num = 1UL;
     if (fast_lines == 1UL)
     {
-        *out_den = 23000UL;
+        *out_den = 7600UL;
         return;
     }
     if (fast_lines == 2UL)
     {
-        *out_den = 11500UL;
+        *out_den = 3800UL;
         return;
     }
-    uint32_t denom = (22959UL + (fast_lines >> 1)) / fast_lines;
+    uint32_t denom = (OV7725_LINES_PER_SEC + (fast_lines >> 1)) / fast_lines;
     if (denom >= 1000UL)     denom = ((denom + 50UL) / 100UL) * 100UL;
     else if (denom >= 100UL) denom = ((denom + 5UL) / 10UL) * 10UL;
     if (denom < 1UL) denom = 1UL;
@@ -5860,7 +5860,7 @@ static uint8_t ov7725_camera_output(void)
 #define C3M1_HDR_SAMPLE_STEP    20U
 #define C3M1_HDR_SAMPLE_BYTES   (4U * (C3M1_HDR_ACTIVE_W / C3M1_HDR_SAMPLE_STEP) * \
                                  (C3M1_DNG_RAW_H / C3M1_HDR_SAMPLE_STEP)) /* 3,072 B */
-#define C3M1_HDR_FAST_SETTLE_MAX 4592UL /* <= 200ms/frame: wait extra settle VSYNC for exact OV7725 AEC */
+#define C3M1_HDR_FAST_SETTLE_MAX 1531UL /* <= 200ms/frame @7,653 lines/s: wait extra settle VSYNC for exact OV7725 AEC */
 
 static int32_t hdr_ratio_to_ev_x100(uint32_t num, uint32_t den)
 {
@@ -5902,14 +5902,14 @@ static uint8_t camera_needs_slow_capture(void)
             (ov7725_is_auto_shutter(g_dial_pos) && g_auto_aec > OV7725_PREVIEW_SLOW_AEC)) ? 1U : 0U;
 }
 
-/* Switch sensor from 45fps preview into exact slow-shutter exposure and latch 1 frame into AL422B */
+/* Switch sensor from 15fps preview into exact slow-shutter exposure and latch 1 frame into AL422B */
 static uint8_t camera_capture_slow_to_fifo(void)
 {
     uint8_t ok = 1U;
 
     /* Sync to start of a preview frame so all SCCB writes complete before VSYNC_A */
     vsync_reset_idle();
-    if (!wait_vsync_state(1U, 200UL))
+    if (!wait_vsync_state(1U, 300UL))
     {
         ok = 0U;
     }
@@ -5919,9 +5919,9 @@ static uint8_t camera_capture_slow_to_fifo(void)
         ov7725_apply_raw_exposure(g_dial_pos, g_iso_idx, g_auto_aec,
                                   ov7725_gain_q4_to_reg(g_auto_gain_q4));
 
-        /* Wait for VSYNC_A (new DM_LN/AEC/GAIN latch into OV7725) */
+        /* Wait for VSYNC_A (new DM_LN/AEC/GAIN latch into OV7725; 2600ms covers same-frame 2s DM_LN latch) */
         vsync_reset_idle();
-        ok = wait_vsync_state(1U, 200UL);
+        ok = wait_vsync_state(1U, 2600UL);
     }
 
     if (ok)
@@ -5993,7 +5993,7 @@ static uint8_t hdr_capture_frame_to_fifo(uint32_t fast_lines, uint8_t gain_reg, 
 
     (void)is_slow_clk;
     uint32_t frame_lines = (actual > 490UL) ? (actual + 50UL) : 510UL;
-    uint32_t max_wait_ms = (frame_lines * 1000UL) / 22959UL + 500UL;
+    uint32_t max_wait_ms = (frame_lines * 1000UL) / OV7725_LINES_PER_SEC + 500UL;
 
     /* VSYNC_A: new AEC/DM_LN/GAIN registers latch into OV7725 */
     if (ok)
@@ -6012,7 +6012,7 @@ static uint8_t hdr_capture_frame_to_fifo(uint32_t fast_lines, uint8_t gain_reg, 
     /*
      * OV7725 upward-AEC settle: when AEC increases with DM_LN=0, the frame after
      * VSYNC_A misses its rolling-shutter reset match and exposes a full 510-line frame.
-     * Wait one extra VSYNC (VSYNC_C, only +22ms at <=490 lines) for all fast/mid frames
+     * Wait one extra VSYNC (VSYNC_C, +67ms at <=490 lines) for all fast/mid frames
      * (<=200ms) so AL422B latches a 100% settled exact-line exposure.
      */
     if (ok && actual <= C3M1_HDR_FAST_SETTLE_MAX)
@@ -6286,7 +6286,7 @@ static void hdr_build_bracket(uint8_t nf, uint32_t base_lines, uint32_t e_req[4]
     else if (nf == 3U)
     {
         /*
-         * 14-bit 3F bracket: keep _1 at exact metered 0 EV across [2..45917] lines;
+         * 14-bit 3F bracket: keep _1 at exact metered 0 EV across [2..15305] lines;
          * shift cleanly only at the two hardware limits (1 line or 2.0s) so all 3
          * frames stay strictly distinct (e_req[0] < e_req[1] < e_req[2]).
          */
@@ -6317,7 +6317,7 @@ static void hdr_build_bracket(uint8_t nf, uint32_t base_lines, uint32_t e_req[4]
         uint32_t s0 = (base_lines >= 8UL) ? ((base_lines + 4UL) >> 3) : 1UL;
         if (s0 * 64UL > OV7725_MAX_FAST_LINES)
         {
-            s0 = OV7725_MAX_FAST_LINES >> 6; /* 717 lines -> 45,888 lines (<= 2.0s) */
+            s0 = OV7725_MAX_FAST_LINES >> 6; /* 239 lines -> 15,296 lines (<= 2.0s) */
         }
         e_req[0] = s0;
         e_req[1] = s0 * 4UL;
@@ -7222,7 +7222,7 @@ static uint8_t jsr_latch_next_frame(uint32_t actual_lines)
     vsync_reset_idle();
 
     uint32_t frame_lines = (actual_lines > 490UL) ? (actual_lines + 50UL) : 510UL;
-    uint32_t max_wait_ms = (frame_lines * 2000UL) / 22959UL + 600UL;
+    uint32_t max_wait_ms = (frame_lines * 2000UL) / OV7725_LINES_PER_SEC + 600UL;
     if (!wait_vsync_state(2U, max_wait_ms))
     {
         vsync_reset_idle();
@@ -7849,7 +7849,7 @@ static uint8_t camera_capture_one_to_fifo(uint8_t is_first_frame, const char *sa
     if (camera_needs_slow_capture())
     {
         /*
-         * Slow shutter (1/25..2s or AUTO slow shutter): preview was capped at 500 lines for live viewing.
+         * Slow shutter (1/8..2s or AUTO >490 lines): preview was capped at 490 lines for live viewing.
          * Write the true DM_LN/AEC/GAIN registers atomically right after a VSYNC (NO sensor reset!),
          * integrate one exact slow-shutter frame, latch its 480 active rows inside VBLANK,
          * and restore live preview registers in parallel with SD write.
@@ -7876,8 +7876,8 @@ static uint8_t camera_capture_one_to_fifo(uint8_t is_first_frame, const char *sa
     else
     {
         /*
-         * Fast shutters (1/8000..1/25) & AUTO: OV7725 is ALREADY running in 644x480 GRBG RAW
-         * at the exact physical capture exposure -> true zero-shutter-lag (0..22ms)!
+         * Fast shutters (1/8000..1/25) & AUTO <= 490 lines: OV7725 is ALREADY running in 644x480 GRBG RAW
+         * at the exact physical capture exposure -> true zero-shutter-lag (0..67ms)!
          * Latch g_vsync_state == 2 first, then paint full 320x240 locked frame + translucent SAVE bar.
          */
         if (is_first_frame)
@@ -9162,6 +9162,7 @@ static void camera_enter_sleep_ex(uint8_t already_asleep_lp, uint8_t early_boot)
         g_pending_ae_apply     = 0U;
         g_wind_box_drawn       = 0U;
         raw_apply_preview_exposure(1U);
+        g_exposure_dirty_frames = 4U; /* Guard instant post-wake capture while PLL/ABLC settles */
 
         /* 5. Wake ST7789 (120 ms settle overlaps sensor warm-up; skip if already awake from peek) */
         if (!woke_from_peek)
@@ -9179,7 +9180,7 @@ static void camera_enter_sleep_ex(uint8_t already_asleep_lp, uint8_t early_boot)
         osd_rebuild_bar_buf(NULL, WHITE);
 
         vsync_reset_idle(); /* Discard any early post-sleep frame; capture 1 fully settled fresh frame */
-        if (wait_vsync_state(2U, 150UL))
+        if (wait_vsync_state(2U, 350UL))
         {
             ov7725_camera_refresh();
         }
@@ -9888,12 +9889,12 @@ static void trng_mix_aux(c3m1_sha256_ctx_t *sha)
 static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
                                      uint8_t out_key[32], uint16_t *out_diff_pm, uint8_t *out_tier)
 {
-    /* 4 smooth exposure tiers (~4.2-5.3 EV steps) covering dark cap through direct sunlight */
+    /* 4 smooth exposure tiers covering dark cap through direct sunlight (@7,653 lines/s) */
     static const struct { uint32_t lines; uint8_t gain; } s_tiers[4] = {
-        { 459UL, 0xFFU }, /* T0: 1/50s @ 31x analog gain (dark cap / dim indoor read noise) */
-        {  45UL, 0x70U }, /* T1: 1/510s @ 8x gain (bright indoor / overcast) */
-        {   5UL, 0x30U }, /* T2: 1/4600s @ 4x gain (daylight / bright window) */
-        {   1UL, 0x00U }, /* T3: 1/23000s @ 1x gain (direct sun / bright lamp) */
+        { 153UL, 0xFFU }, /* T0: 1/50s @ 31x analog gain (dark cap / dim indoor read noise) */
+        {  15UL, 0x70U }, /* T1: 1/510s @ 8x gain (bright indoor / overcast) */
+        {   2UL, 0x30U }, /* T2: 1/3827s @ 4x gain (daylight / bright window) */
+        {   1UL, 0x00U }, /* T3: 1/7653s @ 1x gain (direct sun / bright lamp) */
     };
     static const char s_domain[] = "C3M1-CMOS-TRNG-V1";
 
@@ -9914,7 +9915,7 @@ static uint8_t trng_capture_cmos_key(uint8_t *scratch, uint32_t scratch_sz,
 
         /* Discard settle frames so new AEC/GAIN registers latch cleanly on VSYNC */
         vsync_reset_idle();
-        if (!wait_vsync_state(2U, 300UL))
+        if (!wait_vsync_state(2U, 400UL))
         {
             status = TRNG_CAP_ERR_SENSOR;
             break;
@@ -11436,17 +11437,17 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
     c3opt_frame_t rx_frame;
     opt_rx_hud_t  hud;
 
-    /* Closed-loop screen exposure:
-     *   exp_mode 0 = AUTO (AEC 4..459 lines + GAIN 1x..8x targeting white ~198 DN -> zero highlight clip!)
-     *   exp_mode 1 = 60HZ (locked 1/60s=383 lines + GAIN)
-     *   exp_mode 2 = 50HZ (locked 1/50s=459 lines + GAIN) */
+    /* Closed-loop screen exposure (@7,653 lines/s):
+     *   exp_mode 0 = AUTO (AEC 1..153 lines + GAIN 1x..8x targeting white ~198 DN -> zero highlight clip!)
+     *   exp_mode 1 = 60HZ (locked 1/60s=128 lines + GAIN)
+     *   exp_mode 2 = 50HZ (locked 1/50s=153 lines + GAIN) */
     uint8_t  exp_mode    = 0U;
-    uint32_t cur_aec     = 64UL;  /* Start near ~1/360s @ 1x gain (ideal for bright laptop/phone screens) */
+    uint32_t cur_aec     = 21UL;  /* Start near ~1/360s @ 1x gain (ideal for bright laptop/phone screens) */
     uint16_t cur_gain_q4 = 16U;   /* 1.0x gain */
     uint8_t  ae_settle   = 2U;    /* Skip 2 OV7725 latch frames after every AEC/GAIN write (zero hunting) */
     ov7725_apply_exact_lines(cur_aec, ov7725_gain_q4_to_reg(cur_gain_q4), NULL);
     vsync_reset_idle();
-    (void)wait_vsync_state(2U, 300UL);
+    (void)wait_vsync_state(2U, 400UL);
 
     /* Deduplicated barrel distortion candidates (uses configured lens_distort + calibrated optical center) */
     int8_t k1_first = (g_cfg.lens_distort != 0) ? g_cfg.lens_distort : (int8_t)-36;
@@ -11517,9 +11518,9 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
         if (evts & BTN_EVT_SHOT)
         {
             exp_mode = (uint8_t)((exp_mode + 1U) % 3U);
-            if (exp_mode == 1U)      { cur_aec = 383UL; cur_gain_q4 = 16U; }
-            else if (exp_mode == 2U) { cur_aec = 459UL; cur_gain_q4 = 16U; }
-            else                     { cur_aec = 64UL;  cur_gain_q4 = 16U; }
+            if (exp_mode == 1U)      { cur_aec = 128UL; cur_gain_q4 = 16U; }
+            else if (exp_mode == 2U) { cur_aec = 153UL; cur_gain_q4 = 16U; }
+            else                     { cur_aec = 21UL;  cur_gain_q4 = 16U; }
             ov7725_apply_exact_lines(cur_aec, ov7725_gain_q4_to_reg(cur_gain_q4), NULL);
             ae_settle = 2U;
             vf_div    = 0U; /* Immediately refresh HUD to show new exposure mode */
@@ -11541,7 +11542,7 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
                 asa_hit = 1U;
                 break;
             }
-            if ((HAL_GetTick() - t_vs0) >= 250UL)
+            if ((HAL_GetTick() - t_vs0) >= 350UL)
             {
                 __disable_irq();
                 OV7725_WEN(0);
@@ -11566,7 +11567,7 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
         uint8_t drc     = 2U;
 
         /*
-         * Proven Version-A Fresh-Corner Tracker + Decimated-VF Speedup (~11-13 FPS handheld decode!):
+         * Proven Version-A Fresh-Corner Tracker + Decimated-VF Speedup (~6.5-7.5 FPS @15fps sensor):
          *   - Every decoded frame uses 100% FRESH SAME-FRAME corners via proven c3opt_track_corners().
          *   - When aiming (!prev_corners.valid): draws full 320x240 mono VF every frame + full search.
          *   - When locked (prev_corners.valid):
@@ -11716,22 +11717,23 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
 
             if (exp_mode == 0U)
             {
-                if (new_ev < 4UL * 16UL)    new_ev = 4UL * 16UL;
-                if (new_ev > 459UL * 128UL) new_ev = 459UL * 128UL;
-                if (new_ev <= 459UL * 16UL)
+                if (new_ev < 1UL * 16UL)    new_ev = 1UL * 16UL;
+                if (new_ev > 153UL * 128UL) new_ev = 153UL * 128UL;
+                if (new_ev <= 153UL * 16UL)
                 {
                     cur_gain_q4 = 16U;
                     cur_aec     = (new_ev + 8UL) >> 4;
+                    if (cur_aec < 1UL) cur_aec = 1UL;
                 }
                 else
                 {
-                    cur_aec     = 459UL;
-                    cur_gain_q4 = (uint16_t)((new_ev + 229UL) / 459UL);
+                    cur_aec     = 153UL;
+                    cur_gain_q4 = (uint16_t)((new_ev + 76UL) / 153UL);
                 }
             }
             else
             {
-                cur_aec = (exp_mode == 1U) ? 383UL : 459UL;
+                cur_aec = (exp_mode == 1U) ? 128UL : 153UL;
                 uint32_t gq4 = (new_ev + (cur_aec >> 1)) / cur_aec;
                 if (gq4 < 16UL)  gq4 = 16UL;
                 if (gq4 > 128UL) gq4 = 128UL;
@@ -12306,6 +12308,7 @@ int main(void)
     }
     raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, g_preview_boost_q8, 1U, 500U, 16U);
     raw_apply_preview_exposure(1U);
+    g_exposure_dirty_frames = 2U; /* Guard instant post-boot capture while tS:REG settles */
 
     boot_anim_finish(boot_t0);
 

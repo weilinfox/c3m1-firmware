@@ -45,9 +45,10 @@
 #define COM6      0x0F
 #define AEC       0x10
 #define CLKRC     0x11
-#define OV7725_CLKRC_RESERVED 0x80U /* Bit[7] reset default = 1 (datasheet p.13, Linux ov772x.c) */
-#define OV7725_CLKRC_FAST     (OV7725_CLKRC_RESERVED | 0x00U) /* 0x80: 22,959 lines/s (45fps @COM4=0x81) */
-#define OV7725_CLKRC_SLOW     (OV7725_CLKRC_RESERVED | 0x01U) /* 0x81: 11,480 lines/s (slow shutter 1/25..2s) */
+#define OV7725_CLKRC_RESERVED 0x80U /* Bit[7] reset default = 1 (datasheet p.13) */
+#define OV7725_CLKRC_VAL      (OV7725_CLKRC_RESERVED | 0x01U) /* 0x81: F_int=12MHz (<=12MHz ADC spec), 6MHz PCLK, 7,653 lines/s */
+#define OV7725_CLKRC_FAST     OV7725_CLKRC_VAL
+#define OV7725_CLKRC_SLOW     OV7725_CLKRC_VAL
 #define COM7      0x12
 #define COM8      0x13
 #define COM9      0x14
@@ -180,103 +181,65 @@
 #define SIGN      0xAB
 #define DSPAuto   0xAC
 
-//初始化寄存器序列及其对应的值(RAW测试版)
+/* OV7725 644x480 Processed Bayer RAW (10-bit Gamma -> 8-bit) minimal datasheet-compliant table.
+ * Verified bit-for-bit against OV7725 Datasheet v1.2 Table 6:
+ *   - COM4=0x41 (4x PLL=48MHz) + CLKRC=0x81 -> F_internal=12.0MHz (<=12MHz ADC limit), 6MHz PCLK, 15fps
+ *   - COM2=0x00 (1x I/O drive, matches factory firmware, minimizes DOVDD/VCC3.3 switching droop)
+ *   - COM5 left at reset default 0x01 (avoids Rev 1.2 Bit[3:2]=00 "Not allowed")
+ *   - Unused YUV/RGB DSP registers (MTX/SDE/UVADJ/EDGE/AEW/AWBCtrl3) left at reset defaults.
+ */
 const uint8_t ov7725_init_reg_tbRAW[][2] =
 {
-//	{COM7,      0x80}, /* 注册表重置 */
+    /* Clock & output drive */
+    {COM4,      0x41}, /* 4x PLL (48MHz from 12MHz XCLK); reset default */
+    {CLKRC,     OV7725_CLKRC_VAL}, /* 0x81: Bit[7]=1 default, /2 prescaler -> F_int=12MHz, 7,653 lines/s */
+    {COM2,      0x00}, /* 1x output drive (matches stock firmware; reduces rail switching noise) */
+    {COM7,      0x01}, /* VGA Processed Bayer RAW (Bit4=0 enables 10-bit DSP Gamma -> 8-bit companding) */
 
-	{COM4,      0x81}, /* 0x81 PLL 6x (18MHz PCLK, 45fps VGA RAW, 25% ADC/FPC margin -> 15F) */
-	{CLKRC,     OV7725_CLKRC_FAST}, /* 0x80: preserve Bit[7] default; 22,959 lines/s, 20.9ms rolling shutter */
-	{COM2,      0x01}, /* Default 2x drive (gentle edges prevent FPC overshoot/crosstalk) */
-    {COM7,      0x01}, /* Processed Bayer RAW (Bit4=0 enables 10-bit DSP Gamma -> 8-bit companding) */
+    /* Manual exposure, gain, ABLC, and AWB disable */
+    {AECH,      0x00},
+    {AEC,       0x4D}, /* Initial ~1/100s (77 lines @7,653 lines/s) */
+    {GAIN,      0x00}, /* 1x analog gain (ISO 100) */
+    {COM13,     0xE6}, /* Hardware ABLC ON + gain trigger (Bit[7:5]=111, Bit[2]=1, Bit[1]=1 default) */
+    {AWB_Ctrl0, 0x30}, /* Disable AWB gain & calc (Bit[7:6]=00), preserve Bit[5:4]=11 default */
+    {COM8,      0x00}, /* Disable all on-chip auto loops (AEC/AGC/AWB/banding/fast-AE) */
+    {COM9,      0x4A}, /* Reset default (32x ceiling, Bit[3]=1 reserved, Bit[1]=1 drop corrupt HREF) */
 
-	 /*自己加的东西*/
-	{0x08, 0x00}, /*曝光周期高位，应该无用*/
-	{0x10, 0x60}, /*0xFF对应一行的曝光周期数*/
-	{0x00, 0x00}, /*增益0-255*/
-	{COM13, 0xE6}, /* Hardware ABLC ON (Bit7/6/5/2): cancels +120 LSB hot dark-current drift */
-	{AWB_Ctrl0, 0x30}, /*关闭AWB增益*/
-	{AWBCtrl1, 0x5C}, /*AWBCtrl1,可以调整R和G两个像素增益，最大不超过2倍*/
-	{COM5, 0x00}, /*自动帧率控制*/
-
-	{0x1B, 0x40}, /*PSHFT 像素延迟*/
-
-    {HSTART,    0x23}, /* 水平起始位置  */
-    {VSTRT,     0x07}, /* 垂直起始位置  */
-	{HSIZE,     0xA1}, /* 水平尺寸 644 */
-    {VSIZE,     0xF0}, /* 垂直尺寸 480 */
+    /* Active 644x480 VGA RAW window (matches factory RAW capture window) */
+    {HSTART,    0x23},
+    {VSTRT,     0x07},
+    {HSIZE,     0xA1}, /* 644 px */
+    {VSIZE,     0xF0}, /* 480 lines */
     {HREF,      0x00},
-    {HOutSize,  0xA1}, /* 输出尺寸644  */
-    {VOutSize,  0xF0}, /* 输出尺寸480  */
+    {HOutSize,  0xA1}, /* 644 px */
+    {VOutSize,  0xF0}, /* 480 lines */
 
-	/*DSP control*/
-	 {FixGain,   0x00}, /*0x4D固定增益模式使能，0x09正点原子初始值。4个通道固定的增益*/
+    /* DSP control: FIFO + 10-bit Gamma + BPC/WPC only */
+    {FixGain,   0x00},
+    {DSP_Ctrl1, 0x87}, /* FIFO + 10-bit Gamma (GAM1..GAM15) + BPC/WPC; demosaic/matrix/SDE/UV off */
+    {DSP_Ctrl2, 0x00},
+    {DSP_Ctrl3, 0x10}, /* Preserve Bit[4]=1 reset default (color bar & power-down bits off) */
+    {DSP_Ctrl4, 0x02}, /* RAW8 post-Gamma companded output */
 
-	 {DSP_Ctrl1, 0x87}, /* 0x87: FIFO + 10-bit Gamma (GAM1..GAM15) + BPC/WPC; demosaic/matrix/SDE off */
-	 {DSP_Ctrl2, 0x00}, /*DSP有关缩放的功能*/
-	 {DSP_Ctrl3, 0x10}, /* 0x10: preserve Bit[4] reset default (color bar & power-down bits off) */
-	 {DSP_Ctrl4, 0x02}, /* 0x02: RAW8 post-Gamma companded output */
+    /* 10-bit -> 8-bit Gamma LUT (matches c3m1_dng.c LinearizationTable) */
+    {GAM1,      0x0c},
+    {GAM2,      0x16},
+    {GAM3,      0x2a},
+    {GAM4,      0x4e},
+    {GAM5,      0x61},
+    {GAM6,      0x6f},
+    {GAM7,      0x7b},
+    {GAM8,      0x86},
+    {GAM9,      0x8e},
+    {GAM10,     0x97},
+    {GAM11,     0xa4},
+    {GAM12,     0xaf},
+    {GAM13,     0xc5},
+    {GAM14,     0xd7},
+    {GAM15,     0xe8},
+    {SLOP,      0x20},
 
-		/*AGC AEC AWB*/
-	 {COM8,      0x02}, /*各种自动的总控制，0xf0关闭自动曝光/白平衡，0xff恢复默认。*/
-	 {COM6,      0x42}, /*自动窗口调整关闭*/
-	 {COM9,      0x4A}, /* 0x4A: reset default (32x ceiling, Bit[3] reserved=1, drop corrupt HREF) */
-	 {BDBase,    0x7F}, /*黑电平基准值，用于暗电流补偿。*/
-	 {BDMStep,   0x03},
-	 {AEW,       0x40}, /*0x24*/
-	 {AEB,       0x30}, /*0x25,AEW和AEB定义了能自动曝光的上限和下限*/
-	 {VPT,       0xa1}, /*有关AEW和AEB快速模式*/
-	 {EXHCL,     0x00}, /*0x2B虚拟像素，暂时用不到*/
-	 {AWBCtrl3,  0xaa}, /*0x6b选择高级自动白平衡还是简易自动白平衡*/
-
-
-
-	    /*matrix shapness brightness contrast*/
-	    {EDGE1,     0x08},
-	    {DNSOff,    0x01},
-	    {EDGE2,     0x03},
-	    {EDGE3,     0x00},
-	    {MTX1,      0xb0},
-	    {MTX2,      0x9d},
-	    {MTX3,      0x13},
-	    {MTX4,      0x16},
-	    {MTX5,      0x7b},
-	    {MTX6,      0x91},
-	    {MTX_Ctrl,  0x1e},
-	    {BRIGHT,    0x08},
-	    {CNST,      0x20},
-	    {UVADJ0,    0x81},
-	    {SDE,       0X06},
-	    {USAT,      0x65},
-	    {VSAT,      0x65},
-	    {HUECOS,    0X80},
-	    {HUESIN,    0X80},
-
-	    /*GAMMA config*/
-	    {GAM1,      0x0c},
-	    {GAM2,      0x16},
-	    {GAM3,      0x2a},
-	    {GAM4,      0x4e},
-	    {GAM5,      0x61},
-	    {GAM6,      0x6f},
-	    {GAM7,      0x7b},
-	    {GAM8,      0x86},
-	    {GAM9,      0x8e},
-	    {GAM10,     0x97},
-	    {GAM11,     0xa4},
-	    {GAM12,     0xaf},
-	    {GAM13,     0xc5},
-	    {GAM14,     0xd7},
-	    {GAM15,     0xe8},
-	    {SLOP,      0x20},
-
-	    {COM3,      0xD0},/*VFLIP+HMIRROR: hardware upright matching C3M1 preview*/
-    //注：datasheet默认0x10,即改变YUV为UVY格式。但是摄像头不是芯片而是模组时，
-    //要将0X50中的bit4,由1变成0，即设置YUV格式。
-    /*night mode auto frame rate control*/
-//    {COM5,      0xf5},     /*在夜视环境下，自动降低帧率，保证低照度画面质量*/
-//      {COM5,        0x31},    /*夜视环境帧率不变*/
-
+    {COM3,      0xD0}, /* VFLIP + HMIRROR: upright orientation matching C3M1 preview */
 };
 
 #endif

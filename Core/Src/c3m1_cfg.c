@@ -622,10 +622,10 @@ uint16_t c3m1_cfg_max_auto_gain_q4(const c3m1_cfg_t *cfg)
 
 uint16_t c3m1_cfg_min_auto_aec(const c3m1_cfg_t *cfg)
 {
-    /* Exact lines @ 22,959 lines/s (COM4=0x81, CLKRC=0x00):
-     *   0: 1/100 (230), 1: 1/50 (459), 2: 1/25 (918), 3: 1/15 (1531), 4: 1/8 (2870)
+    /* Exact lines @ 7,653 lines/s (COM4=0x41, CLKRC=0x81, F_int=12MHz):
+     *   0: 1/100 (77), 1: 1/50 (153), 2: 1/25 (306), 3: 1/15 (510), 4: 1/8 (957)
      */
-    static const uint16_t tbl[C3M1_MIN_SHT_COUNT] = { 230U, 459U, 918U, 1531U, 2870U };
+    static const uint16_t tbl[C3M1_MIN_SHT_COUNT] = { 77U, 153U, 306U, 510U, 957U };
     uint8_t idx = (cfg->min_auto_sht < C3M1_MIN_SHT_COUNT) ? cfg->min_auto_sht : 1U;
     return tbl[idx];
 }

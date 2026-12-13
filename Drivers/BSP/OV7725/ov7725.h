@@ -86,13 +86,19 @@ uint8_t ov7725_RAW_init(void);                      /* OV7725 GRBG RAW initializ
 uint8_t ov7725_read_reg(uint16_t reg);              /* OV7725 read register */
 uint8_t ov7725_write_reg(uint8_t reg, uint8_t data);/* OV7725 write register */
 
-/* C3M1 手动快门 (16档)、ISO 增益与常驻 RAW 取景曝光控制 */
+/* C3M1 手动快门 (16档)、ISO 增益与常驻 RAW 取景曝光控制
+ * 时钟规格: XCLK=12MHz, COM4=0x41 (4x PLL=48MHz), CLKRC=0x81 (/4)
+ *   -> F_internal = 12.0 MHz (严格 <= 12 MHz ADC 上限)
+ *   -> PCLK = f_pixel = 6.0 MHz, 7,653 lines/s (784 tP/line), 15.0 fps VGA (510 lines/frame)
+ * 全快门档 (1/8000..2s) 统一单一时钟，运行期零 CLKRC 切换。
+ */
+#define OV7725_LINES_PER_SEC        7653UL  /* Exact VGA line rate @COM4=0x41, CLKRC=0x81 (6MHz / 784) */
 #define OV7725_ISO_COUNT            6U      /* 0:AUTO, 1:100, 2:200, 3:400, 4:800, 5:1600 */
-#define OV7725_SHUTTER_COUNT        16U     /* 0..8: 1/8000..1/50, 9..14: 1/25..2s, 15: AUTO */
-#define OV7725_PREVIEW_SLOW_AEC     500U    /* 1/46s (DM_LN=0, 45fps sensor -> 15F on all slow shutters) */
-#define OV7725_AUTO_MIN_AEC         1U      /* ~1/23000s @22,959 lines/s (max highlight headroom) */
-#define OV7725_AUTO_MAX_AEC         459U    /* 1/50s exact @22,959 lines/s (DM_LN=0 -> full 15F!) */
-#define OV7725_MAX_FAST_LINES       45918UL /* 2.0s @22,959 lines/s (22,959 lines @CLKRC=0x01) */
+#define OV7725_SHUTTER_COUNT        16U     /* 0..9: 1/8000..1/25 (DM_LN=0), 10..14: 1/8..2s, 15: AUTO */
+#define OV7725_PREVIEW_SLOW_AEC     490U    /* ~1/15.6s (DM_LN=0, <=490 blanking invariant, full 15fps live view) */
+#define OV7725_AUTO_MIN_AEC         1U      /* ~1/7653s @7,653 lines/s */
+#define OV7725_AUTO_MAX_AEC         153U    /* 1/50s exact @7,653 lines/s (DM_LN=0) */
+#define OV7725_MAX_FAST_LINES       15306UL /* 2.0s @7,653 lines/s (fits 16-bit AEC/DM_LN with zero CLKRC switch) */
 
 uint8_t  ov7725_is_slow_shutter(uint8_t dial_pos);
 uint8_t  ov7725_is_auto_shutter(uint8_t dial_pos);

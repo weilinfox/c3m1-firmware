@@ -100,7 +100,12 @@ uint8_t ov7725_RAW_init(void)
 
     for (i = 0; i < sizeof(ov7725_init_reg_tbRAW) / sizeof(ov7725_init_reg_tbRAW[0]); i++)
     {
-        ov7725_write_reg(ov7725_init_reg_tbRAW[i][0], ov7725_init_reg_tbRAW[i][1]);
+        uint8_t r = ov7725_init_reg_tbRAW[i][0];
+        ov7725_write_reg(r, ov7725_init_reg_tbRAW[i][1]);
+        if (r == COM4 || r == CLKRC || r == COM7)
+        {
+            delay_ms(2); /* Allow internal PLL / clock tree / format path to settle */
+        }
     }
     s_raw_cache_valid = 0U;
     return 0U;
@@ -108,33 +113,33 @@ uint8_t ov7725_RAW_init(void)
 
 /* ==================== C3M1 曝光/ISO/4X对焦放大控制 ==================== */
 
-/* 16 档快门拨盘映射表 (COM4=0x81 6x PLL, 12MHz XCLK, 18MHz PCLK):
- *   0..8  = 高速手动档 (1/8000..1/50): CLKRC=0x00 (22,959 行/秒, 45fps 基准), 精确物理曝光时间
- *   9..14 = 慢门手动档 (1/25..2s): 拍照瞬间切 CLKRC=0x01 (11,480 行/秒, 2s=22959 行)
- *   15    = AUTO 自动测光档 (CLKRC=0x00, 1..459 行 = 1/23000..1/50s, 全程 DM_LN=0)
+/* 16 档快门拨盘映射表 (COM4=0x41 4x PLL=48MHz, CLKRC=0x81 -> F_int=12.0MHz, PCLK=6.0MHz, 7,653 lines/s):
+ *   0..9  = 高速/常规手动档 (1/8000..1/25): 全程 DM_LN=0, 15.0 fps 零延迟直拍
+ *   10..14 = 慢门手动档 (1/8..2s): 同钟不变 CLKRC, 仅加 DM_LN (2s = 15,306 lines <= 65535)
+ *   15    = AUTO 自动测光档 (1..153 行 = 1/7653..1/50s, 可按 MIN AUTO SHT 延至 1/8s)
  */
 #define OV7725_DIAL_IS_AUTO(pos)  ((pos) >= 15U)
 
 static const uint16_t s_shutter_aec_tbl[OV7725_SHUTTER_COUNT] = {
-    0x0003, /* 0:  1/8000 (3 lines   @22.96kHz = 1/7653s) */
-    0x0006, /* 1:  1/4000 (6 lines   = 1/3826s) */
-    0x000B, /* 2:  1/2000 (11 lines  = 1/2087s) */
-    0x0017, /* 3:  1/1000 (23 lines  = 1/998s)  */
-    0x002E, /* 4:  1/500  (46 lines  = 1/499s)  */
-    0x004D, /* 5:  1/300  (77 lines  = 1/298s)  */
-    0x0099, /* 6:  1/150  (153 lines = 1/150s)  */
-    0x00E6, /* 7:  1/100  (230 lines = 1/100s)  */
-    0x01CB, /* 8:  1/50   (459 lines = 1/50s, fits in 45fps DM_LN=0!) */
-    0x01CB, /* 9:  1/25   (459 lines   @11.48kHz CLKRC=0x01, preview stays 15F!) */
-    0x059B, /* 10: 1/8    (1435 lines  @11.48kHz CLKRC=0x01) */
-    0x0B36, /* 11: 1/4    (2870 lines  @11.48kHz CLKRC=0x01) */
-    0x166C, /* 12: 1/2    (5740 lines  @11.48kHz CLKRC=0x01) */
-    0x2CD8, /* 13: 1s     (11480 lines @11.48kHz CLKRC=0x01) */
-    0x59AF, /* 14: 2s     (22959 lines @11.48kHz CLKRC=0x01) */
+    0x0001, /* 0:  1/8000 (1 line     @7,653 lines/s = 1/7653s) */
+    0x0002, /* 1:  1/4000 (2 lines    = 1/3827s) */
+    0x0004, /* 2:  1/2000 (4 lines    = 1/1913s) */
+    0x0008, /* 3:  1/1000 (8 lines    = 1/957s)  */
+    0x000F, /* 4:  1/500  (15 lines   = 1/510s)  */
+    0x001A, /* 5:  1/300  (26 lines   = 1/294s)  */
+    0x0033, /* 6:  1/150  (51 lines   = 1/150s)  */
+    0x004D, /* 7:  1/100  (77 lines   = 1/99.4s) */
+    0x0099, /* 8:  1/50   (153 lines  = 1/50.0s, DM_LN=0) */
+    0x0132, /* 9:  1/25   (306 lines  = 1/25.0s, DM_LN=0!) */
+    0x03BD, /* 10: 1/8    (957 lines  = 1/8.00s) */
+    0x0779, /* 11: 1/4    (1913 lines = 1/4.00s) */
+    0x0EF3, /* 12: 1/2    (3827 lines = 1/2.00s) */
+    0x1DE5, /* 13: 1s     (7653 lines = 1.000s)  */
+    0x3BCA, /* 14: 2s     (15306 lines = 2.000s) */
     0x0000  /* 15: AUTO   */
 };
 
-/* 附加哑行数 (DM_LNH/DM_LNL: 保证总帧行数 510 + dummy > AEC) */
+/* 附加哑行数 (DM_LNH/DM_LNL: 保证总帧行数 510 + dummy = AEC + 50 > AEC) */
 static const uint16_t s_shutter_dummy_tbl[OV7725_SHUTTER_COUNT] = {
     0x0000, /* 0:  1/8000 */
     0x0000, /* 1:  1/4000 */
@@ -144,13 +149,13 @@ static const uint16_t s_shutter_dummy_tbl[OV7725_SHUTTER_COUNT] = {
     0x0000, /* 5:  1/300  */
     0x0000, /* 6:  1/150  */
     0x0000, /* 7:  1/100  */
-    0x0000, /* 8:  1/50   (459 < 510 -> DM_LN=0, full 45fps!) */
-    0x0000, /* 9:  1/25   (459 < 510 @ CLKRC=0x01 -> DM_LN=0!) */
-    0x03D9, /* 10: 1/8    (+985 lines @ CLKRC=0x01) */
-    0x0974, /* 11: 1/4    (+2420 lines @ CLKRC=0x01) */
-    0x14AA, /* 12: 1/2    (+5290 lines @ CLKRC=0x01) */
-    0x2B16, /* 13: 1s     (+11030 lines @ CLKRC=0x01) */
-    0x57ED, /* 14: 2s     (+22509 lines @ CLKRC=0x01) */
+    0x0000, /* 8:  1/50   */
+    0x0000, /* 9:  1/25   (306 < 510 -> DM_LN=0, full 15fps!) */
+    0x01F1, /* 10: 1/8    (+497 lines) */
+    0x05AD, /* 11: 1/4    (+1453 lines) */
+    0x0D27, /* 12: 1/2    (+3367 lines) */
+    0x1C19, /* 13: 1s     (+7193 lines) */
+    0x39FE, /* 14: 2s     (+14846 lines) */
     0x0000  /* 15: AUTO   */
 };
 
@@ -189,7 +194,8 @@ const char *ov7725_iso_label(uint8_t iso_idx)
 
 uint8_t ov7725_is_slow_shutter(uint8_t dial_pos)
 {
-    return (dial_pos >= 9U && dial_pos <= 14U) ? 1U : 0U;
+    /* 10..14 (1/8..2s) exceed 500 lines @7,653 lines/s and require DM_LN > 0; 0..9 (1/8000..1/25) fit DM_LN=0 */
+    return (dial_pos >= 10U && dial_pos <= 14U) ? 1U : 0U;
 }
 
 uint8_t ov7725_is_auto_shutter(uint8_t dial_pos)
@@ -237,18 +243,14 @@ static uint16_t ov7725_gain_reg_to_q4(uint8_t reg)
     return (uint16_t)(mult * (uint16_t)(16U + (reg & 0x0FU)));
 }
 
-/* Equivalent manual shutter exposure lines normalized to CLKRC=0x00 (22,959 lines/s) */
+/* Manual shutter exposure lines at native single clock (7,653 lines/s) */
 uint32_t ov7725_get_manual_aec_fast(uint8_t dial_pos)
 {
     if (dial_pos >= OV7725_SHUTTER_COUNT || OV7725_DIAL_IS_AUTO(dial_pos))
     {
-        return 230UL;
+        return 77UL; /* ~1/100s */
     }
     uint32_t lines = (uint32_t)s_shutter_aec_tbl[dial_pos];
-    if (ov7725_is_slow_shutter(dial_pos))
-    {
-        lines <<= 1;
-    }
     return (lines > 0UL) ? lines : 1UL;
 }
 
@@ -263,12 +265,12 @@ uint16_t ov7725_get_iso_gain_q4(uint8_t iso_idx, uint16_t auto_gain_q4)
 }
 
 /*
- * Always-RAW live viewfinder exposure setter (CLKRC=0x00, 60fps base, 15.7ms rolling shutter):
- *   - For fast shutters (0..9: 1/8000..1/25) and AUTO (15), applies EXACT capture
- *     AEC/DM_LN/GAIN so shutter lag is 0..17ms and exposure simulation is 100% physical.
- *   - For slow shutters (10..14: 1/8s..2s), caps preview exposure at OV7725_PREVIEW_MAX_AEC
- *     (~1/30s = 33ms sensor period, keeping viewfinder >=15fps smooth) and compensates
- *     brightness via temporary hardware GAIN + returned digital LUT boost (Q8: 256..1024).
+ * Always-RAW live viewfinder exposure setter (CLKRC=0x81, 15.0fps base, 66.7ms frame):
+ *   - For shutters 0..9 (1/8000..1/25) and AUTO <= 490 lines, applies EXACT capture
+ *     AEC/DM_LN/GAIN so shutter lag is 0..67ms and exposure simulation is 100% physical.
+ *   - For slow shutters (10..14: 1/8s..2s), caps preview exposure at OV7725_PREVIEW_SLOW_AEC
+ *     (490 lines, ~1/15.6s, DM_LN=0, full 15fps) and compensates brightness via temporary
+ *     hardware GAIN + returned digital LUT boost (Q8: 256..1024).
  */
 uint16_t ov7725_apply_always_raw_preview(uint8_t dial_pos, uint8_t iso_idx, uint16_t auto_aec, uint8_t auto_gain)
 {
@@ -283,8 +285,8 @@ uint16_t ov7725_apply_always_raw_preview(uint8_t dial_pos, uint8_t iso_idx, uint
 
     if (ov7725_is_slow_shutter(dial_pos))
     {
-        /* Slow shutter live-view boost: keep sensor at full 60fps (DM_LN=0, 500 lines -> 16F!) */
-        uint32_t target_aec_fast = (uint32_t)s_shutter_aec_tbl[dial_pos] * 2UL;
+        /* Slow shutter live-view boost: keep sensor at full 15fps (DM_LN=0, 500 lines) */
+        uint32_t target_aec_fast = (uint32_t)s_shutter_aec_tbl[dial_pos];
         prev_aec   = OV7725_PREVIEW_SLOW_AEC;
         prev_dummy = 0U;
 
@@ -336,16 +338,15 @@ uint16_t ov7725_apply_always_raw_preview(uint8_t dial_pos, uint8_t iso_idx, uint
     }
     else
     {
-        /* Fast shutters 0..8: exact capture lines & dummy at CLKRC=0x00 */
+        /* Shutters 0..9 (1/8000..1/25): exact capture lines & DM_LN=0 at CLKRC=0x81 */
         prev_aec   = s_shutter_aec_tbl[dial_pos];
         prev_dummy = s_shutter_dummy_tbl[dial_pos];
     }
 
-    /* Only write registers that actually changed; NEVER touch CLKRC unless clock mode changed! */
+    /* Only write registers that actually changed; never rewrite COM5 (leave reset default 0x01) */
     if (!s_raw_cache_valid)
     {
-        ov7725_write_reg(COM8, 0x02U);
-        ov7725_write_reg(COM5, 0x00U);
+        ov7725_write_reg(COM8, 0x00U);
     }
     if (!s_raw_cache_valid || s_raw_last_clkrc != OV7725_CLKRC_FAST)
     {
@@ -385,19 +386,19 @@ void ov7725_format_shutter_value(uint8_t dial_pos, uint16_t auto_aec, char *buf,
         snprintf(buf, buf_len, "%s", s_shutter_label_tbl[dial_pos]);
         return;
     }
-    /* Exact shutter speed at COM4=0x81, CLKRC=0x00 (22,959 lines/sec) */
+    /* Exact shutter speed at COM4=0x41, CLKRC=0x81 (7,653 lines/sec) */
     if (auto_aec < 1U) auto_aec = 1U;
     if (auto_aec == 1U)
     {
-        snprintf(buf, buf_len, "1/23000");
+        snprintf(buf, buf_len, "1/7600");
         return;
     }
     if (auto_aec == 2U)
     {
-        snprintf(buf, buf_len, "1/11500");
+        snprintf(buf, buf_len, "1/3800");
         return;
     }
-    uint32_t denom = (22959UL + (auto_aec / 2U)) / auto_aec;
+    uint32_t denom = (OV7725_LINES_PER_SEC + (auto_aec / 2U)) / auto_aec;
     if (denom >= 1000UL)
         snprintf(buf, buf_len, "1/%u", (unsigned int)(((denom + 50UL) / 100UL) * 100UL));
     else if (denom >= 100UL)
@@ -445,11 +446,16 @@ void ov7725_apply_raw_exposure(uint8_t dial_pos, uint8_t iso_idx, uint16_t auto_
     if (dial_pos >= OV7725_SHUTTER_COUNT) dial_pos = 15U;
     if (iso_idx  >= OV7725_ISO_COUNT)     iso_idx  = 0U;
 
-    /* Slow shutters (9..14: 1/25..2s) drop CLKRC to 0x81 (11,480 lines/s) so 2s fits 16-bit AEC/DM_LN */
-    uint8_t clkrc = ov7725_is_slow_shutter(dial_pos) ? OV7725_CLKRC_SLOW : OV7725_CLKRC_FAST;
-    ov7725_write_reg(CLKRC, clkrc);
-    ov7725_write_reg(COM8,  0x02U);
-    ov7725_write_reg(COM5,  0x00U);
+    /* Single datasheet-compliant clock (CLKRC=0x81, 7,653 lines/s) across all shutters 1/8000..2s */
+    if (!s_raw_cache_valid || s_raw_last_clkrc != OV7725_CLKRC_VAL)
+    {
+        ov7725_write_reg(CLKRC, OV7725_CLKRC_VAL);
+        s_raw_last_clkrc = OV7725_CLKRC_VAL;
+    }
+    if (!s_raw_cache_valid)
+    {
+        ov7725_write_reg(COM8, 0x00U);
+    }
 
     uint16_t lines = OV7725_DIAL_IS_AUTO(dial_pos) ? auto_aec : s_shutter_aec_tbl[dial_pos];
     if (lines < 1U) lines = 1U;
@@ -470,7 +476,6 @@ void ov7725_apply_raw_exposure(uint8_t dial_pos, uint8_t iso_idx, uint16_t auto_
     ov7725_write_reg(AEC,    (uint8_t)(lines & 0xFFU));
     ov7725_write_reg(GAIN,   gain);
 
-    s_raw_last_clkrc  = clkrc;
     s_raw_last_dummy  = dummy;
     s_raw_last_aec    = lines;
     s_raw_last_gain   = gain;
@@ -482,34 +487,15 @@ uint32_t ov7725_apply_exact_lines(uint32_t fast_lines, uint8_t gain_reg, uint8_t
     if (fast_lines < 1UL) fast_lines = 1UL;
     if (fast_lines > OV7725_MAX_FAST_LINES) fast_lines = OV7725_MAX_FAST_LINES;
 
-    /* Use CLKRC=0x80 (22,959 lines/s, fast 22ms readout) up to ~0.70s; CLKRC=0x81 up to 2.0s */
-    uint8_t  clkrc;
-    uint16_t lines;
-    uint32_t actual_fast;
-    if (fast_lines <= 16000UL)
-    {
-        clkrc       = OV7725_CLKRC_FAST;
-        lines       = (uint16_t)fast_lines;
-        actual_fast = (uint32_t)lines;
-    }
-    else
-    {
-        clkrc       = OV7725_CLKRC_SLOW;
-        uint32_t hl = (fast_lines + 1UL) >> 1;
-        if (hl < 1UL)     hl = 1UL;
-        if (hl > 22959UL) hl = 22959UL;
-        lines       = (uint16_t)hl;
-        actual_fast = (uint32_t)lines * 2UL;
-    }
+    /* Single clock (CLKRC=0x81, 7,653 lines/s): full 1..15,306 lines (2.0s) fits 16-bit AEC/DM_LN */
+    const uint8_t  clkrc  = OV7725_CLKRC_VAL;
+    const uint16_t lines  = (uint16_t)fast_lines;
+    const uint16_t dummy  = (lines > 490U) ? (uint16_t)(lines - 460U) : 0U;
+    const uint8_t  clk_changed = (!s_raw_cache_valid || s_raw_last_clkrc != clkrc) ? 1U : 0U;
 
-    uint16_t dummy = (lines > 490U) ? (uint16_t)(lines - 460U) : 0U;
-    uint8_t  clk_changed = (!s_raw_cache_valid || s_raw_last_clkrc != clkrc) ? 1U : 0U;
-
-    /* Avoid rewriting unchanged CLKRC/COM8/COM5/DM_LN/GAIN so OV7725 timing stays glitch-free */
     if (!s_raw_cache_valid)
     {
-        ov7725_write_reg(COM8, 0x02U);
-        ov7725_write_reg(COM5, 0x00U);
+        ov7725_write_reg(COM8, 0x00U);
     }
     if (clk_changed)
     {
@@ -540,9 +526,9 @@ uint32_t ov7725_apply_exact_lines(uint32_t fast_lines, uint8_t gain_reg, uint8_t
 
     if (out_is_slow_clk != NULL)
     {
-        *out_is_slow_clk = (clkrc != OV7725_CLKRC_FAST) ? 1U : 0U;
+        *out_is_slow_clk = 0U;
     }
-    return actual_fast;
+    return (uint32_t)lines;
 }
 
 uint8_t ov7725_get_active_gain_x(void)
@@ -561,7 +547,7 @@ uint8_t ov7725_get_active_gain_x(void)
 
 uint16_t ov7725_get_active_aec_fast(void)
 {
-    if (!s_raw_cache_valid || s_raw_last_clkrc != 0x00U || s_raw_last_dummy != 0U)
+    if (!s_raw_cache_valid || s_raw_last_clkrc != OV7725_CLKRC_VAL || s_raw_last_dummy != 0U)
     {
         return 500U;
     }
@@ -577,18 +563,19 @@ uint16_t ov7725_get_active_gain_q4(void)
 
 void ov7725_set_sleep(uint8_t enable)
 {
-    /* COM2[4]: Soft Sleep Mode (IDDS-SCCB ~1mA; COM3=0xD0 tri-states PCLK/data, COM4=0x01 stops 6x PLL) */
+    /* COM2[4]: Soft Sleep Mode (IDDS-SCCB ~1mA; COM3=0xD0 tri-states PCLK/data, COM4=0x01 stops 4x PLL) */
     if (enable)
     {
         sccb_init();
         ov7725_write_reg(COM3, 0xD0U);
-        ov7725_write_reg(COM4, 0x01U); /* Bypass 6x PLL before sleep to cut internal PLL draw */
-        ov7725_write_reg(COM2, 0x11U);
+        ov7725_write_reg(COM4, 0x01U); /* Bypass 4x PLL before sleep to cut internal PLL draw */
+        ov7725_write_reg(COM2, 0x10U); /* Soft sleep + 1x drive */
     }
     else
     {
-        ov7725_write_reg(COM2, 0x01U);
-        ov7725_write_reg(COM4, 0x81U); /* Restore 6x PLL (18 MHz PCLK / 45 fps); settles during 120ms LCD SLPOUT */
+        ov7725_write_reg(COM2, 0x00U); /* Normal mode + 1x drive */
+        ov7725_write_reg(COM4, 0x41U); /* Restore 4x PLL (F_int=12MHz, 6MHz PCLK @CLKRC=0x81) */
+        delay_ms(2);
         s_raw_cache_valid = 0U;
     }
 }

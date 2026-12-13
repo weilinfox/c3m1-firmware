@@ -1584,8 +1584,8 @@ static uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den)
     {
         return 500U;
     }
-    /* Exposure >= 1/50 s (exp_num * 50 >= exp_den, overflow-free) -> return 500 (exact identity) */
-    if (exp_den <= 50UL || exp_num > ((exp_den - 1UL) / 50UL))
+    /* Exposure >= 1/15 s (exp_num * 15 >= exp_den, overflow-free) -> return 500 (exact identity) */
+    if (exp_den <= 15UL || exp_num > ((exp_den - 1UL) / 15UL))
     {
         return 500U;
     }
@@ -1598,7 +1598,7 @@ static uint16_t c3m1_ov7725_aec_from_exp(uint32_t exp_num, uint32_t exp_den)
     {
         return 500U;
     }
-    uint32_t aec = (exp_num * 22959UL + (exp_den >> 1)) / exp_den;
+    uint32_t aec = (exp_num * 7653UL + (exp_den >> 1)) / exp_den;
     if (aec < 1UL)   aec = 1UL;
     if (aec > 500UL) aec = 500UL;
     return (uint16_t)aec;
