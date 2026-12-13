@@ -15,7 +15,7 @@ The stock firmware and early custom builds configured the OV7725 to output QVGA 
 3. **Sluggish 4X focus magnification**: Requires rewriting OV7725 window registers and dropping frames.
 
 ### 1.2 Always-RAW + AL422B Lock-Before-Read & DMA1 Pipeline Design
-After a single power-on initialization, **the OV7725 runs permanently in `644×480` 8-bit `GRBG` on-chip 10-bit Gamma-companded RAW mode** (`COM7=0x01`, `DSP_Ctrl1=0x87`, `DSP_Ctrl4=0x02`, `COM13=0xE6`, `COM3=0xD0`, `COM4=0x81` 6× PLL, `CLKRC=0x00` = `18 MHz` PCLK / **45 fps** / `22,959 lines/s` / `43.56 µs/line` / `20.9 ms` rolling shutter readout, `COM2=0x01` soft drive strength to suppress FPC ribbon ringing):
+After a single power-on initialization, **the OV7725 runs permanently in `644×480` 8-bit `GRBG` on-chip 10-bit Gamma-companded RAW mode** (`COM7=0x01`, `DSP_Ctrl1=0x87`, `DSP_Ctrl4=0x02`, `COM13=0xE6`, `COM3=0xD0`, `COM4=0x41` 4× PLL = `48 MHz`, `CLKRC=0x81` → `F_internal = 12.0 MHz` strictly within the 12 MHz shared G/BR ADC spec / `6.0 MHz` PCLK / **15.0 fps** / `7,653 lines/s` / `130.7 µs/line` / `62.7 ms` rolling shutter readout, `COM2=0x00` 1× drive matching factory firmware; see [sensor_clock_review.md](./sensor_clock_review.md) and [ov7725_experiments.md §10](./ov7725_experiments.md#10-ov7725-internal-clock-f_internal--12-mhz-adc-margin-verification--register-audit)):
 
 - **Single-Base Zero-Spill SRAM LUT & Cortex-M3 `USAT` Chroma Boost**:
   - Flash stores a 256-entry 12-bit inverse Gamma table `s_inv_gamma_12[256]` and an IEC 61966-2-1 sRGB OETF curve table `s_srgb_lut[256]`.
@@ -71,12 +71,12 @@ To push shutter response down to the 45 fps hardware physical limit, the firmwar
 ### 2.1 Dial Mapping (`PF6~PF9` BCD)
 | Dial Value | Displayed Speed | Preview Sensor State | Capture Execution Path |
 | :--- | :--- | :--- | :--- |
-| `0..8` | `1/8000 ~ 1/50` | `CLKRC=0x00` (45 fps, `DM_LN=0`), **exact capture exposure** | **Ultra-low-lag (`-10 ~ +33 ms`, avg `~12–15 ms`)**: no sensor writes, leading-edge trigger, 2–3 ms refresh abort, directly latches and displays the exact FIFO frame before writing to SD |
-| `9..14` | `1/25, 1/8, 1/4, 1/2, 1s, 2s` | `CLKRC=0x00`, `DM_LN=0`, `AEC=500` (45 fps sensor → maintains same live-view fps as normal speeds), preview brightness compensated by hardware `GAIN` (up to 31×) + digital LUT (up to 4×) | Atomically switches at VSYNC boundary to `CLKRC=0x01` (`11,480 lines/s`) + true `DM_LN/AEC` + user's low ISO (no soft reset; `1/8..2s` shows centered `EXPOSING...`), exposes 1 frame, locks early during VBLANK, echoes the same latched frame while writing to SD, and switches back to `CLKRC=0x00` preview |
-| `15` | `AUTO` | `CLKRC=0x00`, 4-segment anti-flicker P-curve software closed-loop AE (`1..459` lines normal, or extended slow shutter per `MIN AUTO SHUTTER`), bottom bar shows `SA:1/xxx` | Same **ultra-low-lag (`-10 ~ +33 ms`)** as `0..8` at normal speeds; automatically uses single-frame atomic slow shutter when dark-scene shutter drops slower than `1/50` |
+| `0..9` | `1/8000 ~ 1/25` | `CLKRC=0x81` (`15.0 fps`, `DM_LN=0`), **exact capture exposure** | **Zero-lag single-clock path**: no sensor writes, leading-edge trigger, 2–3 ms refresh abort, directly latches and displays the exact FIFO frame before writing to SD |
+| `10..14` | `1/8, 1/4, 1/2, 1s, 2s` | `CLKRC=0x81`, `DM_LN=0`, `AEC=490` (`15.0 fps` sensor), preview brightness compensated by hardware `GAIN` (up to 31×) + digital LUT (up to 4×) | Atomically updates `DM_LN/AEC/GAIN` at VSYNC boundary (**no `CLKRC` switch**, no soft reset; `2s = 15,306 lines` fits 16-bit directly; shows centered `EXPOSING...`), exposes 1 settled frame, echoes the same latched frame while writing to SD, and restores preview |
+| `15` | `AUTO` | `CLKRC=0x81`, 4-segment anti-flicker P-curve software closed-loop AE (`1..153` lines normal, or extended slow shutter up to `957` lines per `MIN AUTO SHUTTER`), bottom bar shows `SA:1/xxx` | Same zero-lag path as `0..9` up to `490` lines (`~1/15.6 s`); automatically uses single-frame atomic slow shutter when dark-scene shutter exceeds `490` lines |
 
-> **Why switch to `CLKRC=0x01` when capturing slow shutters `10..14`?**  
-> Under `COM4=0xC1, CLKRC=0x00` (measured 30,612 lines/s), `2s` requires ~61,224 lines, nearing the 16-bit limit of `AECH/AEC` and `DM_LNH/DM_LNL`. Switching `CLKRC` to `0x01` at capture time (15,306 lines/s while keeping `COM4=0xC1` so the PLL never loses lock) puts `2s = 30,612` lines safely within 16-bit range. Furthermore, because the 480 active rows finish writing into AL422B in only ~31 ms after VSYNC_B (followed by a long `HREF=0` VBLANK), the firmware pulls `WEN` low early at `65 ms` to lock the frame and immediately resume high-speed preview, keeping total long-exposure wait time to just `1× shutter time + ~0.18 s`.
+> **Why single-clock `COM4=0x41, CLKRC=0x81` (`7,653 lines/s`) across all shutter speeds?**  
+> Running strictly at `F_internal = 12.0 MHz` (`<= 12 MHz` shared G/BR ADC limit; see [sensor_clock_review.md](./sensor_clock_review.md) and [ov7725_experiments.md §10](./ov7725_experiments.md#10-ov7725-internal-clock-f_internal--12-mhz-adc-margin-verification--register-audit)) eliminates overclocking artifacts across all OV7725 silicon corners while fitting `1/25 s = 306 lines` inside `DM_LN=0` and `2 s = 15,306 lines` comfortably inside 16-bit `AECH/AEC` and `DM_LNH/DM_LNL` with zero runtime `CLKRC` switching.
 
 ---
 
@@ -102,13 +102,14 @@ To push shutter response down to the 45 fps hardware physical limit, the firmwar
 - Power switch `SW4` physically disconnects the battery positive rail; `VBAT` is tied to `VCC3.3`, and `PC14/PC15` are floating with no 32.768 kHz crystal—there is no hardware RTC.
 - FatFs file modification date (`FATFS/Target/ffconf.h`) defaults to `2026-12-26`, and the embedded DNG `DateTime` tag (`0x0132`) defaults to `"2026:08:17 00:00:00"`.
 
-### 3.6 Eliminating Occasional 1–2 Corrupted Color Rows (`CLKRC` Delta Cache + `COM4=0x81` 18 MHz Margin)
-- **Root Cause**:
-  1. The OV7725 `CLKRC (0x11)` register is not VSYNC shadow-buffered; rewriting it mid-capture while the AL422B is recording disrupts divider phase.
-  2. `COM4=0xC1` (8× PLL / `24 MHz` PCLK) sits right against the OV7725's 12 MHz/channel shared ADC limit, and `COM2=0x03` (4× strong drive) creates overshoot ringing on the unterminated FPC ribbon, causing occasional 1–2 rows of corrupted color.
-- **Fix**:
-  1. Added register delta caching in `ov7725_apply_always_raw_preview()`, and moved `raw_preview_update_ae_awb()` ahead of `g_vsync_state = 0` so all SCCB transactions complete while the FIFO is frozen.
-  2. Stepped `COM4` back to `0x81` (6× PLL / `18 MHz` PCLK / 45 fps, providing 25% headroom below the ADC ceiling) and restored `COM2` to the soft default `0x01`, holding steady **15F** across all normal and slow shutter speeds with clean, glitch-free frames.
+### 3.6 Eliminating Sensor Analog/ADC Artifacts (`F_internal = 12 MHz` Spec Clock + Table 6 Audit)
+- **Root Cause** (flagged by Minimax M4's [sensor_clock_review.md](./sensor_clock_review.md) and verified across 4 clock speeds in [ov7725_experiments.md §10](./ov7725_experiments.md#10-ov7725-internal-clock-f_internal--12-mhz-adc-margin-verification--register-audit)):
+  1. The OV7725 `CLKRC (0x11)` register is not VSYNC shadow-buffered; rewriting it mid-capture disrupts divider phase, and clearing its reset default `Bit[7]=1` violated Datasheet Table 6.
+  2. The OV7725's single 10-bit ADC is shared by G and BR channels with a **12 MHz** ceiling (`OV7725_datasheet.pdf` p.3). Both the earlier `COM4=0xC1` (`48 MHz` internal) and `COM4=0x81, CLKRC=0x00` (`36 MHz` internal / `18 MHz` PCLK) exceeded 12 MHz (leaving zero margin across silicon corners: `Camera #2` exhibited `Δy = -AEC` negative green ghosting at `36 MHz`, `~2.2 kHz` additive stripes at `24 MHz`, and multi-row black-clamp collapses at `18 MHz`).
+  3. Several legacy register writes violated Datasheet v1.2 Table 6 (`COM9=0x70 Not allowed`, `COM5=0x00 Not allowed`, `DSP_Ctrl3=0x00` clearing reserved `Bit[4]=1`, unused YUV/RGB DSP writes).
+- **Fix** (`6bce935`, `19ae38d`):
+  1. Standardized on a **single compliant clock** (`COM4=0x41` 4× PLL = `48 MHz`, `CLKRC=0x81` → **`F_internal = 12.0 MHz`**, `6.0 MHz` PCLK, `7,653 lines/s`, `15.0 fps`) with zero runtime `CLKRC` switching and `COM2=0x00` (1× drive matching factory firmware).
+  2. Added register delta caching, moved `raw_preview_update_ae_awb()` ahead of `g_vsync_state = 0`, cleaned `ov7725_init_reg_tbRAW` to strict Table 6 compliance (`COM5` left at default `0x01`, `COM9=0x4A`, `DSP_Ctrl3=0x10`, `COM8=0x00`, `2 ms` clock/PLL settle delays), and resynchronized all exposure/AE/HDR/EXIF/optical-TX constants to `7,653 lines/s`. Verified 100% artifact-free on `Camera #2`.
 
 ### 3.7 SDXC (Up to 2 TB / exFAT) & `/CAYE_CAM/` Directory
 - **FatFs R0.15a Upgrade**: Replaced CubeMX's legacy FatFs R0.11 with R0.15a, enabling `FF_FS_EXFAT = 1`, `FF_USE_LFN = 1` (static BSS buffer), `FF_CODE_PAGE = 437` (compact ASCII codepage, keeping total Flash at ~60.9 KB at that milestone), `FF_LBA64 = 0` (32-bit sector addressing covers the full 2 TB SDXC limit), and `FF_FS_LOCK = 4`.

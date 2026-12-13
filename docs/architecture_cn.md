@@ -15,7 +15,7 @@
 3. **4X 对焦放大卡顿**：需要重写 OV7725 窗口寄存器并丢帧。
 
 ### 1.2 常驻 RAW + AL422B 先锁帧后读与 DMA1 流水线设计
-现行固件开机初始化一次后，**OV7725 永久运行在 `644×480` 8-bit `GRBG` 片内 10-bit Gamma 压扩 RAW 模式**（`COM7=0x01`, `DSP_Ctrl1=0x87`, `DSP_Ctrl4=0x02`, `COM13=0xE6`, `COM3=0xD0`, `COM4=0x81` 6× PLL, `CLKRC=0x00` = `18 MHz` PCLK / **45 fps** / `22,959 行/秒` / `43.56 µs/行` / `20.9 ms` 卷帘扫描，`COM2=0x01` 柔和驱动防 FPC 排线振铃）：
+现行固件开机初始化一次后，**OV7725 永久运行在 `644×480` 8-bit `GRBG` 片内 10-bit Gamma 压扩 RAW 模式**（`COM7=0x01`, `DSP_Ctrl1=0x87`, `DSP_Ctrl4=0x02`, `COM13=0xE6`, `COM3=0xD0`, `COM4=0x41` 4× PLL = `48 MHz`, `CLKRC=0x81` → `F_internal = 12.0 MHz` 严格落在 12 MHz 共用 ADC 规格内 / `6.0 MHz` PCLK / **15.0 fps** / `7,653 行/秒` / `130.7 µs/行` / `62.7 ms` 卷帘扫描，`COM2=0x00` 与原厂一致的 1× 驱动；详见 [sensor_clock_review.md](./sensor_clock_review.md) 与 [ov7725_experiments_cn.md 第 10 节](./ov7725_experiments_cn.md#10-ov7725-内部时钟f_internal--12-mhzadc-裕量验证与寄存器合规审计)）：
 
 - **单基址零溢出 SRAM 查表与 Cortex-M3 `USAT` 色度增强**：
   - Flash 中存放 256 项 12-bit 反 Gamma 表 `s_inv_gamma_12[256]` 与 IEC 61966-2-1 sRGB OETF 曲线表 `s_srgb_lut[256]`。
@@ -71,12 +71,12 @@
 ### 2.1 拨盘映射（`PF6~PF9` BCD）
 | 拨盘值 | 显示档位 | 预览传感器状态 | 拍照执行路径 |
 | :--- | :--- | :--- | :--- |
-| `0..8` | `1/8000 ~ 1/50` | `CLKRC=0x00`（45 fps，`DM_LN=0`），**精确拍照曝光** | **极限零时滞（`-10 ~ +33 ms`，均值 `~12–15 ms`）**：不写传感器、前沿触发、2–3 ms 截断刷屏，直接锁存并回显同一 FIFO 帧后写卡 |
-| `9..14` | `1/25, 1/8, 1/4, 1/2, 1s, 2s` | `CLKRC=0x00`，`DM_LN=0`、`AEC=500`（45 fps 传感器 → 全档位保持与常规快门一致的取景帧率），由硬件 `GAIN`（最高 31×）+ 数字 LUT（最高 4×）补偿预览亮度 | VSYNC 边界原子切入 `CLKRC=0x01`（`11,480 行/秒`）+ 真实 `DM_LN/AEC` + 用户低 ISO（无软复位；`1/8..2s` 居中显示 `EXPOSING...`），曝光 1 帧后在 VBLANK 提前锁帧、回显同一锁存帧写卡并同步切回 `CLKRC=0x00` 预览 |
-| `15` | `AUTO` | `CLKRC=0x00`，4 段抗频闪 P 曲线软件闭环 AE（`1..459` 行常规快门，或按 `MIN AUTO SHUTTER` 扩展慢门），底栏显示 `SA:1/xxx` | 常规快门下同 `0..8` **极限零时滞（`-10 ~ +33 ms`）**；暗场慢于 `1/50` 时自动走单帧原子慢门 |
+| `0..9` | `1/8000 ~ 1/25` | `CLKRC=0x81`（`15.0 fps`，`DM_LN=0`），**精确拍照曝光** | **单时钟零延迟直拍**：不写传感器、前沿触发、2–3 ms 截断刷屏，直接锁存并回显同一 FIFO 帧后写卡 |
+| `10..14` | `1/8, 1/4, 1/2, 1s, 2s` | `CLKRC=0x81`，`DM_LN=0`、`AEC=490`（`15.0 fps` 传感器），由硬件 `GAIN`（最高 31×）+ 数字 LUT（最高 4×）补偿预览亮度 | VSYNC 边界原子写入 `DM_LN/AEC/GAIN`（**运行期不切 `CLKRC`**、无软复位；`2s = 15,306 行` 直接装入 16-bit；居中显示 `EXPOSING...`），曝光 1 帧并回显同一锁存帧写卡后恢复预览 |
+| `15` | `AUTO` | `CLKRC=0x81`，4 段抗频闪 P 曲线软件闭环 AE（`1..153` 行常规快门，或按 `MIN AUTO SHUTTER` 扩展至 `957` 行），底栏显示 `SA:1/xxx` | `≤ 490` 行（`~1/15.6 s`）内同 `0..9` 零延迟直拍；暗场超过 `490` 行时自动走单帧原子慢门 |
 
-> **为什么慢门 `10..14` 拍照切 `CLKRC=0x01`？**  
-> 在 `COM4=0xC1, CLKRC=0x00`（实测 30,612 行/秒）下，`2s` 需要 ~61,224 行，接近 16-bit `AECH/AEC` 与 `DM_LNH/DM_LNL` 上限；拍照瞬间将 `CLKRC` 切至 `0x01`（15,306 行/秒，保持 `COM4=0xC1` 不断锁 PLL），`2s = 30,612` 行安全落在 16-bit 范围内；又因 VSYNC_B 后有效 480 行仅需 ~31 ms 即写完进 AL422B（随后进入 `HREF=0` 的长 VBLANK），固件在 `65 ms` 处提前关闭 `WEN` 锁死帧并切回高速预览，使长曝总等待耗时仅为 `1× 快门时间 + ~0.18s`。
+> **为什么全快门档统一采用 `COM4=0x41, CLKRC=0x81`（`7,653 行/秒`）单时钟？**  
+> 严格将内部时钟锁定在 `F_internal = 12.0 MHz`（`≤ 12 MHz` 共用 G/BR ADC 上限；详见 [sensor_clock_review.md](./sensor_clock_review.md) 与 [ov7725_experiments_cn.md 第 10 节](./ov7725_experiments_cn.md#10-ov7725-内部时钟f_internal--12-mhzadc-裕量验证与寄存器合规审计)）可在全系列 OV7725 工艺角下消除超频伪影，同时 `1/25 s = 306 行` 直接落在 `DM_LN=0` 内、`2 s = 15,306 行` 充裕装入 16-bit `AECH/AEC` 与 `DM_LNH/DM_LNL`，运行期全程零 `CLKRC` 切换。
 
 ---
 
@@ -102,13 +102,14 @@
 - 机身电源开关 `SW4` 硬切断电池正极，`VBAT` 接 `VCC3.3`，`PC14/PC15` 悬空无 32.768 kHz 晶振，硬件无 RTC。
 - FatFs 文件修改日期（`FATFS/Target/ffconf.h`）配置为 `2026-12-26`，DNG 内嵌 `DateTime` 标签（Tag `0x0132`）配置为 `"2026:08:17 00:00:00"`。
 
-### 3.6 消除 1~2 行偶发错色（`CLKRC` 差量缓存 + `COM4=0x81` 18 MHz 裕量）
-- **根因**：
-  1. OV7725 的 `CLKRC (0x11)` 寄存器不经 VSYNC 阴影缓冲，在 AL422B 录帧中途重写会打乱分频相位；
-  2. `COM4=0xC1`（8× PLL / `24 MHz` PCLK）紧贴 OV7725 12 MHz/路共享 ADC 上限，且 `COM2=0x03`（4× 强驱动）在未端接 FPC 排线上产生过冲振铃，导致偶发 1~2 行像素错色。
-- **修复**：
-  1. `ov7725_apply_always_raw_preview()` 增加寄存器差量缓存，且 `raw_preview_update_ae_awb()` 移至 `g_vsync_state = 0` 之前执行（冻结 FIFO 期间完成 SCCB 通信）；
-  2. 将 `COM4` 回调至 `0x81`（6× PLL / `18 MHz` PCLK / 45 fps，较 ADC 上限留出 25% 裕量）、`COM2` 恢复柔和默认 `0x01`，保持全快门/慢门档稳跑 **15F** 且画面干净无错色。
+### 3.6 根除传感器模拟/ADC 异常（回归 `F_internal = 12 MHz` 规格时钟 + Table 6 合规审计）
+- **根因**（由 Minimax M4 在 [sensor_clock_review.md](./sensor_clock_review.md) 中首次指出，并在 [ov7725_experiments_cn.md 第 10 节](./ov7725_experiments_cn.md#10-ov7725-内部时钟f_internal--12-mhzadc-裕量验证与寄存器合规审计) 完成四档时钟交叉验证）：
+  1. OV7725 的 `CLKRC (0x11)` 寄存器不经 VSYNC 阴影缓冲，录帧中途重写会打乱分频相位，且此前清零默认保留位 `Bit[7]=1` 违反手册 Table 6；
+  2. OV7725 单个 10-bit ADC 由 G 与 BR 通道共用，上限 **12 MHz**（`OV7725_datasheet.pdf` p.3）；早期 `COM4=0xC1`（内部 `48 MHz`）与随后的 `COM4=0x81, CLKRC=0x00`（内部 `36 MHz` / `18 MHz` PCLK）均超出 12 MHz 上限，在工艺角略紧的机身（2 号机）上依次暴露出 `36 MHz` `Δy=-AEC` 暗绿负重影、`24 MHz` `~2.2 kHz` 加性横纹、`18 MHz` 整行暗电平跌落；
+  3. 历史初始化表同时存在若干手册 v1.2 Table 6 违规写入（`COM9=0x70 Not allowed`、`COM5=0x00 Not allowed`、`DSP_Ctrl3=0x00` 误清 `Bit[4]=1` 及无效 YUV/RGB DSP 写项）。
+- **修复**（`6bce935`、`19ae38d`）：
+  1. 全快门统一回归合规单时钟（`COM4=0x41` 4× PLL = `48 MHz`、`CLKRC=0x81` → **`F_internal = 12.0 MHz`**、`6.0 MHz` PCLK、`7,653 行/秒`、`15.0 fps`），彻底取消运行期 `CLKRC` 切换，并将 `COM2` 设为与原厂一致的 `0x00`（1× 驱动）；
+  2. 保留寄存器差量缓存与 `g_vsync_state = 0` 前置更新，将 `ov7725_init_reg_tbRAW` 清理为严格 Table 6 合规表（不写 `COM5` 保持默认 `0x01`、`COM9=0x4A`、`DSP_Ctrl3=0x10`、`COM8=0x00`，关键时钟/PLL 写入加 `2 ms` 稳定延时），并全库同步曝光/AE/HDR/EXIF/光学传输参数。2 号机实测全部异常 100% 消除。
 
 ### 3.7 SDXC（最高 2 TB / exFAT）与 `/CAYE_CAM/` 目录
 - **FatFs R0.15a 升级**：替换原 CubeMX 自带的 FatFs R0.11，开启 `FF_FS_EXFAT = 1`、`FF_USE_LFN = 1`（静态 BSS 缓冲）、`FF_CODE_PAGE = 437`（紧凑 ASCII 码表，整机 Flash 仅 ~60.9 KB）、`FF_LBA64 = 0`（32-bit 扇区寻址覆盖完整 2 TB SDXC 上限）、`FF_FS_LOCK = 4`。

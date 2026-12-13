@@ -10,6 +10,10 @@ This document records the key low-level image quality, display, and power experi
 4. **Experiment 4**: Mechanism of diagonal viewfinder tearing and hardware comparison of ST7789V3 refresh rate / blanking synchronization (firmware commit `22b080b`)
 5. **Experiment 5**: Measured battery voltage under full operating load vs. light sleep load and dual state-of-charge curve calibration (`Core/Src/adc.c`)
 6. **Experiment 6**: Geometric distortion calibration of the stock C3M1 prime lens, optical center decentering analysis, and DNG 1.4 `OpcodeList3 (0xC74E)` verification (firmware commit `216dcac`)
+7. **Experiment 7**: Stock 6mm f/1.6 lens flat-field vignetting & `FixVignetteRadial` calibration
+8. **Experiment 8**: OV7725 fast-shutter incomplete-reset residual charge (`< 1/65 s`) & 1D inverse compensation
+9. **Experiment 9**: Dual-illuminant color calibration (SpyderCheckr 24 + Sony A7R5 reference)
+10. **Experiment 10**: OV7725 internal clock (`F_internal <= 12 MHz`) ADC margin verification & Datasheet v1.2 Table 6 register audit — prompted by and cross-checked against Minimax M4's [sensor_clock_review.md](./sensor_clock_review.md) (firmware commits `6bce935` / `19ae38d`)
 
 ### Data Provenance Convention
 To make the confidence level and reproducibility of every value explicit, all experiments in this document classify numbers into three provenance categories:
@@ -524,3 +528,35 @@ To verify ISO invariance under the most demanding illuminant (`3200K` tungsten, 
 - **Validity of Experiment 9 calibration across lens swaps**: Because the SpyderCheckr 24 calibration in §9.1–§9.4 was captured under LED lighting (negligible `> 700 nm` NIR output), the fitted DNG `ColorMatrix1/2` and in-camera CCM represent the **visible-spectrum OV7725 CFA response** free of NIR contamination:
   - **Swapping to a lens with a standard `650 nm` IR-cut filter**: The `v0.2.2+` color calibration remains directly applicable (`ΔE2000` coating shift is typically `< 0.5–1.5`, mostly absorbed by AWB; only `LENS DIST` and `LENS VIG` need per-lens calibration). Using an **absorptive blue-glass `650 nm` IR-cut** (e.g., BG39-style) eliminates electric-coil purple casts and stabilizes outdoor foliage/black fabrics.
   - **Swapping to a lens without IR-cut (when no sensor-side IR-cut is installed)**: Colors remain accurate under modern indoor LEDs, but strong daylight or tungsten/thermal light will introduce severe NIR contamination (pinkish-grey foliage, purple black polyester, bright purple heating elements) unless a `650 nm` IR-cut filter is added to the optical path.
+
+---
+
+## 10. OV7725 Internal Clock (`F_internal <= 12 MHz`) ADC Margin Verification & Register Audit
+
+### 10.1 Trigger & Review Reference
+Following Minimax M4's sensor clock and timing audit ([docs/sensor_clock_review.md](./sensor_clock_review.md), commit `3b234d5`), a second production C3M1 unit (`Camera #2`) was cross-checked across four clock operating points (`29` on-device DNG/JPG pairs, `CDI00073`–`CDI00101`), factory production firmware (`C3M1生产烧录.hex`) disassembly, `OV7725_datasheet.pdf` v1.2, `AL422B.pdf`, and the C3M1 schematics (`CMOS模块电路图.pdf`, `主板电路图.pdf`).
+
+### 10.2 What `sensor_clock_review.md` Correctly Flagged vs. Empirical Refinements
+- **Confirmed core finding (`[Measured]` + Datasheet)**:
+  - `OV7725_datasheet.pdf` p.3 specifies a single 10-bit A/D converter **shared by the G and BR channels** operating **up to 12 MHz**, and p.13 defines $`F_{\text{internal}} = F_{\text{PLL}} / (2 \times (\text{CLKRC}[5:0] + 1))`$.
+  - With the module's `12 MHz` oscillator (`OSC1`), the previous `COM4=0x81 (6× = 72 MHz)` + `CLKRC=0x00/0x80` setting ran at **`F_internal = 36 MHz`** (`300%` of the 12 MHz limit; `f_pixel = PCLK = 18 MHz`, `150%`), invalidating the earlier "25% ADC headroom" claim.
+  - Preserving `CLKRC Bit[7]=1` (reset default `0x80`) and respecting `tS:REG` settling on init/mode switches were also confirmed.
+  - Earlier informal counter-arguments citing Linux `drivers/media/i2c/ov772x.c` were rejected because `ov772x.c` only exposes 2-byte/pixel `YUV/RGB` output modes (`tP = 2 × tPCLK`), not 1-byte/pixel Bayer RAW (`tP = tPCLK`).
+- **Empirical refinements (`[Script Stats]` + `AL422B.pdf`)**:
+  - The failure domain is **OV7725's internal analog / ADC reference domain**, not the AL422B digital write-side setup/hold window: `AL422B.pdf` p.8 only requires `tDS >= 6 ns`, `tDH >= 3 ns`, `tWC >= 20 ns` (`50 MHz` max), whereas OV7725's `tSU = 15 ns` is the minimum setup *guaranteed* by the sensor. Every corrupted row across `CDI00073`–`CDI00101` exhibited **zero horizontal pixel shift** and manifested as pre-gain additive analog offsets, rolling-shutter reset crosstalk, or whole-row black-clamp collapses with symmetric positive pre-/post-overshoots.
+  - Disassembling `C3M1生产烧录.hex` showed factory live preview (`0x08002518`) runs at `COM4=0x41 (4× = 48 MHz)`, `CLKRC=0x01 (/2)` → **`F_internal = 12.0 MHz`** (`f_pixel = 6.0 MHz`, `GAIN <= 8×`), which is why factory preview was clean on `Camera #2`.
+
+### 10.3 Four-Clock Step Verification on `Camera #2` (`[Measured]` / `[Script Stats]`)
+
+| Operating Point | `COM4` (PLL) | `CLKRC` | `F_internal` | `f_pixel` (`PCLK`) | Ratio vs. `12 MHz` | Observed on `Camera #2` (Same Scene / Hardware) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `6bce935` (`CDI00073–75`) | `0x81` (`6×` = 72M) | `0x80` (`/1`) | **`36 MHz`** | `18 MHz` | `3.0×` | Severe `Δy = -AEC` dark-green negative ghost (`R/B/G1` crushed, `G0` intact) + `y + AEC = 502..503` VBLANK crosstalk band (also faintly present on `Camera #1` `CDI01271`) |
+| 4× fast (`CDI00076, 79–82`) | `0x41` (`4×` = 48M) | `0x80` (`/1`) | **`24 MHz`** | `12 MHz` | `2.0×` | Ghost gone; full-screen `~2.0–2.6 kHz` pure additive pre-gain offset stripes (equal RMS on bright wall `36.1` vs. dark monitor `32.8 ADU`, scales linearly with ISO) |
+| 6× div2 (`CDI00084–95`) | `0x81` (`6×` = 72M) | `0x81` (`/2`) | **`18 MHz`** | `9 MHz` | `1.5×` | Ghost & `2 kHz` stripes gone; intermittent whole-row negative black collapses (`-40..-80 raw8`) with `+20..+45` positive pre-/post-spikes |
+| 6× div2, `COM13=0x00` (`CDI00096–101`) | `0x81` (`6×` = 72M) | `0x81` (`/2`) | **`18 MHz`** | `9 MHz` | `1.5×` | Worse (up to 56 consecutive zeroed rows in `CDI00101`, `GR/BG` row split) → ruled out hardware ABLC (`COM13`) as root cause |
+| **`19ae38d` + `CDI00077/78/83` + Stock Preview** | **`0x41` (`4×` = 48M)** | **`0x81` (`/2`)** | **`12 MHz`** | **`6 MHz`** | **`1.0×`** | **All three artifact classes 100% eliminated** |
+
+### 10.4 Production Fix (`6bce935` + `19ae38d`)
+1. **Single datasheet-compliant clock across all shutter speeds (`1/8000 s` – `2 s`)**: `COM4 = 0x41` (4× PLL = `48 MHz`) + `CLKRC = 0x81` (`Bit[7]=1` preserved) → **`F_internal = 12.0 MHz`**, `PCLK = f_pixel = 6.0 MHz`, `OV7725_LINES_PER_SEC = 7,653` (`15.0 fps` VGA RAW). Because `1/25 s = 306 lines < 510` (`DM_LN=0`) and `2 s = 15,306 lines < 65,535`, runtime `CLKRC` switching is completely eliminated.
+2. **Datasheet v1.2 Table 6 register audit**: Preserved `CLKRC Bit[7]=1`, `DSP_Ctrl3 = 0x10`, `COM9 = 0x4A` (removed `0x70 Not allowed`); removed `COM5 = 0x00` (Rev 1.2 `Bit[3:2]=00 Not allowed`, leaving reset default `0x01`); set `COM2 = 0x00` (1× drive matching factory firmware) and `COM8 = 0x00`; removed unused YUV/RGB DSP writes (`COM6`, `AWBCtrl3=0xAA`, `MTX*`, `SDE`, `UVADJ0`, `EDGE*`); added `2 ms` settle delays after `COM4`/`CLKRC`/`COM7` writes and sleep-wake PLL restore.
+3. **Full-pipeline constant resynchronization**: Updated shutter/dummy tables, `c3m1_cfg_min_auto_aec()`, anti-flicker P-curve knees, EXIF shutter conversion, HDR/JSR/TRNG/wake VSYNC timeouts, AWB daylight ceiling guard (`aec_fast <= 8`), `C3M1_OV7725_UNSTEP_MAX_AEC` (`116U`), `c3m1_ov7725_aec_from_exp()`, and optical TX default rate (`8 → 6 FPS` for the 15 fps AL422B Nyquist ceiling). Verified clean on `Camera #2` with zero warnings and zero soft-float.
