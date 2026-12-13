@@ -5352,9 +5352,9 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
             uint32_t rr  = ((uint32_t)rl * gq8 + 128UL) >> 8;
             uint32_t gg  = ((uint32_t)gl * gq8 + 128UL) >> 8;
             uint32_t bb  = ((uint32_t)bl * gq8 + 128UL) >> 8;
-            rl = (rr > 4064UL) ? 4064U : (uint16_t)rr;
-            gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
-            bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
+            rl = (rr > 16383UL) ? 16383U : (uint16_t)rr;
+            gl = (gg > 16383UL) ? 16383U : (uint16_t)gg;
+            bl = (bb > 16383UL) ? 16383U : (uint16_t)bb;
         }
 
         uint8_t sr, sg, sb;
@@ -6065,9 +6065,9 @@ static uint8_t hdr_save_frame_dng(const char *path, const uint16_t bl4[4],
     return 1U;
 }
 
-static inline uint32_t hdr_lin_sub(uint8_t raw8, uint16_t bl12)
+static inline uint32_t hdr_lin_sub(const uint16_t lin[256], uint8_t raw8, uint16_t bl12)
 {
-    uint16_t v = s_inv_gamma_12[raw8];
+    uint16_t v = lin[raw8];
     return (v > bl12) ? (uint32_t)(v - bl12) : 0UL;
 }
 
@@ -6109,6 +6109,7 @@ static uint8_t hdr_read_samples(const char *path, uint8_t *samples)
  * fall back cleanly to exact line ratios.
  */
 static uint32_t hdr_measure_ratio_q8(const uint8_t *shorter, const uint8_t *longer,
+                                     const uint16_t lin_short[256], const uint16_t lin_long[256],
                                      const uint16_t bl4[4],
                                      uint32_t nominal_q8, uint16_t *bins)
 {
@@ -6127,12 +6128,12 @@ static uint32_t hdr_measure_ratio_q8(const uint8_t *shorter, const uint8_t *long
             }
             uint32_t phase  = idx & 3UL;
             uint16_t black  = bl4[phase];
-            uint32_t signal = hdr_lin_sub(low, black);
+            uint32_t signal = hdr_lin_sub(lin_short, low, black);
             if (signal == 0UL)
             {
                 continue;
             }
-            uint32_t ratio = (hdr_lin_sub(high, black) * 256UL + (signal >> 1)) / signal;
+            uint32_t ratio = (hdr_lin_sub(lin_long, high, black) * 256UL + (signal >> 1)) / signal;
             uint32_t bin   = ratio >> 5;
             if (pass == 0U)
             {
@@ -6218,21 +6219,21 @@ static inline uint32_t hdr_block_weight(const uint8_t *block)
     return (uint32_t)(peak - C3M1_HDR_BLEND_LO);
 }
 
-static inline uint32_t hdr_blend(uint32_t signal, uint8_t shorter, uint16_t black,
-                                 uint32_t ratio_q8, uint32_t weight)
+static inline uint32_t hdr_blend(uint32_t signal, const uint16_t lin_short[256], uint8_t shorter,
+                                 uint16_t black, uint32_t ratio_q8, uint32_t weight)
 {
     if (weight == 0UL)
     {
         return signal;
     }
-    uint32_t scaled = (hdr_lin_sub(shorter, black) * ratio_q8 + 128UL) >> 8;
+    uint32_t scaled = (hdr_lin_sub(lin_short, shorter, black) * ratio_q8 + 128UL) >> 8;
     return ((C3M1_HDR_BLEND_SPAN - weight) * signal + weight * scaled + (C3M1_HDR_BLEND_SPAN >> 1)) /
            C3M1_HDR_BLEND_SPAN;
 }
 
 /* Merge one 2x2 GRBG block across 2..4 frames with synchronized channel weights */
-static inline void hdr_merge_block(const uint8_t *const frames[4], uint8_t nf,
-                                   const uint32_t ratio_q8[4],
+static inline void hdr_merge_block(const uint8_t *const frames[4], const uint16_t *const lin_f[4],
+                                   uint8_t nf, const uint32_t ratio_q8[4],
                                    const uint16_t bl4[4],
                                    uint16_t white_level, uint16_t result[4])
 {
@@ -6246,10 +6247,10 @@ static inline void hdr_merge_block(const uint8_t *const frames[4], uint8_t nf,
     {
         uint32_t offset = (uint32_t)(phase >> 1) * C3M1_DNG_RAW_W + (uint32_t)(phase & 1U);
         uint16_t black  = bl4[phase];
-        uint32_t signal = hdr_lin_sub(frames[nf - 1U][offset], black);
+        uint32_t signal = hdr_lin_sub(lin_f[nf - 1U], frames[nf - 1U][offset], black);
         for (int8_t f = (int8_t)(nf - 2U); f >= 0; f--)
         {
-            signal = hdr_blend(signal, frames[f][offset], black, ratio_q8[f], w[f + 1]);
+            signal = hdr_blend(signal, lin_f[f], frames[f][offset], black, ratio_q8[f], w[f + 1]);
         }
         signal = (signal + 2UL) >> 2;
         result[phase] = (signal > (uint32_t)white_level) ? white_level : (uint16_t)signal;
@@ -6465,18 +6466,33 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
 
     uint32_t scratch_sz = 0UL;
     uint8_t *scratch = c3m1_jpeg_get_scratch_buf(&scratch_sz);
-    const uint32_t tf_bytes = (uint32_t)(3U * sizeof(FIL));
+    const uint32_t tf_bytes      = (uint32_t)(3U * sizeof(FIL));
+    const uint32_t lin_hdr_bytes = (uint32_t)(4U * 256U * sizeof(uint16_t)); /* 2,048 B per-frame unstep LUTs */
+    const uint32_t tail_bytes    = ((tf_bytes + 7UL) & ~7UL) + lin_hdr_bytes;
     uint32_t work_scratch_sz = 0UL;
     FIL *tf = NULL;
-    if (scratch == NULL || scratch_sz < (12U * C3M1_DNG_RAW_W + tf_bytes + 8UL))
+    const uint16_t *lin_f[4] = { s_inv_gamma_12, s_inv_gamma_12, s_inv_gamma_12, s_inv_gamma_12 };
+    uint16_t hdr_iso = camera_get_capture_iso();
+    if (scratch == NULL || scratch_sz < (12U * C3M1_DNG_RAW_W + tail_bytes + 8UL))
     {
         err = 4U;
     }
     else
     {
-        /* Place 3x FIL (1,776 B) at the 8-byte-aligned tail of scratch to save stack with 0 B .bss */
-        work_scratch_sz = (scratch_sz - tf_bytes) & ~7UL;
-        tf = (FIL *)(void *)(scratch + work_scratch_sz);
+        /* Place per-frame unstep LUTs (2,048 B) + 3x FIL (1,776 B) at 8-byte-aligned tail of scratch (0 B .bss) */
+        work_scratch_sz = (scratch_sz - tail_bytes) & ~7UL;
+        uint16_t (*lin_hdr)[256] = (uint16_t (*)[256])(void *)(scratch + work_scratch_sz);
+        tf = (FIL *)(void *)(scratch + work_scratch_sz + lin_hdr_bytes);
+        for (uint8_t f = 0U; f < nf; f++)
+        {
+            if (e_act[f] < C3M1_OV7725_UNSTEP_MAX_AEC)
+            {
+                uint32_t f_num = 1UL, f_den = 100UL;
+                camera_lines_to_exp_rational(e_act[f], &f_num, &f_den);
+                c3m1_ov7725_build_lin_dng(lin_hdr[f], s_inv_gamma_12, bl4, f_num, f_den, hdr_iso);
+                lin_f[f] = lin_hdr[f];
+            }
+        }
     }
 
     if (err == 0U && lock != NULL && lock->valid)
@@ -6496,7 +6512,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
             adj_nom_q8[f] = (uint32_t)(((uint64_t)e_act[f + 1U] * 256ULL + (e_act[f] >> 1)) / e_act[f]);
         }
 
-        if (scratch_sz >= (2U * C3M1_HDR_SAMPLE_BYTES + 256U * sizeof(uint16_t)))
+        if (work_scratch_sz >= (2U * C3M1_HDR_SAMPLE_BYTES + 256U * sizeof(uint16_t)))
         {
             uint8_t  *samp_a = scratch;
             uint8_t  *samp_b = scratch + C3M1_HDR_SAMPLE_BYTES;
@@ -6517,7 +6533,8 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                     {
                         break;
                     }
-                    uint32_t est = hdr_measure_ratio_q8(prev_s, curr_s, bl4, adj_nom_q8[f], bins);
+                    uint32_t est = hdr_measure_ratio_q8(prev_s, curr_s, lin_f[f], lin_f[f + 1U],
+                                                        bl4, adj_nom_q8[f], bins);
                     if (est != 0UL)
                     {
                         adj_scale[f] = est;
@@ -6618,7 +6635,6 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
     /* 1. Write 2,048-byte 16-bit Linear HDR DNG 1.4 header (with base exposure EXIF + OpcodeList3 + Look) */
     c3m1_dng_look_t hdr_look_storage;
     const c3m1_dng_look_t *hdr_look = dng_fill_active_look(&hdr_look_storage);
-    uint16_t hdr_iso = 100U;
     if (err == 0U)
     {
         UINT written = 0U;
@@ -6710,7 +6726,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                     const uint8_t *fptrs[4];
                     for (uint8_t f = 0U; f < nf; f++) fptrs[f] = fb[f] + x;
                     uint16_t block[4];
-                    hdr_merge_block(fptrs, nf, ratio_q8, bl4, wl, block);
+                    hdr_merge_block(fptrs, lin_f, nf, ratio_q8, bl4, wl, block);
                     uint32_t r16 = block[1];
                     uint32_t g16 = ((uint32_t)block[0] + (uint32_t)block[3] + 1UL) >> 1;
                     uint32_t b16 = block[2];
@@ -6719,7 +6735,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                         /* Free horizontal AA: average right-half 2x2 block (already in SRAM, 0 extra I/O) */
                         for (uint8_t f = 0U; f < nf; f++) fptrs[f] = fb[f] + x + 2U;
                         uint16_t block2[4];
-                        hdr_merge_block(fptrs, nf, ratio_q8, bl4, wl, block2);
+                        hdr_merge_block(fptrs, lin_f, nf, ratio_q8, bl4, wl, block2);
                         r16 = (r16 + (uint32_t)block2[1] + 1UL) >> 1;
                         g16 = (g16 + (((uint32_t)block2[0] + (uint32_t)block2[3] + 1UL) >> 1) + 1UL) >> 1;
                         b16 = (b16 + (uint32_t)block2[2] + 1UL) >> 1;
@@ -6853,7 +6869,7 @@ static uint8_t __attribute__((optimize("O2"))) hdr_capture_and_merge_one(
                         const uint8_t *fptrs[4];
                         for (uint8_t f = 0U; f < nf; f++) fptrs[f] = rb[f] + p_off + col;
                         uint16_t block[4];
-                        hdr_merge_block(fptrs, nf, ratio_q8, bl4, wl, block);
+                        hdr_merge_block(fptrs, lin_f, nf, ratio_q8, bl4, wl, block);
                         for (uint8_t phase = 0U; phase < 4U; phase++)
                         {
                             uint16_t dst = (uint16_t)(2U * (col + (phase & 1U)) +

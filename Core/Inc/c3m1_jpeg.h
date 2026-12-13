@@ -242,14 +242,15 @@ uint8_t c3m1_color_bw_cam12_to_y8_w(uint16_t r12, uint16_t g12, uint16_t b12,
 uint16_t c3m1_wb_gains_to_kelvin(uint16_t wb_r_q8, uint16_t wb_b_q8);
 
 /*
- * OV7725 fast-shutter (< 1/65 s, AEC < 116 lines @7,653 lines/s) incomplete-reset
+ * OV7725 fast-shutter (AEC < 350 lines in 500-line DM_LN=0 frame) incomplete-reset
  * residual-charge compensation (Experiment 8):
  *   Forward silicon law: y_meas = y_true + (76 * gain_q4 / 16) * sig((Q_idle - Q_mid) / 300)
  *   where Q_idle = y_true * (500 - AEC) * 16 / (AEC * gain_q4).
- *   Exact 32-bit integer monotone inverse; bit-exact identity for AEC >= 116
- *   (completely bypassing indoor 60 Hz 1/60 s = 128, 50 Hz 1/50 s = 153, and 1/25 s = 306).
+ *   Because (500 - AEC) / AEC is a dimensionless line ratio independent of line clock,
+ *   the smooth zero-crossover stays at AEC = 350 (Q_idle <= 1742 < Q_mid_B - 1600 = 2000),
+ *   guaranteeing a continuous zero-step transition into slow/long exposures.
  */
-#define C3M1_OV7725_UNSTEP_MAX_AEC  116U
+#define C3M1_OV7725_UNSTEP_MAX_AEC  350U
 #define C3M1_OV7725_QMID_R          4200U
 #define C3M1_OV7725_QMID_G          4400U
 #define C3M1_OV7725_QMID_B          3600U

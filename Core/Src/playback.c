@@ -3462,9 +3462,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     uint32_t bc12 = sub_bl12(b12, bl_b);
                     if (gq8 > 257UL)
                     {
-                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
-                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
-                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;
+                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 16383UL) rc12 = 16383UL;
+                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 16383UL) gc12 = 16383UL;
+                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 16383UL) bc12 = 16383UL;
                     }
                     if (bw_tone != NULL)
                     {
@@ -3596,9 +3596,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
                     uint32_t bc12 = sub_bl12(b12, bl_b);
                     if (gq8 > 257UL)
                     {
-                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
-                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
-                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;
+                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 16383UL) rc12 = 16383UL;
+                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 16383UL) gc12 = 16383UL;
+                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 16383UL) bc12 = 16383UL;
                     }
                     if (bw_tone != NULL)
                     {
@@ -3892,9 +3892,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     if (vig_scale != 0UL)
                     {
                         uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
-                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
-                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
-                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;
+                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 16383UL) rc12 = 16383UL;
+                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 16383UL) gc12 = 16383UL;
+                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 16383UL) bc12 = 16383UL;
                     }
                     uint8_t r8, g8, b8;
                     if (bw_tone != NULL)
@@ -3974,9 +3974,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                     if (vig_scale != 0UL)
                     {
                         uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
-                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
-                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
-                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;
+                        rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 16383UL) rc12 = 16383UL;
+                        gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 16383UL) gc12 = 16383UL;
+                        bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 16383UL) bc12 = 16383UL;
                     }
                     uint8_t r8, g8, b8;
                     if (bw_tone != NULL)
@@ -4190,9 +4190,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
                 if (vig_scale != 0UL)
                 {
                     uint32_t gq8 = c3m1_lens_vig_gain_q8_ex(x, (uint16_t)sy, vig_cx, vig_cy, vig_scale);
-                    rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 4095UL) rc12 = 4095UL;
-                    gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 4095UL) gc12 = 4095UL;
-                    bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 4095UL) bc12 = 4095UL;
+                    rc12 = (rc12 * gq8 + 128UL) >> 8; if (rc12 > 16383UL) rc12 = 16383UL;
+                    gc12 = (gc12 * gq8 + 128UL) >> 8; if (gc12 > 16383UL) gc12 = 16383UL;
+                    bc12 = (bc12 * gq8 + 128UL) >> 8; if (bc12 > 16383UL) bc12 = 16383UL;
                 }
                 uint8_t r8, g8, b8;
                 if (bw_tone != NULL)
