@@ -117,6 +117,7 @@ uint16_t ov7725_get_iso_gain_q4(uint8_t iso_idx, uint16_t auto_gain_q4);
 uint8_t  ov7725_get_active_gain_x(void);
 uint16_t ov7725_get_active_aec_fast(void);
 uint16_t ov7725_get_active_gain_q4(void);
+void     ov7725_set_blc_target(uint8_t tgt_reg);
 void     ov7725_set_sleep(uint8_t enable);
 
 #endif

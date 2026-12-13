@@ -24,6 +24,8 @@ _Static_assert(offsetof(c3m1_cfg_t, lens_focal_mm) == 36U, "c3m1_cfg_t.lens_foca
 _Static_assert(offsetof(c3m1_cfg_t, mode_ev_comp) == 52U, "c3m1_cfg_t.mode_ev_comp ABI offset changed");
 _Static_assert(offsetof(c3m1_cfg_t, lut_file) == 60U, "c3m1_cfg_t.lut_file ABI offset changed");
 _Static_assert(offsetof(c3m1_cfg_t, crc32) == 76U, "c3m1_cfg_t.crc32 ABI offset changed");
+_Static_assert(sizeof(c3m1_darkcal_t) == 44U, "c3m1_darkcal_t must remain 44 bytes");
+_Static_assert(offsetof(c3m1_darkcal_t, crc32) == 40U, "c3m1_darkcal_t.crc32 offset changed");
 
 static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
     /* 0: CUSTOM (default: keeps current FOCAL/APERTURE/DIST/VIG unchanged, omits EXIF LensModel) */
@@ -55,7 +57,9 @@ static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
     },
 };
 
-c3m1_cfg_t g_cfg;
+c3m1_cfg_t     g_cfg;
+c3m1_darkcal_t g_darkcal;
+uint8_t        g_darkcal_valid = 0U;
 
 static uint32_t crc32_ieee(const uint8_t *data, size_t len)
 {
@@ -853,4 +857,199 @@ uint32_t c3m1_cfg_auto_sleep_ms(const c3m1_cfg_t *cfg)
     };
     uint8_t idx = (cfg->auto_sleep < C3M1_AUTO_SLEEP_COUNT) ? cfg->auto_sleep : C3M1_AUTO_SLEEP_DEFAULT;
     return tbl[idx];
+}
+
+/* ==================== Per-Body Dark Calibration (0:CAYE_CFG/BL<6HEX>.BIN, strict 8.3) ==================== */
+
+static void darkcal_format_path(char *out, uint8_t out_sz, const char *ext)
+{
+    uint32_t uid_buf[3];
+    const volatile uint32_t *uid = (const volatile uint32_t *)UID_BASE;
+    uid_buf[0] = uid[0];
+    uid_buf[1] = uid[1];
+    uid_buf[2] = uid[2];
+    uint32_t h24 = crc32_ieee((const uint8_t *)uid_buf, sizeof(uid_buf)) & 0xFFFFFFUL;
+    snprintf(out, out_sz, "%s/BL%06lX.%s", C3M1_CFG_DIR, (unsigned long)h24, ext);
+}
+
+void c3m1_darkcal_get_path(char *out, uint8_t out_sz)
+{
+    if (out == NULL || out_sz == 0U) return;
+    darkcal_format_path(out, out_sz, "BIN");
+}
+
+static uint8_t darkcal_validate(const c3m1_darkcal_t *dc)
+{
+    if (dc->magic != C3M1_DARKCAL_MAGIC || dc->version != C3M1_DARKCAL_VERSION)
+    {
+        return 0U;
+    }
+    if (dc->tgt_reg < C3M1_DARKCAL_TGT_DEF || dc->tgt_reg > 0xBFU)
+    {
+        return 0U;
+    }
+    for (uint8_t k = 0U; k < C3M1_DARKCAL_ANCHORS; k++)
+    {
+        for (uint8_t c = 0U; c < 4U; c++)
+        {
+            if (dc->bl[k][c] > C3M1_DARKCAL_MAX_BL)
+            {
+                return 0U;
+            }
+        }
+    }
+    uint32_t calc = crc32_ieee((const uint8_t *)dc, offsetof(c3m1_darkcal_t, crc32));
+    return (calc == dc->crc32) ? 1U : 0U;
+}
+
+static uint8_t darkcal_read_file(FIL *fp, const char *path, c3m1_darkcal_t *out)
+{
+    if (f_open(fp, path, FA_READ) != FR_OK)
+    {
+        return 0U;
+    }
+    FSIZE_t fsz = f_size(fp);
+    UINT    br  = 0U;
+    FRESULT fr  = (fsz == (FSIZE_t)sizeof(*out)) ? f_read(fp, out, sizeof(*out), &br) : FR_INVALID_OBJECT;
+    f_close(fp);
+    return (fr == FR_OK && br == sizeof(*out) && darkcal_validate(out)) ? 1U : 0U;
+}
+
+uint8_t c3m1_darkcal_load(c3m1_darkcal_t *dc, uint8_t allow_heal)
+{
+    if (dc == NULL) return 0U;
+    FIL *fp = cfg_acquire_fil();
+    if (fp == NULL) return 0U;
+
+    char path_bin[32];
+    char path_tmp[32];
+    darkcal_format_path(path_bin, (uint8_t)sizeof(path_bin), "BIN");
+    darkcal_format_path(path_tmp, (uint8_t)sizeof(path_tmp), "TMP");
+
+    c3m1_darkcal_t tmp;
+    uint8_t recovered = 0U;
+    if (!darkcal_read_file(fp, path_bin, &tmp))
+    {
+        if (!darkcal_read_file(fp, path_tmp, &tmp))
+        {
+            return 0U;
+        }
+        recovered = 1U;
+    }
+
+    *dc = tmp;
+    if (recovered && allow_heal)
+    {
+        (void)f_unlink(path_bin);
+        (void)f_rename(path_tmp, path_bin);
+    }
+    C3M1_LOG("DARKCAL: loaded %s (tgt=0x%02X bl100=%u bl3200=%u)\r\n",
+             path_bin, (unsigned int)tmp.tgt_reg, (unsigned int)tmp.bl[0][0], (unsigned int)tmp.bl[3][0]);
+    return 1U;
+}
+
+uint8_t c3m1_darkcal_save(const c3m1_darkcal_t *dc)
+{
+    if (dc == NULL) return 0U;
+    FRESULT dres = f_mkdir(C3M1_CFG_DIR);
+    if (dres != FR_OK && dres != FR_EXIST)
+    {
+        return 0U;
+    }
+
+    c3m1_darkcal_t out = *dc;
+    out.magic    = C3M1_DARKCAL_MAGIC;
+    out.version  = C3M1_DARKCAL_VERSION;
+    out.reserved = 0U;
+    out.crc32    = crc32_ieee((const uint8_t *)&out, offsetof(c3m1_darkcal_t, crc32));
+    if (!darkcal_validate(&out))
+    {
+        return 0U;
+    }
+
+    FIL *fp = cfg_acquire_fil();
+    if (fp == NULL) return 0U;
+
+    char path_bin[32];
+    char path_tmp[32];
+    darkcal_format_path(path_bin, (uint8_t)sizeof(path_bin), "BIN");
+    darkcal_format_path(path_tmp, (uint8_t)sizeof(path_tmp), "TMP");
+
+    UINT bw = 0U;
+    FRESULT fres = f_open(fp, path_tmp, FA_CREATE_ALWAYS | FA_WRITE);
+    if (fres != FR_OK)
+    {
+        return 0U;
+    }
+    fres = f_write(fp, &out, sizeof(out), &bw);
+    FRESULT cres = f_close(fp);
+    if (fres != FR_OK || bw != sizeof(out) || cres != FR_OK)
+    {
+        (void)f_unlink(path_tmp);
+        return 0U;
+    }
+
+    (void)f_unlink(path_bin);
+    if (f_rename(path_tmp, path_bin) != FR_OK)
+    {
+        (void)f_unlink(path_tmp);
+        return 0U;
+    }
+
+    C3M1_LOG("DARKCAL: saved %s (tgt=0x%02X crc=0x%08lX)\r\n",
+             path_bin, (unsigned int)out.tgt_reg, (unsigned long)out.crc32);
+    return 1U;
+}
+
+uint8_t c3m1_darkcal_delete(void)
+{
+    char path_bin[32];
+    char path_tmp[32];
+    darkcal_format_path(path_bin, (uint8_t)sizeof(path_bin), "BIN");
+    darkcal_format_path(path_tmp, (uint8_t)sizeof(path_tmp), "TMP");
+
+    FRESULT r1 = f_unlink(path_bin);
+    (void)f_unlink(path_tmp);
+    return (r1 == FR_OK || r1 == FR_NO_FILE || r1 == FR_NO_PATH) ? 1U : 0U;
+}
+
+void c3m1_darkcal_eval_bl(uint8_t gain_x, uint16_t bl4[4])
+{
+    if (gain_x < 1U)  gain_x = 1U;
+    if (gain_x > 31U) gain_x = 31U;
+
+    if (g_darkcal_valid != 0U)
+    {
+        /* Piecewise linear interpolation across 4 measured gain anchors: [1x, 4x, 16x, 31x] */
+        static const uint8_t k_gx[C3M1_DARKCAL_ANCHORS] = { 1U, 4U, 16U, 31U };
+        uint8_t seg = 0U;
+        if (gain_x >= k_gx[2])      seg = 2U;
+        else if (gain_x >= k_gx[1]) seg = 1U;
+
+        uint32_t x0   = k_gx[seg];
+        uint32_t x1   = k_gx[seg + 1U];
+        uint32_t span = x1 - x0;
+        uint32_t dx   = (uint32_t)gain_x - x0;
+        for (uint8_t c = 0U; c < 4U; c++)
+        {
+            int32_t y0 = (int32_t)g_darkcal.bl[seg][c];
+            int32_t y1 = (int32_t)g_darkcal.bl[seg + 1U][c];
+            int32_t dv = y1 - y0;
+            int32_t num = dv * (int32_t)dx;
+            int32_t interp = y0 + ((num >= 0) ? ((num + (int32_t)(span >> 1)) / (int32_t)span)
+                                              : ((num - (int32_t)(span >> 1)) / (int32_t)span));
+            if (interp < 0) interp = 0;
+            if (interp > (int32_t)C3M1_DARKCAL_MAX_BL) interp = (int32_t)C3M1_DARKCAL_MAX_BL;
+            bl4[c] = (uint16_t)interp;
+        }
+        return;
+    }
+
+    /* Universal uncalibrated OV7725 12 MHz fallback (TGT_* = 0x80 reset default, COM13 = 0xE6):
+     * Neutral across all 4 GRBG channels (zero per-chip asymmetry): 16 ADU (1 ABLC step) @ 1x -> 0 @ >=16x. */
+    uint16_t bl = (gain_x < 16U) ? (uint16_t)(((uint32_t)(16U - gain_x) * 16UL + 7UL) / 15UL) : 0U;
+    bl4[0] = bl;
+    bl4[1] = bl;
+    bl4[2] = bl;
+    bl4[3] = bl;
 }

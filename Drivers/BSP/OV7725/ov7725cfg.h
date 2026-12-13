@@ -200,7 +200,7 @@ const uint8_t ov7725_init_reg_tbRAW[][2] =
     {AECH,      0x00},
     {AEC,       0x4D}, /* Initial ~1/100s (77 lines @7,653 lines/s) */
     {GAIN,      0x00}, /* 1x analog gain (ISO 100) */
-    {COM13,     0xE6}, /* Hardware ABLC ON + gain trigger (Bit[7:5]=111, Bit[2]=1, Bit[1]=1 default) */
+    {COM13,     0xE6}, /* Hardware ABLC ON + gain trigger (Bit[7:5]=111, Bit[2]=1, Bit[1]=1 default; TGT_* default 0x80) */
     {AWB_Ctrl0, 0x30}, /* Disable AWB gain & calc (Bit[7:6]=00), preserve Bit[5:4]=11 default */
     {COM8,      0x00}, /* Disable all on-chip auto loops (AEC/AGC/AWB/banding/fast-AE) */
     {COM9,      0x4A}, /* Reset default (32x ceiling, Bit[3]=1 reserved, Bit[1]=1 drop corrupt HREF) */

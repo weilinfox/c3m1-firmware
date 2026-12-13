@@ -217,4 +217,38 @@ void              c3m1_cfg_apply_lens_profile(c3m1_cfg_t *cfg, uint8_t idx);
 void              c3m1_cfg_switch_exp_mode(c3m1_cfg_t *cfg, uint8_t new_mode);
 uint32_t          c3m1_cfg_auto_sleep_ms(const c3m1_cfg_t *cfg);
 
+/* Independent per-body dark-frame black-level calibration file on SD card:
+ *   0:CAYE_CFG/BL<6-hex-UID-hash>.BIN (strict 8.3 short filename, 24-bit CRC32 of 96-bit STM32 UID)
+ * Completely decoupled from c3m1.cfg (zero menu schema change), and keyed by each body's
+ * 96-bit STM32 UID hash so one SD card can store separate calibrations for multiple cameras
+ * without overwriting or cross-applying:
+ *   - Body's file present & CRC-valid -> OV7725 TGT_* = tgt_reg (0x90) + 4-anchor GRBG black levels
+ *   - Body's file absent / cleared    -> OV7725 TGT_* = 0x80 (reset default) + universal 12 MHz neutral fallback
+ */
+#define C3M1_DARKCAL_MAGIC      0x43443343UL /* "C3DC" little-endian */
+#define C3M1_DARKCAL_VERSION    1U
+#define C3M1_DARKCAL_TGT_DEF    0x80U        /* OV7725 reset default (ABLC target = 0) */
+#define C3M1_DARKCAL_TGT_CAL    0x90U        /* Calibrated digital pedestal (+16*16 = +256 ADU) */
+#define C3M1_DARKCAL_ANCHORS    4U           /* Gain anchors: 1x, 4x, 16x, 31x (ISO 100/400/1600/3200) */
+#define C3M1_DARKCAL_MAX_BL     1024U        /* Sanity ceiling for 12-bit black level */
+
+typedef struct
+{
+    uint32_t magic;
+    uint16_t version;
+    uint8_t  tgt_reg;                       /* TGT_B/R/Gb/Gr written to OV7725 (0x80..0xBF) */
+    uint8_t  reserved;                      /* 0 */
+    uint16_t bl[C3M1_DARKCAL_ANCHORS][4];   /* {G0, R, B, G1} 12-bit black levels at [1x, 4x, 16x, 31x] */
+    uint32_t crc32;                         /* IEEE 802.3 CRC-32 of preceding 40 bytes */
+} c3m1_darkcal_t;
+
+extern c3m1_darkcal_t g_darkcal;
+extern uint8_t        g_darkcal_valid;
+
+void    c3m1_darkcal_get_path(char *out, uint8_t out_sz);
+uint8_t c3m1_darkcal_load(c3m1_darkcal_t *dc, uint8_t allow_heal);
+uint8_t c3m1_darkcal_save(const c3m1_darkcal_t *dc);
+uint8_t c3m1_darkcal_delete(void);
+void    c3m1_darkcal_eval_bl(uint8_t gain_x, uint16_t bl4[4]);
+
 #endif /* C3M1_CFG_H_ */

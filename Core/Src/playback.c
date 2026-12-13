@@ -1738,6 +1738,18 @@ static inline __attribute__((always_inline)) void pb_norm_wb_q8(
     }
 }
 
+static inline __attribute__((always_inline)) void pb_scale_wb_for_bl(
+    uint16_t *wbr_n, uint16_t *wbg_n, uint16_t *wbb_n,
+    uint16_t bl_r, uint16_t bl_g, uint16_t bl_b)
+{
+    uint32_t span_r = (bl_r < 3584U) ? (4064UL - (uint32_t)bl_r) : 480UL;
+    uint32_t span_g = (bl_g < 3584U) ? (4064UL - (uint32_t)bl_g) : 480UL;
+    uint32_t span_b = (bl_b < 3584U) ? (4064UL - (uint32_t)bl_b) : 480UL;
+    *wbr_n = (uint16_t)(((uint32_t)*wbr_n * 4064UL + (span_r >> 1)) / span_r);
+    *wbg_n = (uint16_t)(((uint32_t)*wbg_n * 4064UL + (span_g >> 1)) / span_g);
+    *wbb_n = (uint16_t)(((uint32_t)*wbb_n * 4064UL + (span_b >> 1)) / span_b);
+}
+
 static inline __attribute__((always_inline)) void pb_color_cam12_to_srgb8_norm(
     uint16_t r12, uint16_t g12, uint16_t b12,
     uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
@@ -2796,6 +2808,10 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_1x_raw(FIL *fp, const 
     const uint8_t        color_str = lk.color_str;
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
+    if (!is_hdr16)
+    {
+        pb_scale_wb_for_bl(&wbr_n, &wbg_n, &wbb_n, bl_r, bl_g, bl_b);
+    }
     c3m1_ccm_q8_t ccm;
     c3m1_ccm_from_wb_iso(info->wb_r_q8, info->wb_b_q8, info->has_iso ? info->iso : 100U, &ccm);
 
@@ -2984,6 +3000,10 @@ static uint8_t __attribute__((optimize("O2"))) dng_render_info_raw(FIL *fp, cons
     const uint8_t        color_str = lk.color_str;
     uint16_t wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(info->wb_r_q8, info->wb_b_q8, &wbr_n, &wbg_n, &wbb_n);
+    if (!is_hdr16)
+    {
+        pb_scale_wb_for_bl(&wbr_n, &wbg_n, &wbb_n, bl_r, bl_g, bl_b);
+    }
     c3m1_ccm_q8_t ccm;
     c3m1_ccm_from_wb_iso(info->wb_r_q8, info->wb_b_q8, info->has_iso ? info->iso : 100U, &ccm);
 
@@ -3274,6 +3294,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     const uint16_t wb_b      = info->wb_b_q8;
     uint16_t       wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(wb_r, wb_b, &wbr_n, &wbg_n, &wbb_n);
+    if (!is_hdr16)
+    {
+        pb_scale_wb_for_bl(&wbr_n, &wbg_n, &wbb_n, bl_r, bl_g_avg, bl_b);
+    }
     c3m1_ccm_q8_t  ccm;
     c3m1_ccm_from_wb_iso(wb_r, wb_b, info->has_iso ? info->iso : 100U, &ccm);
     const uint32_t vig_scale = info->vig_scale_q16;
@@ -3786,6 +3810,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_unw
     const uint16_t wb_b    = info->wb_b_q8;
     uint16_t       wbr_n, wbg_n, wbb_n;
     pb_norm_wb_q8(wb_r, wb_b, &wbr_n, &wbg_n, &wbb_n);
+    if (!is_hdr16)
+    {
+        pb_scale_wb_for_bl(&wbr_n, &wbg_n, &wbb_n, bl_r, bl_g_avg, bl_b);
+    }
     c3m1_ccm_q8_t  ccm;
     c3m1_ccm_from_wb_iso(wb_r, wb_b, info->has_iso ? info->iso : 100U, &ccm);
 

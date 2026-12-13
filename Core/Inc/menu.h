@@ -53,6 +53,7 @@ typedef struct c3m1_menu_ctx
     void      (*run_swd_link_fn)(struct c3m1_menu_ctx *ctx, uint8_t had_sd, uint32_t *last_act_tick);
     void      (*run_fw_update_fn)(struct c3m1_menu_ctx *ctx, uint8_t had_sd, uint32_t *last_act_tick);
     void      (*run_trng_qr_fn)(struct c3m1_menu_ctx *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+    void      (*run_dark_cal_fn)(struct c3m1_menu_ctx *ctx, uint8_t had_sd, uint32_t *last_act_tick);
     uint8_t     sd_ready;                       /* Input/Output: 1 if FatFs mounted OK, 0 if no/unformatted SD */
     uint8_t     sd_removed_in_menu;             /* Output: 1 if an inserted card was hot-removed while menu open */
     uint8_t     woke_from_sleep;                /* Output: 1 if modal exited due to low-bat or auto-sleep wake */

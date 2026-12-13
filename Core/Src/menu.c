@@ -59,6 +59,7 @@ enum
     MITEM_HIGH_ISO_NR,
     MITEM_ANTI_ALIAS,
     MITEM_FLICKER,
+    MITEM_DARK_CAL,
     MITEM_PEAK_COLOR,
     MITEM_HISTOGRAM,
     MITEM_GRID,
@@ -116,6 +117,7 @@ static const uint8_t s_item_str_ids[MITEM_COUNT] = {
     STR_ITEM_HIGH_ISO_NR,
     STR_ITEM_ANTI_ALIAS,
     STR_ITEM_FLICKER,
+    STR_ITEM_DARK_CAL,
     STR_ITEM_PEAK_COLOR,
     STR_ITEM_HISTOGRAM,
     STR_ITEM_GRID,
@@ -230,6 +232,7 @@ static const uint8_t s_page_camera_items[] = {
     MITEM_AUTO_SLEEP,
     MITEM_BOOT_CLOCK,
     MITEM_FLICKER,
+    MITEM_DARK_CAL,
     MITEM_CNT_FORMAT,
     MITEM_SWD_LINK,
 #if defined(C3M1_APP_BUILD)
@@ -518,6 +521,9 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, const menu_lut_ca
 #endif
         case MITEM_SWD_LINK:
             return ">";
+        case MITEM_DARK_CAL:
+            snprintf(out_buf, out_sz, "%s >", c3m1_tr(lang, (c3m1_str_id_t)s_on_off_ids[g_darkcal_valid & 1U]));
+            return out_buf;
         case MITEM_SUB_HDR:
         {
             static const uint8_t s_hdr_bits[C3M1_HDR_MODE_COUNT] = { 0U, 12U, 14U, 16U };
@@ -946,7 +952,17 @@ static uint8_t menu_do_format_sd(c3m1_menu_ctx_t *ctx, menu_lut_cache_t *luts,
             c3m1_lut_unload();
         }
         if (luts != NULL) luts->count = 0U;
-        if (c3m1_cfg_save(ctx->cfg))
+        uint8_t dc_ok = 1U;
+        if (g_darkcal_valid != 0U)
+        {
+            dc_ok = c3m1_darkcal_save(&g_darkcal);
+            if (!dc_ok)
+            {
+                g_darkcal_valid = 0U;
+            }
+        }
+        uint8_t cfg_ok = c3m1_cfg_save(ctx->cfg);
+        if (dc_ok && cfg_ok)
         {
             menu_draw_modal_msg(c3m1_tr(lang, STR_DLG_FMT_OK_TITLE),
                                 c3m1_tr(lang, STR_DLG_FMT_OK_SUB), GREEN, lang);
@@ -2044,7 +2060,7 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                     {
                         ctx->run_swd_link_fn(ctx, had_sd, &last_act_tick);
                         if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
-                        /* Refresh active SD LUT in SRAM in case PC LINK (SWD or Optical RX) overwrote it */
+                        /* Refresh active SD LUT in case PC LINK (SWD or Optical RX) overwrote it */
                         if (ctx->sd_ready && ctx->cfg->color_mode == C3M1_COLOR_COLOR && ctx->cfg->lut_file[0] != '\0')
                         {
                             if (!c3m1_lut_load_file(ctx->cfg->lut_file))
@@ -2052,6 +2068,17 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
                                 c3m1_lut_unload();
                             }
                         }
+                        last_dial = key_read_shutter_dial();
+                        menu_draw_page(ctx, &lut_cache, cur_page, sel, scroll_top);
+                        menu_draw_idle_footer(ctx);
+                    }
+                    break;
+
+                case MITEM_DARK_CAL:
+                    if (ctx->run_dark_cal_fn != NULL)
+                    {
+                        ctx->run_dark_cal_fn(ctx, had_sd, &last_act_tick);
+                        if (ctx->sd_removed_in_menu || ctx->woke_from_sleep) goto menu_exit;
                         last_dial = key_read_shutter_dial();
                         menu_draw_page(ctx, &lut_cache, cur_page, sel, scroll_top);
                         menu_draw_idle_footer(ctx);

@@ -561,6 +561,15 @@ uint16_t ov7725_get_active_gain_q4(void)
     return s_raw_cache_valid ? ov7725_gain_reg_to_q4(s_raw_last_gain) : 16U;
 }
 
+void ov7725_set_blc_target(uint8_t tgt_reg)
+{
+    /* OV7725 Datasheet: TGT_B/R/Gb/Gr = 0x80 + target (1 LSB = 16 ADU @ 12-bit, 0x80 = reset default) */
+    ov7725_write_reg(TGT_B,  tgt_reg);
+    ov7725_write_reg(TGT_R,  tgt_reg);
+    ov7725_write_reg(TGT_Gb, tgt_reg);
+    ov7725_write_reg(TGT_Gr, tgt_reg);
+}
+
 void ov7725_set_sleep(uint8_t enable)
 {
     /* COM2[4]: Soft Sleep Mode (IDDS-SCCB ~1mA; COM3=0xD0 tri-states PCLK/data, COM4=0x01 stops 4x PLL) */

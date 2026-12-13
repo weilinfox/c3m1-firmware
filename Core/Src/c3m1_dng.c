@@ -51,17 +51,22 @@ static void wr_u64_be(uint8_t *buf, uint32_t off, uint64_t v)
     wr32_be(buf, off + 4U, (uint32_t)(v & 0xFFFFFFFFUL));
 }
 
+static void wr_u64_le(uint8_t *buf, uint32_t off, uint64_t v)
+{
+    wr32(buf, off + 0U, (uint32_t)(v & 0xFFFFFFFFUL));
+    wr32(buf, off + 4U, (uint32_t)(v >> 32));
+}
+
 /*
- * Pure-integer exact rational (num / den) -> IEEE-754 binary64 (round-to-nearest-even), big-endian.
- * Eliminates soft-float __aeabi_d* library calls (~2 KB Flash) while keeping bit-exact DNG OpcodeList3 doubles.
+ * Pure-integer exact rational (num / den) -> IEEE-754 binary64 bits (round-to-nearest-even).
+ * Eliminates soft-float __aeabi_d* library calls (~2 KB Flash) while keeping bit-exact DNG doubles.
  * Preconditions: |num| < 2^31, 0 < den < 2^31.
  */
-static void wr_f64_rat_be(uint8_t *buf, uint32_t off, int32_t num, uint32_t den)
+static uint64_t f64_rat_bits(int32_t num, uint32_t den)
 {
     if (num == 0 || den == 0UL)
     {
-        wr_u64_be(buf, off, 0ULL);
-        return;
+        return 0ULL;
     }
 
     uint64_t sign = (num < 0) ? 1ULL : 0ULL;
@@ -105,8 +110,17 @@ static void wr_f64_rat_be(uint8_t *buf, uint32_t off, int32_t num, uint32_t den)
         }
     }
 
-    uint64_t bits = (sign << 63) | ((uint64_t)(uint32_t)(exp + 1023) << 52) | frac;
-    wr_u64_be(buf, off, bits);
+    return (sign << 63) | ((uint64_t)(uint32_t)(exp + 1023) << 52) | frac;
+}
+
+static void wr_f64_rat_be(uint8_t *buf, uint32_t off, int32_t num, uint32_t den)
+{
+    wr_u64_be(buf, off, f64_rat_bits(num, den));
+}
+
+static void wr_f64_rat_le(uint8_t *buf, uint32_t off, int32_t num, uint32_t den)
+{
+    wr_u64_le(buf, off, f64_rat_bits(num, den));
 }
 
 /*
@@ -492,11 +506,22 @@ static void wr_color_matrix(uint8_t *out, uint32_t off, const int32_t mat[9])
     }
 }
 
-/* Exact IEEE 754 double NoiseProfile (3 planes) */
-static const uint8_t s_noise_pair[16] = {
-    0x62, 0x9C, 0x59, 0x57, 0xFC, 0xFC, 0x4C, 0x3F,
-    0x31, 0x48, 0x38, 0xA0, 0x26, 0xCD, 0xD2, 0x3E,
-};
+/* Universal OV7725 ISO-scaled NoiseProfile (Var(x) = S*x + O, DNG 1.3+ 0xC761):
+ *   - S(iso) = 8.85e-4 * (iso / 100)       : photon shot noise scales linearly with analog gain
+ *   - O(iso) = 1.00e-6 * (iso / 100)^2     : 60 dB datasheet DR read noise scales with gain^2
+ */
+static void wr_noise_profile(uint8_t *out, uint32_t off, uint16_t iso)
+{
+    uint32_t g_iso = (iso >= 100U) ? (uint32_t)iso : 100UL;
+    if (g_iso > 3200UL) g_iso = 3200UL;
+    int32_t s_num = (int32_t)(885UL * g_iso);               /* S = s_num / 1e8 */
+    int32_t o_num = (int32_t)((g_iso * g_iso + 5UL) / 10UL);/* O = o_num / 1e9 = 1e-6 * (iso/100)^2 */
+    for (uint8_t ch = 0U; ch < 3U; ch++)
+    {
+        wr_f64_rat_le(out, off + (uint32_t)ch * 16U + 0U, s_num, 100000000UL);
+        wr_f64_rat_le(out, off + (uint32_t)ch * 16U + 8U, o_num, 1000000000UL);
+    }
+}
 
 static const char s_make[]   = "CAYE";
 static const char s_model[]  = "C3M1";
@@ -725,9 +750,7 @@ static void dng_build_header_common(uint8_t *out,
     wr32(out, off_active + 12U, 640U);
 
     uint32_t off_noise = alloc_data(&data_pos, 48U);
-    memcpy(&out[off_noise + 0U],  s_noise_pair, 16U);
-    memcpy(&out[off_noise + 16U], s_noise_pair, 16U);
-    memcpy(&out[off_noise + 32U], s_noise_pair, 16U);
+    wr_noise_profile(out, off_noise, (exif != NULL) ? exif->iso : 100U);
 
     uint32_t off_op3 = 0UL;
     if (has_op3)

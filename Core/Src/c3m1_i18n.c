@@ -53,6 +53,7 @@ static const char *const s_strings[STR_COUNT][C3M1_LANG_COUNT] = {
     [STR_ITEM_HIGH_ISO_NR]    = { "HIGH ISO NR",        "高 ISO 降噪",    "高 ISO 雜訊消除", "高感度NR" },                   /* Sony CN/HK/JP */
     [STR_ITEM_ANTI_ALIAS]     = { "ANTI-ALIASING",      "抗锯齿",         "抗鋸齒",          "アンチエイリアス" },           /* Pentax/C3M1 */
     [STR_ITEM_FLICKER]        = { "ANTI-FLICKER",       "防闪烁",         "防閃爍",          "フリッカー低減" },             /* Pentax K-3, Sony HK */
+    [STR_ITEM_DARK_CAL]       = { "DARK CALIBRATION",   "黑场校准",       "黑場校準",        "ダーク補正" },                 /* C3M1 */
     [STR_ITEM_PEAK_COLOR]     = { "PEAKING COLOR",      "峰值颜色",       "峰值顏色",        "ピーキング色" },               /* Sony CN/HK/JP */
     [STR_ITEM_HISTOGRAM]      = { "HISTOGRAM",          "直方图",         "直方圖",          "ヒストグラム" },               /* Leica M11, Sony */
     [STR_ITEM_GRID]           = { "GRID LINE",          "网格线",         "網格線",          "グリッドライン" },             /* Leica M11, Sony CN/HK/JP */

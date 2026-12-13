@@ -16,12 +16,14 @@
 #include "c3m1_cfg.h"
 #include "c3m1_clock.h"
 #include "c3m1_dng.h"
+#include "c3m1_i18n.h"
 #include "c3m1_jpeg.h"
 #include "c3m1_log.h"
 #include "c3m1_lut.h"
 #include "c3m1_opt_rx.h"
 #include "c3m1_rtt.h"
 #include "c3m1_trng_qr.h"
+#include "c3m1_ui_text.h"
 #include "fatfs.h"
 #include "fw_version.h"
 #include "menu.h"
@@ -128,6 +130,7 @@ static char     g_last_auto_i_label[8]  = "";
 static uint16_t g_meter_eff_q4         = 736U; /* Filtered linear green mean Q4 (736 = 46*16 = 0.0 EV) */
 static int8_t   g_meter_ev_x10         = 0;    /* Live exposure meter in 0.1 EV (-50..+30) */
 static uint8_t  g_vf_fps               = 0U;
+static uint8_t  g_cmos_inited          = 0U;   /* Set 1 once ov7725_RAW_init() succeeds */
 static uint16_t g_vf_frame_cnt         = 0U;
 static uint32_t g_vf_fps_tick          = 0U;
 static uint32_t g_vf_paint_ms_sum      = 0U;
@@ -597,6 +600,25 @@ static void sd_refresh_free_kb(void)
     }
 }
 
+static void darkcal_sync_sensor_tgt(void)
+{
+    if (g_cmos_inited != 0U)
+    {
+        ov7725_set_blc_target((g_darkcal_valid != 0U) ? g_darkcal.tgt_reg : C3M1_DARKCAL_TGT_DEF);
+        g_lut_last_r_q8 = 0U;
+        if (g_exposure_dirty_frames < 4U)
+        {
+            g_exposure_dirty_frames = 4U;
+        }
+    }
+}
+
+static void darkcal_clear_to_default(void)
+{
+    g_darkcal_valid = 0U;
+    darkcal_sync_sensor_tgt();
+}
+
 static uint8_t sd_try_mount(void)
 {
 #if C3M1_DEBUG_LOG
@@ -609,6 +631,7 @@ static uint8_t sd_try_mount(void)
         MX_SDIO_SD_DeInit();
         g_sd_ready   = 0;
         g_sd_free_kb = 0UL;
+        darkcal_clear_to_default();
         C3M1_LOG("NO_SD_CARD\r\n");
         return 0;
     }
@@ -617,6 +640,7 @@ static uint8_t sd_try_mount(void)
         MX_SDIO_SD_DeInit();
         g_sd_ready   = 0;
         g_sd_free_kb = 0UL;
+        darkcal_clear_to_default();
         C3M1_LOG("SDIO init failed\r\n");
         return 0;
     }
@@ -670,6 +694,8 @@ static uint8_t sd_try_mount(void)
         {
             c3m1_lut_unload();
         }
+        g_darkcal_valid = c3m1_darkcal_load(&g_darkcal, !battery_is_cutoff_low());
+        darkcal_sync_sensor_tgt();
         cfg_apply_to_runtime();
         sd_refresh_free_kb();
         return 1;
@@ -677,6 +703,7 @@ static uint8_t sd_try_mount(void)
     MX_SDIO_SD_DeInit();
     g_sd_ready   = 0;
     g_sd_free_kb = 0UL;
+    darkcal_clear_to_default();
     C3M1_LOG("SD_ERR:%d\r\n", res);
     return 0;
 }
@@ -713,6 +740,7 @@ static uint8_t sd_remount_after_format(void)
     }
     g_sd_ready   = 0;
     g_sd_free_kb = 0UL;
+    darkcal_clear_to_default();
     return 0;
 }
 
@@ -1174,34 +1202,13 @@ static void osd_show_toast(const char *msg, uint16_t color, uint32_t duration_ms
 }
 
 /* ======================== Always-RAW LUT / AE / AWB ======================== */
-/* Calibrated OV7725 COM13=0xE6 steady-state 4-channel 12-bit GRBG BlackLevel {G0, R, B, G1}:
- *   gain_x <= 16 (coarse 1x..16x):
- *     ISO 100 (1x):   [25, 23, 23, 25]  |  ISO 800 (8x):   [37, 37, 39, 37]
- *     ISO 1600 (16x): [50, 54, 58, 50]  (steady-state CDI01252 / CDI01527 shadow-neutral fit)
- *   gain_x > 16 (0xF1..0xFF fine-gain stage amplifies even-row G0/R vs odd-row B/G1 offset):
- *     ISO 3200 (31x): [95, 96, 75, 76]  (even rows sit ~+20 ADU above odd rows across all 480 lines)
+/* Active 4-channel 12-bit GRBG BlackLevel {G0, R, B, G1}:
+ *   - Calibrated (0:CAYE_CFG/BL<6HEX>.BIN loaded, TGT_* = 0x90): 4-anchor measured interpolation
+ *   - Default    (no body calibration file, TGT_* = 0x80 default): universal neutral 12 MHz fallback
  */
 static inline void c3m1_black_level_grbg12(uint8_t gain_x, uint16_t bl4[4])
 {
-    if (gain_x < 1U)  gain_x = 1U;
-    if (gain_x > 31U) gain_x = 31U;
-    if (gain_x <= 16U)
-    {
-        uint16_t d = (uint16_t)(gain_x - 1U);
-        uint16_t g = (uint16_t)(25U + (d * 25U + 7U) / 15U);
-        bl4[0] = g;
-        bl4[1] = (uint16_t)(23U + (d * 31U + 7U) / 15U);
-        bl4[2] = (uint16_t)(23U + (d * 35U + 7U) / 15U);
-        bl4[3] = g;
-    }
-    else
-    {
-        uint16_t d = (uint16_t)(gain_x - 16U);
-        bl4[0] = (uint16_t)(50U + (d * 45U + 7U) / 15U);
-        bl4[1] = (uint16_t)(54U + (d * 42U + 7U) / 15U);
-        bl4[2] = (uint16_t)(58U + (d * 17U + 7U) / 15U);
-        bl4[3] = (uint16_t)(50U + (d * 26U + 7U) / 15U);
-    }
+    c3m1_darkcal_eval_bl(gain_x, bl4);
 }
 
 static inline uint8_t linear12_to_srgb8(uint32_t v12)
@@ -1243,6 +1250,16 @@ static void raw_preview_rebuild_luts(uint16_t wb_r_q8, uint16_t wb_b_q8, uint16_
     const uint16_t bl_r12 = bl4[1];
     const uint16_t bl_g12 = bl4[3]; /* 1x viewfinder samples odd-row G1 */
     const uint16_t bl_b12 = bl4[2];
+
+    /* Normalize whitepoint by 4064 / (4064 - BL_c) so saturated 4064 maps to 4064 even at elevated TGT_* */
+    {
+        uint32_t span_r = (bl_r12 < 3584U) ? (4064UL - (uint32_t)bl_r12) : 480UL;
+        uint32_t span_g = (bl_g12 < 3584U) ? (4064UL - (uint32_t)bl_g12) : 480UL;
+        uint32_t span_b = (bl_b12 < 3584U) ? (4064UL - (uint32_t)bl_b12) : 480UL;
+        scale_r = (scale_r * 4064UL + (span_r >> 1)) / span_r;
+        scale_g = (scale_g * 4064UL + (span_g >> 1)) / span_g;
+        scale_b = (scale_b * 4064UL + (span_b >> 1)) / span_b;
+    }
 
     uint32_t wp_max = 1UL, wp_un = 1UL;
     if (aec_fast < C3M1_OV7725_UNSTEP_MAX_AEC)
@@ -1423,14 +1440,18 @@ static void raw_apply_preview_exposure(uint8_t mark_dirty)
             aec_dirty = 1U;
         }
     }
-    if (boost != g_lut_last_boost_q8 || gain_x != g_lut_last_gain_x || aec_dirty)
+    if (boost != g_lut_last_boost_q8 || gain_x != g_lut_last_gain_x || aec_dirty ||
+        g_wb_r_q8 != g_lut_last_r_q8 || g_wb_b_q8 != g_lut_last_b_q8)
     {
         raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, boost, gain_x, aec_fast, gain_q4);
     }
     if (mark_dirty)
     {
-        g_exposure_dirty_frames = 2U;
-        g_ae_settle_frames      = 0U;
+        if (g_exposure_dirty_frames < 2U)
+        {
+            g_exposure_dirty_frames = 2U;
+        }
+        g_ae_settle_frames = 0U;
     }
     if (ov7725_is_auto_shutter(g_dial_pos))
     {
@@ -1552,6 +1573,12 @@ static void raw_preview_update_ae_awb(uint32_t wb_sum_r, uint32_t wb_sum_g, uint
                 tr = (g_q4 * 256UL + (r_q4 >> 1)) / r_q4;
                 tb = (g_q4 * 256UL + (b_q4 >> 1)) / b_q4;
             }
+            /* Match downstream white-point normalization (v - BL_c) / (4064 - BL_c) across VF/DNG/JPEG/PB */
+            uint32_t span_r = (4064UL > bl_r + 480UL) ? (4064UL - bl_r) : 480UL;
+            uint32_t span_g = (4064UL > bl_g + 480UL) ? (4064UL - bl_g) : 480UL;
+            uint32_t span_b = (4064UL > bl_b + 480UL) ? (4064UL - bl_b) : 480UL;
+            tr = (tr * span_r + (span_g >> 1)) / span_g;
+            tb = (tb * span_b + (span_g >> 1)) / span_g;
             if (tr < 150UL)  tr = 150UL;
             if (tr > 560UL)  tr = 560UL;
             if (tb < 180UL)  tb = 180UL;
@@ -2881,6 +2908,12 @@ static void __attribute__((optimize("O3"), noinline)) vf_accumulate_row_stats(
     const uint16_t bl_r   = bl4[1];
     const uint16_t bl_g   = bl4[3]; /* Odd-row G1 sampled below */
     const uint16_t bl_b   = bl4[2];
+    const uint32_t span_r = (bl_r < 3584U) ? (4064UL - (uint32_t)bl_r) : 480UL;
+    const uint32_t span_g = (bl_g < 3584U) ? (4064UL - (uint32_t)bl_g) : 480UL;
+    const uint32_t span_b = (bl_b < 3584U) ? (4064UL - (uint32_t)bl_b) : 480UL;
+    const uint32_t norm_r = (4064UL * 256UL + (span_r >> 1)) / span_r;
+    const uint32_t norm_g = (4064UL * 256UL + (span_g >> 1)) / span_g;
+    const uint32_t norm_b = (4064UL * 256UL + (span_b >> 1)) / span_b;
     const uint8_t  cw_row = (center_weight && in_center_y) ? 1U : 0U;
 
     uint32_t sr = 0UL, sg = 0UL, sb = 0UL, wc = 0UL, ag = 0UL, ac = 0UL, hc = 0UL;
@@ -2892,9 +2925,15 @@ static void __attribute__((optimize("O3"), noinline)) vf_accumulate_row_stats(
         uint16_t r12 = s_inv_gamma_12[r_row[q << 2]];
         uint16_t g12 = s_inv_gamma_12[bg >> 8];
         uint16_t b12 = s_inv_gamma_12[bg & 0xFFU];
-        uint8_t  rl  = (uint8_t)((r12 > bl_r) ? ((r12 - bl_r) >> 4) : 0U);
-        uint8_t  gl  = (uint8_t)((g12 > bl_g) ? ((g12 - bl_g) >> 4) : 0U);
-        uint8_t  bl  = (uint8_t)((b12 > bl_b) ? ((b12 - bl_b) >> 4) : 0U);
+        uint32_t rn  = (r12 > bl_r) ? ((((uint32_t)(r12 - bl_r) * norm_r) + 128UL) >> 8) : 0UL;
+        uint32_t gn  = (g12 > bl_g) ? ((((uint32_t)(g12 - bl_g) * norm_g) + 128UL) >> 8) : 0UL;
+        uint32_t bn  = (b12 > bl_b) ? ((((uint32_t)(b12 - bl_b) * norm_b) + 128UL) >> 8) : 0UL;
+        if (rn > 4064UL) rn = 4064UL;
+        if (gn > 4064UL) gn = 4064UL;
+        if (bn > 4064UL) bn = 4064UL;
+        uint8_t  rl  = (uint8_t)(rn >> 4);
+        uint8_t  gl  = (uint8_t)(gn >> 4);
+        uint8_t  bl  = (uint8_t)(bn >> 4);
         uint8_t  mx  = rl;
         if (gl > mx) mx = gl;
         if (bl > mx) mx = bl;
@@ -4807,6 +4846,12 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
             uint16_t bl_g = (uint16_t)(((uint32_t)bl4[0] + bl4[3] + 1UL) >> 1);
             uint16_t bl_r = bl4[1];
             uint16_t bl_b = bl4[2];
+            uint32_t span_r = (bl_r < 3584U) ? (4064UL - (uint32_t)bl_r) : 480UL;
+            uint32_t span_g = (bl_g < 3584U) ? (4064UL - (uint32_t)bl_g) : 480UL;
+            uint32_t span_b = (bl_b < 3584U) ? (4064UL - (uint32_t)bl_b) : 480UL;
+            uint32_t norm_r = (4064UL * 256UL + (span_r >> 1)) / span_r;
+            uint32_t norm_g = (4064UL * 256UL + (span_g >> 1)) / span_g;
+            uint32_t norm_b = (4064UL * 256UL + (span_b >> 1)) / span_b;
             uint8_t in_cy  = (y >= 60U && y < 180U) ? 1U : 0U;
             for (uint16_t x = 0; x < 320U; x += 4U)
             {
@@ -4814,9 +4859,15 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
                                            (uint32_t)s_inv_gamma_12[odd_row[x + 1U]]) >> 1);
                 uint16_t r12 = s_inv_gamma_12[even_row[x + 1U]];
                 uint16_t b12 = s_inv_gamma_12[odd_row[x]];
-                uint8_t gl = (uint8_t)((g12 > bl_g) ? ((g12 - bl_g) >> 4) : 0U);
-                uint8_t rl = (uint8_t)((r12 > bl_r) ? ((r12 - bl_r) >> 4) : 0U);
-                uint8_t bl = (uint8_t)((b12 > bl_b) ? ((b12 - bl_b) >> 4) : 0U);
+                uint32_t gn  = (g12 > bl_g) ? ((((uint32_t)(g12 - bl_g) * norm_g) + 128UL) >> 8) : 0UL;
+                uint32_t rn  = (r12 > bl_r) ? ((((uint32_t)(r12 - bl_r) * norm_r) + 128UL) >> 8) : 0UL;
+                uint32_t bn  = (b12 > bl_b) ? ((((uint32_t)(b12 - bl_b) * norm_b) + 128UL) >> 8) : 0UL;
+                if (gn > 4064UL) gn = 4064UL;
+                if (rn > 4064UL) rn = 4064UL;
+                if (bn > 4064UL) bn = 4064UL;
+                uint8_t gl = (uint8_t)(gn >> 4);
+                uint8_t rl = (uint8_t)(rn >> 4);
+                uint8_t bl = (uint8_t)(bn >> 4);
                 uint8_t mx = rl;
                 if (gl > mx) mx = gl;
                 if (bl > mx) mx = bl;
@@ -5310,6 +5361,14 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
         (void)c3m1_lut_get_mono_params(g_cfg.lut_strength, &bw_wr, &bw_wg, &bw_wb, &bw_tone);
     }
 
+    const uint16_t bl_g_avg = (uint16_t)(((uint32_t)bl4[0] + bl4[3] + 1UL) >> 1);
+    const uint32_t span_r   = (bl4[1]   < 3584U) ? (4064UL - (uint32_t)bl4[1])   : 480UL;
+    const uint32_t span_g   = (bl_g_avg < 3584U) ? (4064UL - (uint32_t)bl_g_avg) : 480UL;
+    const uint32_t span_b   = (bl4[2]   < 3584U) ? (4064UL - (uint32_t)bl4[2])   : 480UL;
+    const uint32_t norm_r_q8 = (4064UL * 256UL + (span_r >> 1)) / span_r;
+    const uint32_t norm_g_q8 = (4064UL * 256UL + (span_g >> 1)) / span_g;
+    const uint32_t norm_b_q8 = (4064UL * 256UL + (span_b >> 1)) / span_b;
+
     for (uint16_t tx = 0U; tx < C3M1_DNG_THUMB_W; tx++)
     {
         uint16_t x = (uint16_t)(tx * 4U);
@@ -5342,10 +5401,9 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
             b12 = lin[odd_row0[x]];
         }
 
-        uint16_t bl_g_avg = (uint16_t)(((uint32_t)bl4[0] + bl4[3] + 1UL) >> 1);
-        uint16_t rl = (r12 > bl4[1])   ? (uint16_t)(r12 - bl4[1])   : 0U;
-        uint16_t gl = (g12 > bl_g_avg) ? (uint16_t)(g12 - bl_g_avg) : 0U;
-        uint16_t bl = (b12 > bl4[2])   ? (uint16_t)(b12 - bl4[2])   : 0U;
+        uint16_t rl = (r12 > bl4[1])   ? (uint16_t)((((uint32_t)(r12 - bl4[1])   * norm_r_q8) + 128UL) >> 8) : 0U;
+        uint16_t gl = (g12 > bl_g_avg) ? (uint16_t)((((uint32_t)(g12 - bl_g_avg) * norm_g_q8) + 128UL) >> 8) : 0U;
+        uint16_t bl = (b12 > bl4[2])   ? (uint16_t)((((uint32_t)(b12 - bl4[2])   * norm_b_q8) + 128UL) >> 8) : 0U;
         if (vig_scale != 0UL)
         {
             uint32_t gq8 = c3m1_lens_vig_gain_q8_ex((uint16_t)(x + (use_box4 ? 2U : 0U)), py, vig_cx, vig_cy, vig_scale);
@@ -8117,6 +8175,7 @@ static void camera_take_photo(void)
 
 static void swd_link_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
 static void trng_qr_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
+static void dark_cal_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
 #if defined(C3M1_APP_BUILD)
 static void fw_update_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick);
 #endif
@@ -8164,10 +8223,12 @@ static void camera_open_menu(void)
         .run_fw_update_fn   = NULL,
 #endif
         .run_trng_qr_fn     = trng_qr_run_modal,
+        .run_dark_cal_fn    = dark_cal_run_modal,
         .sd_ready           = (g_sd_ready && sd_card_is_present()) ? 1U : 0U,
         .sd_removed_in_menu = 0U,
         .woke_from_sleep    = 0U,
     };
+    uint8_t prev_dc_valid = g_darkcal_valid;
     c3m1_menu_run(&mctx);
 
     if (mctx.sd_removed_in_menu)
@@ -8177,11 +8238,19 @@ static void camera_open_menu(void)
         g_sd_ready    = 0;
         g_sd_last_pin = 0;
         g_sd_free_kb  = 0UL;
+        darkcal_clear_to_default();
         osd_show_toast("SD REMOVED", ORANGE, 800);
     }
-    else if (g_sd_ready && sd_card_is_present())
+    else
     {
-        sd_refresh_free_kb();
+        if (g_sd_ready && sd_card_is_present())
+        {
+            sd_refresh_free_kb();
+        }
+        if (g_darkcal_valid != prev_dc_valid)
+        {
+            darkcal_sync_sensor_tgt();
+        }
     }
 
     uint8_t prev_dial = g_dial_pos;
@@ -8244,6 +8313,7 @@ static void camera_open_playback(void)
         g_sd_ready    = 0;
         g_sd_last_pin = 0;
         g_sd_free_kb  = 0UL;
+        darkcal_clear_to_default();
         osd_show_toast("SD REMOVED", ORANGE, 800);
     }
     else if (g_sd_ready && sd_card_is_present())
@@ -9148,7 +9218,7 @@ static void camera_enter_sleep_ex(uint8_t already_asleep_lp, uint8_t early_boot)
         uint8_t  prev_dial  = g_dial_pos;
         uint8_t  prev_iso   = g_iso_idx;
         uint32_t wake_epoch = c3m1_clock_get_epoch();
-        uint8_t  sd_mounted = sd_try_mount();
+        uint8_t  sd_mounted = sd_try_mount(); /* Syncs g_darkcal + TGT_* on both mount and cardless/error paths */
         if (sd_mounted)
         {
             /* Guard against clock rollback when g_clock_valid==0 (e.g. new card auto-slept in boot clock);
@@ -9857,7 +9927,405 @@ static void __attribute__((noinline)) swd_link_run_modal(c3m1_menu_ctx_t *ctx, u
 
     if (!ctx->woke_from_sleep)
     {
+        /* Refresh body's BL<6HEX>.BIN in case PC LINK added/updated/deleted it */
+        if (ctx->sd_ready && sd_card_is_present())
+        {
+            g_darkcal_valid = c3m1_darkcal_load(&g_darkcal, !battery_is_cutoff_low());
+            darkcal_sync_sensor_tgt();
+        }
         /* Wait for ASA release so exiting SWD PC LINK never leaks an ASA press into the parent menu */
+        uint32_t tr = HAL_GetTick();
+        while (key_any_top_button_pressed() && (HAL_GetTick() - tr) < 500UL)
+        {
+            delay_ms(10);
+        }
+        key_init_state();
+    }
+}
+
+/* ======================== In-Camera Dark-Frame Black-Level Calibration Modal ======================== */
+#define DARKCAL_COL_HDR_BG   0x0128U
+#define DARKCAL_COL_DIVIDER  0x4208U
+#define DARKCAL_COL_DIM      0x9CD3U
+
+static void dark_cal_draw_screen(uint8_t lang)
+{
+    char line[64];
+    lcd_clear(BLACK);
+    lcd_fill(0U, 0U, 319U, 23U, DARKCAL_COL_HDR_BG);
+    ui_draw_text(8U, 4U, 304U, 16U, c3m1_tr(lang, STR_ITEM_DARK_CAL), WHITE, DARKCAL_COL_HDR_BG, lang);
+    lcd_draw_hline(0U, 24U, 320U, DARKCAL_COL_DIVIDER);
+
+    g_back_color = BLACK;
+    if (g_darkcal_valid != 0U)
+    {
+        snprintf(line, sizeof(line), "STATUS: CALIBRATED (TGT 0x%02X)", (unsigned int)g_darkcal.tgt_reg);
+        lcd_show_string(14U, 34U, 292U, 16U, 16U, line, GREEN);
+
+        snprintf(line, sizeof(line), "100:%3u/%3u/%3u/%3u  400:%3u/%3u/%3u/%3u",
+                 (unsigned int)g_darkcal.bl[0][0], (unsigned int)g_darkcal.bl[0][1],
+                 (unsigned int)g_darkcal.bl[0][2], (unsigned int)g_darkcal.bl[0][3],
+                 (unsigned int)g_darkcal.bl[1][0], (unsigned int)g_darkcal.bl[1][1],
+                 (unsigned int)g_darkcal.bl[1][2], (unsigned int)g_darkcal.bl[1][3]);
+        lcd_show_string(14U, 58U, 296U, 12U, 12U, line, CYAN);
+
+        snprintf(line, sizeof(line), "1600:%3u/%3u/%3u/%3u 3200:%3u/%3u/%3u/%3u",
+                 (unsigned int)g_darkcal.bl[2][0], (unsigned int)g_darkcal.bl[2][1],
+                 (unsigned int)g_darkcal.bl[2][2], (unsigned int)g_darkcal.bl[2][3],
+                 (unsigned int)g_darkcal.bl[3][0], (unsigned int)g_darkcal.bl[3][1],
+                 (unsigned int)g_darkcal.bl[3][2], (unsigned int)g_darkcal.bl[3][3]);
+        lcd_show_string(14U, 74U, 296U, 12U, 12U, line, CYAN);
+    }
+    else
+    {
+        lcd_show_string(14U, 34U, 292U, 16U, 16U, "STATUS: DEFAULT (TGT 0x80)", DARKCAL_COL_DIM);
+        lcd_show_string(14U, 58U, 296U, 12U, 12U, "Hardware ABLC default (no cal file)", DARKCAL_COL_DIM);
+    }
+
+    lcd_draw_hline(14U, 96U, 292U, DARKCAL_COL_DIVIDER);
+    lcd_show_string(46U, 108U, 240U, 16U, 16U, "COVER LENS COMPLETELY!", RED);
+    lcd_show_string(34U, 132U, 260U, 12U, 12U, "Block all light before starting (~3s)", YELLOW);
+
+    lcd_show_string(28U, 158U, 272U, 12U, 12U, "SHOT : Calibrate & save to SD", WHITE);
+    if (g_darkcal_valid != 0U)
+    {
+        lcd_show_string(28U, 176U, 272U, 12U, 12U, "FILM : Reset to default (delete file)", YELLOW);
+    }
+    lcd_show_string(28U, 194U, 272U, 12U, 12U, "ASA  : Back to menu", DARKCAL_COL_DIM);
+
+    lcd_draw_hline(0U, 218U, 320U, DARKCAL_COL_DIVIDER);
+    lcd_fill(0U, 219U, 319U, 239U, BLACK);
+    c3m1_darkcal_get_path(line, (uint8_t)sizeof(line));
+    lcd_show_string(10U, 224U, 300U, 12U, 12U, line, DARKCAL_COL_DIM);
+}
+
+static void dark_cal_draw_progress(uint8_t step_idx, uint16_t iso)
+{
+    char msg[40];
+    lcd_fill(14U, 104U, 305U, 208U, BLACK);
+    lcd_draw_rectangle(14U, 104U, 305U, 208U, CYAN);
+    g_back_color = BLACK;
+    snprintf(msg, sizeof(msg), "MEASURING ISO %u (%u/4)...",
+             (unsigned int)iso, (unsigned int)(step_idx + 1U));
+    lcd_show_string(52U, 124U, 224U, 16U, 16U, msg, YELLOW);
+    lcd_show_string(68U, 148U, 200U, 12U, 12U, "Keep lens tightly covered", WHITE);
+
+    /* Progress bar: x=40..280 (width=240), y=172..188 */
+    lcd_draw_rectangle(40U, 172U, 280U, 188U, WHITE);
+    uint16_t fill_w = (uint16_t)(((uint32_t)(step_idx + 1U) * 236UL) / 4UL);
+    if (fill_w > 0U)
+    {
+        lcd_fill(42U, 174U, (uint16_t)(41U + fill_w), 186U, GREEN);
+    }
+}
+
+/* Measure 4-channel GRBG 12-bit black level across 2 dark frames at one gain anchor.
+ * Increments *shots_fired for each dark frame latched into FIFO.
+ * out_err: 0=OK, 1=sensor timeout, 2=light leak / lens uncapped. */
+static uint8_t __attribute__((optimize("O2"))) dark_cal_measure_anchor(
+    uint8_t gain_reg, uint8_t settle_frames, uint16_t out_bl4[4], uint16_t *shots_fired, uint8_t *out_err)
+{
+    *out_err = 0U;
+    ov7725_apply_exact_lines(153UL, gain_reg, NULL); /* 1/50s @7,653 lines/s, DM_LN=0 (15 fps) */
+
+    /* Wait settle VSYNCs for OV7725 hardware ABLC (COM13=0xE6) to converge on TGT/GAIN */
+    for (uint8_t s = 0U; s < settle_frames; s++)
+    {
+        vsync_reset_idle();
+        if (!wait_vsync_state(1U, 500UL))
+        {
+            *out_err = 1U;
+            return 0U;
+        }
+    }
+
+    uint32_t sum[4]  = { 0UL, 0UL, 0UL, 0UL };
+    uint32_t top_sum = 0UL;
+    uint32_t bot_sum = 0UL;
+    uint32_t hi_cnt  = 0UL;
+    uint8_t *const even_row = s_sd_io_buf;          /* 644 B, 4B aligned */
+    uint8_t *const odd_row  = s_sd_io_buf + 648U;   /* 644 B, 4B aligned (total 1292 <= 4096 B) */
+
+    for (uint8_t f = 0U; f < 2U; f++)
+    {
+        vsync_reset_idle();
+        if (!wait_vsync_state(2U, 600UL))
+        {
+            __disable_irq();
+            OV7725_WEN(0);
+            g_vsync_state = 2;
+            __enable_irq();
+            *out_err = 1U;
+            return 0U;
+        }
+
+        __disable_irq();
+        OV7725_WEN(0);
+        g_vsync_state = 2;
+        __enable_irq();
+
+        if (shots_fired != NULL)
+        {
+            (*shots_fired)++;
+        }
+
+        fifo_prepare_read();
+        for (uint16_t pair = 0U; pair < 240U; pair++)
+        {
+            fifo_read_bytes(even_row, 644U);
+            fifo_read_bytes(odd_row,  644U);
+            for (uint16_t x = 0U; x < 640U; x += 2U)
+            {
+                uint16_t g0 = s_inv_gamma_12[even_row[x]];
+                uint16_t r  = s_inv_gamma_12[even_row[x + 1U]];
+                uint16_t b  = s_inv_gamma_12[odd_row[x]];
+                uint16_t g1 = s_inv_gamma_12[odd_row[x + 1U]];
+                sum[0] += g0;
+                sum[1] += r;
+                sum[2] += b;
+                sum[3] += g1;
+                if (g0 > 1200U || r > 1200U || b > 1200U || g1 > 1200U)
+                {
+                    hi_cnt++;
+                }
+                if (pair < 60U)
+                {
+                    top_sum += g0;
+                }
+                else if (pair >= 180U)
+                {
+                    bot_sum += g0;
+                }
+            }
+        }
+        LED1_TOGGLE();
+    }
+
+    /* 2 frames * 240 * 320 = 153,600 samples/channel; top/bot each = 2 * 60 * 320 = 38,400 */
+    for (uint8_t c = 0U; c < 4U; c++)
+    {
+        out_bl4[c] = (uint16_t)((sum[c] + 76800UL) / 153600UL);
+        if (out_bl4[c] < 16U || out_bl4[c] > 650U)
+        {
+            *out_err = 2U;
+            return 0U;
+        }
+    }
+    uint32_t top_mean = (top_sum + 19200UL) / 38400UL;
+    uint32_t bot_mean = (bot_sum + 19200UL) / 38400UL;
+    uint32_t grad     = (top_mean > bot_mean) ? (top_mean - bot_mean) : (bot_mean - top_mean);
+    if (hi_cnt > 3000UL || grad > 80UL)
+    {
+        *out_err = 2U;
+        return 0U;
+    }
+    return 1U;
+}
+
+static void __attribute__((noinline)) dark_cal_run_modal(c3m1_menu_ctx_t *ctx, uint8_t had_sd, uint32_t *last_act_tick)
+{
+    uint8_t lang = (ctx->cfg->language < C3M1_LANG_COUNT) ? ctx->cfg->language : C3M1_LANG_EN;
+
+    /* Wait for opening SHOT release so no stray press starts calibration immediately */
+    uint32_t t0 = HAL_GetTick();
+    while (key_any_top_button_pressed() && (HAL_GetTick() - t0) < 400UL)
+    {
+        delay_ms(10);
+    }
+    key_init_state();
+
+    if (!ctx->sd_ready)
+    {
+        lcd_clear(BLACK);
+        g_back_color = BLACK;
+        ui_draw_text_center(10U, 309U, 96U,  16U, c3m1_tr(lang, STR_DLG_NO_SD_TITLE), RED, BLACK, lang);
+        ui_draw_text_center(10U, 309U, 122U, 12U, c3m1_tr(lang, STR_DLG_NO_SD_SUB),   WHITE, BLACK, lang);
+        delay_ms(1200);
+        return;
+    }
+    if (ctx->is_low_bat_fn())
+    {
+        lcd_clear(BLACK);
+        g_back_color = BLACK;
+        ui_draw_text_center(10U, 309U, 96U,  16U, c3m1_tr(lang, STR_DLG_LOW_BAT_TITLE), RED, BLACK, lang);
+        ui_draw_text_center(10U, 309U, 122U, 12U, c3m1_tr(lang, STR_DLG_LOW_BAT_SUB),   WHITE, BLACK, lang);
+        delay_ms(1200);
+        return;
+    }
+
+    dark_cal_draw_screen(lang);
+
+    for (;;)
+    {
+        if (had_sd && !ctx->is_sd_present_fn())
+        {
+            ctx->sd_removed_in_menu = 1U;
+            break;
+        }
+        if (c3m1_power_service_modal(last_act_tick))
+        {
+            ctx->woke_from_sleep = 1U;
+            break;
+        }
+
+        uint8_t evts = key_poll_events();
+        if (evts != BTN_EVT_NONE || key_any_top_button_pressed())
+        {
+            *last_act_tick = HAL_GetTick();
+        }
+        if (evts & (BTN_EVT_ISO | BTN_EVT_ISO_LONG))
+        {
+            break;
+        }
+        if ((evts & BTN_EVT_FILM) && g_darkcal_valid != 0U)
+        {
+            lcd_fill(14U, 104U, 305U, 208U, BLACK);
+            g_back_color = BLACK;
+            g_bat_mv = adc_battery_get_mv();
+            if (ctx->is_low_bat_fn())
+            {
+                lcd_draw_rectangle(14U, 104U, 305U, 208U, RED);
+                lcd_show_string(92U, 146U, 140U, 16U, 16U, "LOW BATTERY!", RED);
+            }
+            else if (!c3m1_darkcal_delete())
+            {
+                lcd_draw_rectangle(14U, 104U, 305U, 208U, RED);
+                lcd_show_string(82U, 146U, 160U, 16U, 16U, "SD DELETE ERR!", RED);
+            }
+            else
+            {
+                darkcal_clear_to_default();
+                lcd_draw_rectangle(14U, 104U, 305U, 208U, GREEN);
+                lcd_show_string(74U, 146U, 180U, 16U, 16U, "RESET TO DEFAULT", GREEN);
+            }
+            delay_ms(900);
+            dark_cal_draw_screen(lang);
+            key_init_state();
+            continue;
+        }
+        if (evts & BTN_EVT_SHOT)
+        {
+            static const uint8_t  k_gain_regs[C3M1_DARKCAL_ANCHORS] = { 0x00U, 0x30U, 0xF0U, 0xFFU };
+            static const uint16_t k_iso_lbl[C3M1_DARKCAL_ANCHORS]   = { 100U, 400U, 1600U, 3200U };
+
+            c3m1_darkcal_t new_dc;
+            memset(&new_dc, 0, sizeof(new_dc));
+            new_dc.tgt_reg = C3M1_DARKCAL_TGT_CAL;
+
+            uint8_t  cal_err     = 0U;
+            uint16_t shots_fired = 0U;
+            if (g_cmos_inited == 0U)
+            {
+                cal_err = 1U;
+            }
+            else
+            {
+                ov7725_set_blc_target(C3M1_DARKCAL_TGT_CAL);
+                LED1(0);
+                for (uint8_t k = 0U; k < C3M1_DARKCAL_ANCHORS; k++)
+                {
+                    if (had_sd && !ctx->is_sd_present_fn())
+                    {
+                        ctx->sd_removed_in_menu = 1U;
+                        cal_err = 3U;
+                        break;
+                    }
+                    *last_act_tick = HAL_GetTick();
+                    dark_cal_draw_progress(k, k_iso_lbl[k]);
+                    if (!dark_cal_measure_anchor(k_gain_regs[k], 8U, new_dc.bl[k], &shots_fired, &cal_err))
+                    {
+                        break;
+                    }
+                }
+                LED1(1);
+                __disable_irq();
+                OV7725_WEN(0);
+                g_vsync_state = 2;
+                __enable_irq();
+            }
+
+            g_bat_mv = adc_battery_get_mv();
+            if (shots_fired > 0U && !ctx->is_low_bat_fn())
+            {
+                uint16_t new_cnt = shutter_count_add(ShutterCount, shots_fired);
+                ShutterCount = new_cnt;
+                shutter_count_save(new_cnt);
+            }
+
+            if (ctx->sd_removed_in_menu)
+            {
+                darkcal_clear_to_default();
+                break;
+            }
+
+            lcd_fill(14U, 104U, 305U, 208U, BLACK);
+            g_back_color = BLACK;
+            if (cal_err != 0U)
+            {
+                darkcal_sync_sensor_tgt();
+                lcd_draw_rectangle(14U, 104U, 305U, 208U, RED);
+                if (cal_err == 2U)
+                {
+                    lcd_show_string(52U, 134U, 224U, 16U, 16U, "TOO BRIGHT / LEAK!", RED);
+                    lcd_show_string(46U, 160U, 232U, 12U, 12U, "Cover lens completely and retry", YELLOW);
+                }
+                else
+                {
+                    lcd_show_string(74U, 146U, 180U, 16U, 16U, "SENSOR TIMEOUT!", RED);
+                }
+                delay_ms(1600);
+            }
+            else if (ctx->is_low_bat_fn())
+            {
+                darkcal_sync_sensor_tgt();
+                lcd_draw_rectangle(14U, 104U, 305U, 208U, RED);
+                lcd_show_string(92U, 146U, 140U, 16U, 16U, "LOW BATTERY!", RED);
+                delay_ms(1500);
+            }
+            else if (!c3m1_darkcal_save(&new_dc))
+            {
+                darkcal_sync_sensor_tgt();
+                lcd_draw_rectangle(14U, 104U, 305U, 208U, RED);
+                lcd_show_string(82U, 146U, 160U, 16U, 16U, "SD SAVE ERROR!", RED);
+                delay_ms(1500);
+            }
+            else
+            {
+                c3m1_darkcal_t ver_dc;
+                if (!c3m1_darkcal_load(&ver_dc, 0U))
+                {
+                    darkcal_sync_sensor_tgt();
+                    lcd_draw_rectangle(14U, 104U, 305U, 208U, RED);
+                    lcd_show_string(74U, 146U, 180U, 16U, 16U, "SD VERIFY ERR!", RED);
+                    delay_ms(1500);
+                }
+                else
+                {
+                    g_darkcal       = ver_dc;
+                    g_darkcal_valid = 1U;
+                    darkcal_sync_sensor_tgt();
+                    lcd_draw_rectangle(14U, 104U, 305U, 208U, GREEN);
+                    lcd_show_string(74U, 134U, 180U, 16U, 16U, "CALIBRATION OK!", GREEN);
+                    lcd_show_string(58U, 160U, 212U, 12U, 12U, "Saved per-body darkcal to SD", WHITE);
+                    delay_ms(1400);
+                }
+            }
+
+            *last_act_tick = HAL_GetTick();
+            dark_cal_draw_screen(lang);
+            key_init_state();
+        }
+        delay_ms(15);
+    }
+
+    LED1(1);
+    __disable_irq();
+    OV7725_WEN(0);
+    g_vsync_state = 2;
+    __enable_irq();
+
+    if (!ctx->woke_from_sleep)
+    {
         uint32_t tr = HAL_GetTick();
         while (key_any_top_button_pressed() && (HAL_GetTick() - tr) < 500UL)
         {
@@ -11423,8 +11891,12 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
     }
     key_init_state();
 
-    /* Build neutral 1x gamma LUTs and 256-entry BE RGB565 monochrome LUT in scratch */
-    raw_preview_rebuild_luts(g_wb_r_q8, g_wb_b_q8, 256U, 1U, 100U, 16U);
+    /* Temporarily restore OV7725 TGT_* = 0x80 so Optical RX keeps full 8-bit raw8 contrast (~10..198 DN) */
+    const uint8_t restore_tgt = (g_cmos_inited != 0U && g_darkcal_valid != 0U) ? 1U : 0U;
+    if (restore_tgt)
+    {
+        ov7725_set_blc_target(C3M1_DARKCAL_TGT_DEF);
+    }
 
     uint8_t *const  st_data = scratch + OPT_RX_ST_DATA_OFF;
     uint8_t *const  st_par  = scratch + OPT_RX_ST_PAR_OFF;
@@ -11437,9 +11909,10 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
 
     for (uint16_t i = 0U; i < 256U; i++)
     {
-        uint16_t g6 = (uint16_t)s_lut_g6[i];
-        uint16_t c  = (uint16_t)(((g6 & 0x3EU) << 10) | (g6 << 5) | (g6 >> 1));
-        mono_be[i]  = (uint16_t)((c >> 8) | ((c & 0xFFU) << 8));
+        uint32_t v12 = (s_inv_gamma_12[i] > 16U) ? (uint32_t)(s_inv_gamma_12[i] - 16U) : 0UL;
+        uint16_t g6  = (uint16_t)(linear12_to_srgb8(v12) >> 2);
+        uint16_t c   = (uint16_t)(((g6 & 0x3EU) << 10) | (g6 << 5) | (g6 >> 1));
+        mono_be[i]   = (uint16_t)((c >> 8) | ((c & 0xFFU) << 8));
     }
 
     opt_rx_state_t st;
@@ -12032,7 +12505,11 @@ static uint8_t __attribute__((noinline)) opt_rx_run_modal(
         (void)f_unlink(((st.flags & 7U) == C3OPT_TYPE_LUT) ? OPT_RX_LUT_TMP_PATH : OPT_RX_FW_TMP_PATH);
     }
 
-    /* Restore normal preview exposure and refreeze AL422B FIFO for menu */
+    /* Restore calibrated BLC target (if active), normal preview exposure, and refreeze AL422B FIFO for menu */
+    if (restore_tgt && g_darkcal_valid != 0U)
+    {
+        darkcal_sync_sensor_tgt();
+    }
     raw_apply_preview_exposure(1U);
     __disable_irq();
     OV7725_WEN(0);
@@ -12316,6 +12793,11 @@ int main(void)
     uint8_t cmos_err = ov7725_RAW_init();
     if (cmos_err == 0U)
     {
+        g_cmos_inited = 1U;
+        if (g_darkcal_valid != 0U)
+        {
+            ov7725_set_blc_target(g_darkcal.tgt_reg);
+        }
         C3M1_LOG("CMOS_Init_Successfully\r\n");
     }
     else
@@ -12582,6 +13064,8 @@ int main(void)
                     g_sd_last_pin = 0;
                     g_sd_free_kb = 0UL;
                     g_cfg_save_due = 0;
+                    darkcal_clear_to_default();
+                    raw_apply_preview_exposure(1U);
                     osd_show_toast("SD REMOVED", ORANGE, 800);
                     C3M1_LOG("SD card removed\r\n");
                 }

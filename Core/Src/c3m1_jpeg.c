@@ -1729,6 +1729,18 @@ static inline __attribute__((always_inline)) uint16_t lin_sub(uint16_t v12, uint
     return (v12 > bl) ? (uint16_t)(v12 - bl) : 0U;
 }
 
+/* Rescale normalized WB gains by 4064 / (4064 - BL_c) so saturated raw=4064 always maps to 4064 (DNG spec) */
+static inline void jpeg_scale_wb_for_bl(uint16_t *wbr_n, uint16_t *wbg_n, uint16_t *wbb_n,
+                                        uint16_t bl_r, uint16_t bl_g, uint16_t bl_b)
+{
+    uint32_t span_r = (bl_r < 3584U) ? (4064UL - (uint32_t)bl_r) : 480UL;
+    uint32_t span_g = (bl_g < 3584U) ? (4064UL - (uint32_t)bl_g) : 480UL;
+    uint32_t span_b = (bl_b < 3584U) ? (4064UL - (uint32_t)bl_b) : 480UL;
+    *wbr_n = (uint16_t)(((uint32_t)*wbr_n * 4064UL + (span_r >> 1)) / span_r);
+    *wbg_n = (uint16_t)(((uint32_t)*wbg_n * 4064UL + (span_g >> 1)) / span_g);
+    *wbb_n = (uint16_t)(((uint32_t)*wbb_n * 4064UL + (span_b >> 1)) / span_b);
+}
+
 /* Build per-channel UNCLIPPED white-balanced LUTs (BlackLevel subtracted, fast-shutter unstepped, WB applied) */
 static void jpeg_build_wb_luts(const uint16_t lin[256], const uint16_t bl4[4],
                                uint16_t wbr_n, uint16_t wbg_n, uint16_t wbb_n,
@@ -3299,6 +3311,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_g
 
     uint16_t wbr_n, wbg_n, wbb_n;
     color_norm_wb_q8(wbr, wbb, &wbr_n, &wbg_n, &wbb_n);
+    jpeg_scale_wb_for_bl(&wbr_n, &wbg_n, &wbb_n, bl_r, bl_g_avg, bl_b);
 
     nr_params_t nr;
     nr_init_params_bw(&nr, ctx->high_iso_nr, ctx->iso, (distort != 0) ? 1U : 0U);
@@ -4075,6 +4088,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
 
     uint16_t wbr_n, wbg_n, wbb_n;
     color_norm_wb_q8(wbr, wbb, &wbr_n, &wbg_n, &wbb_n);
+    jpeg_scale_wb_for_bl(&wbr_n, &wbg_n, &wbb_n, bl_r, bl_g_avg, bl_b);
     c3m1_ccm_q8_t ccm;
     c3m1_ccm_from_wb_iso(wbr, wbb, ctx->iso, &ccm);
 
@@ -4471,9 +4485,9 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                         uint32_t rr  = ((uint32_t)rl * vig_gq8 + 128UL) >> 8;
                         uint32_t gg  = ((uint32_t)gl * vig_gq8 + 128UL) >> 8;
                         uint32_t bb  = ((uint32_t)bl * vig_gq8 + 128UL) >> 8;
-                        rl = (rr > 4064UL) ? 4064U : (uint16_t)rr;
-                        gl = (gg > 4064UL) ? 4064U : (uint16_t)gg;
-                        bl = (bb > 4064UL) ? 4064U : (uint16_t)bb;
+                        rl = (rr > 16383UL) ? 16383U : (uint16_t)rr;
+                        gl = (gg > 16383UL) ? 16383U : (uint16_t)gg;
+                        bl = (bb > 16383UL) ? 16383U : (uint16_t)bb;
                     }
 
                     uint8_t sr, sg, sb;
