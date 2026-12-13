@@ -45,6 +45,9 @@
 #define COM6      0x0F
 #define AEC       0x10
 #define CLKRC     0x11
+#define OV7725_CLKRC_RESERVED 0x80U /* Bit[7] reset default = 1 (datasheet p.13, Linux ov772x.c) */
+#define OV7725_CLKRC_FAST     (OV7725_CLKRC_RESERVED | 0x00U) /* 0x80: 22,959 lines/s (45fps @COM4=0x81) */
+#define OV7725_CLKRC_SLOW     (OV7725_CLKRC_RESERVED | 0x01U) /* 0x81: 11,480 lines/s (slow shutter 1/25..2s) */
 #define COM7      0x12
 #define COM8      0x13
 #define COM9      0x14
@@ -183,7 +186,7 @@ const uint8_t ov7725_init_reg_tbRAW[][2] =
 //	{COM7,      0x80}, /* 注册表重置 */
 
 	{COM4,      0x81}, /* 0x81 PLL 6x (18MHz PCLK, 45fps VGA RAW, 25% ADC/FPC margin -> 15F) */
-	{CLKRC,     0x00}, /* 0x00: 22,959 lines/s, 20.9ms rolling shutter (zero bus ringing) */
+	{CLKRC,     OV7725_CLKRC_FAST}, /* 0x80: preserve Bit[7] default; 22,959 lines/s, 20.9ms rolling shutter */
 	{COM2,      0x01}, /* Default 2x drive (gentle edges prevent FPC overshoot/crosstalk) */
     {COM7,      0x01}, /* Processed Bayer RAW (Bit4=0 enables 10-bit DSP Gamma -> 8-bit companding) */
 
@@ -211,13 +214,13 @@ const uint8_t ov7725_init_reg_tbRAW[][2] =
 
 	 {DSP_Ctrl1, 0x87}, /* 0x87: FIFO + 10-bit Gamma (GAM1..GAM15) + BPC/WPC; demosaic/matrix/SDE off */
 	 {DSP_Ctrl2, 0x00}, /*DSP有关缩放的功能*/
-	 {DSP_Ctrl3, 0x00}, /*DSP有关彩条、UV顺序*/
+	 {DSP_Ctrl3, 0x10}, /* 0x10: preserve Bit[4] reset default (color bar & power-down bits off) */
 	 {DSP_Ctrl4, 0x02}, /* 0x02: RAW8 post-Gamma companded output */
 
 		/*AGC AEC AWB*/
 	 {COM8,      0x02}, /*各种自动的总控制，0xf0关闭自动曝光/白平衡，0xff恢复默认。*/
 	 {COM6,      0x42}, /*自动窗口调整关闭*/
-	 {COM9,      0x70}, /*基于平均值自动曝光，自动ISO不允许*/
+	 {COM9,      0x4A}, /* 0x4A: reset default (32x ceiling, Bit[3] reserved=1, drop corrupt HREF) */
 	 {BDBase,    0x7F}, /*黑电平基准值，用于暗电流补偿。*/
 	 {BDMStep,   0x03},
 	 {AEW,       0x40}, /*0x24*/

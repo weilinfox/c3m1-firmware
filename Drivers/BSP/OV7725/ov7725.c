@@ -347,10 +347,10 @@ uint16_t ov7725_apply_always_raw_preview(uint8_t dial_pos, uint8_t iso_idx, uint
         ov7725_write_reg(COM8, 0x02U);
         ov7725_write_reg(COM5, 0x00U);
     }
-    if (!s_raw_cache_valid || s_raw_last_clkrc != 0x00U)
+    if (!s_raw_cache_valid || s_raw_last_clkrc != OV7725_CLKRC_FAST)
     {
-        ov7725_write_reg(CLKRC, 0x00U);
-        s_raw_last_clkrc = 0x00U;
+        ov7725_write_reg(CLKRC, OV7725_CLKRC_FAST);
+        s_raw_last_clkrc = OV7725_CLKRC_FAST;
     }
     if (!s_raw_cache_valid || s_raw_last_dummy != prev_dummy)
     {
@@ -445,8 +445,8 @@ void ov7725_apply_raw_exposure(uint8_t dial_pos, uint8_t iso_idx, uint16_t auto_
     if (dial_pos >= OV7725_SHUTTER_COUNT) dial_pos = 15U;
     if (iso_idx  >= OV7725_ISO_COUNT)     iso_idx  = 0U;
 
-    /* Slow shutters (9..14: 1/25..2s) drop CLKRC to 0x01 (11,480 lines/s) so 2s fits 16-bit AEC/DM_LN */
-    uint8_t clkrc = ov7725_is_slow_shutter(dial_pos) ? 0x01U : 0x00U;
+    /* Slow shutters (9..14: 1/25..2s) drop CLKRC to 0x81 (11,480 lines/s) so 2s fits 16-bit AEC/DM_LN */
+    uint8_t clkrc = ov7725_is_slow_shutter(dial_pos) ? OV7725_CLKRC_SLOW : OV7725_CLKRC_FAST;
     ov7725_write_reg(CLKRC, clkrc);
     ov7725_write_reg(COM8,  0x02U);
     ov7725_write_reg(COM5,  0x00U);
@@ -482,19 +482,19 @@ uint32_t ov7725_apply_exact_lines(uint32_t fast_lines, uint8_t gain_reg, uint8_t
     if (fast_lines < 1UL) fast_lines = 1UL;
     if (fast_lines > OV7725_MAX_FAST_LINES) fast_lines = OV7725_MAX_FAST_LINES;
 
-    /* Use CLKRC=0x00 (22,959 lines/s, fast 22ms readout) up to ~0.70s; CLKRC=0x01 up to 2.0s */
+    /* Use CLKRC=0x80 (22,959 lines/s, fast 22ms readout) up to ~0.70s; CLKRC=0x81 up to 2.0s */
     uint8_t  clkrc;
     uint16_t lines;
     uint32_t actual_fast;
     if (fast_lines <= 16000UL)
     {
-        clkrc       = 0x00U;
+        clkrc       = OV7725_CLKRC_FAST;
         lines       = (uint16_t)fast_lines;
         actual_fast = (uint32_t)lines;
     }
     else
     {
-        clkrc       = 0x01U;
+        clkrc       = OV7725_CLKRC_SLOW;
         uint32_t hl = (fast_lines + 1UL) >> 1;
         if (hl < 1UL)     hl = 1UL;
         if (hl > 22959UL) hl = 22959UL;
@@ -540,7 +540,7 @@ uint32_t ov7725_apply_exact_lines(uint32_t fast_lines, uint8_t gain_reg, uint8_t
 
     if (out_is_slow_clk != NULL)
     {
-        *out_is_slow_clk = (clkrc != 0x00U) ? 1U : 0U;
+        *out_is_slow_clk = (clkrc != OV7725_CLKRC_FAST) ? 1U : 0U;
     }
     return actual_fast;
 }
