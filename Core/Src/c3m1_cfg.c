@@ -44,14 +44,14 @@ static const c3m1_lens_profile_t s_lens_profiles[C3M1_LENS_PROFILE_COUNT] = {
         .distort    = -36, /* -36 * 0.002 = -0.072 */
         .vignette   = 23U, /*  23 * 0.05  = +1.15  */
     },
-    /* 2: Wide C3M1 ~36mm-eq lens (4mm f/2.1, distortion & vignette pending calibration) */
+    /* 2: Wide C3M1 ~36mm-eq lens (4mm f/2.1, kr1 = -0.100, flat-field vignette k0 = +1.30) */
     {
         .menu_label = "C3M1 4mm F2.1",
         .exif_name  = "C3M1 4mm F2.1",
         .focal_mm   = 4U,
         .fnum_x10   = 21U,
-        .distort    = 0,
-        .vignette   = 0U,
+        .distort    = -50, /* -50 * 0.002 = -0.100 */
+        .vignette   = 26U, /*  26 * 0.05  = +1.30  */
     },
 };
 

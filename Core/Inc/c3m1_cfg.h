@@ -108,7 +108,7 @@
 /* Lens profile list (selecting a preset auto-fills FOCAL, APERTURE, DIST, VIG and writes EXIF LensModel) */
 #define C3M1_LENS_PROFILE_UNKNOWN   0U /* Unknown lens (default) */
 #define C3M1_LENS_PROFILE_STOCK_6MM 1U /* Stock C3M1 ~54mm-eq lens: 6mm F1.6 (kr1=-0.072, k0=+1.15) */
-#define C3M1_LENS_PROFILE_WIDE_4MM  2U /* Wide C3M1 ~36mm-eq lens: 4mm F2.1 (kr1=0, k0=0 pending calibration) */
+#define C3M1_LENS_PROFILE_WIDE_4MM  2U /* Wide C3M1 ~36mm-eq lens: 4mm F2.1 (kr1=-0.100, k0=+1.30) */
 #define C3M1_LENS_PROFILE_COUNT     3U
 
 typedef struct
