@@ -6,6 +6,31 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.7] - 2026-12-14
+
+See [docs/releases/v0.2.7.md](./docs/releases/v0.2.7.md) for detailed release notes.
+
+### Added
+- **In-Camera Per-Body Dark-Frame Black-Level Calibration (`Core/Inc/c3m1_cfg.h`, `Core/Src/c3m1_cfg.c`, `Core/Src/main.c`, `Core/Src/menu.c`, `Core/Inc/c3m1_i18n.h`, `Core/Src/c3m1_i18n.c`, `Core/Inc/c3m1_cjk_font.h`, `Drivers/BSP/OV7725/ov7725*`)**:
+  - Replaced legacy single-unit 36 MHz black-level tables with a universal 12 MHz uncalibrated fallback (`TGT_* = 0x80`, symmetric 4-channel `1×: 16 ADU → ≥16×: 0 ADU`);
+  - Added `CAMERA SETTINGS > DARK CALIBRATION` (4-language UI + regenerated `447`-glyph CJK font) that measures 4 gain anchors (`[1×, 4×, 16×, 31×]`, `settle = 8` frames, light-leak guard, actual dark frames counted into `ShutterCount`) and persists an independent 44-byte strict-8.3 per-body file `0:CAYE_CFG/BL<6HEX>.BIN` keyed by 24-bit CRC-32 of the STM32 96-bit UID (`.TMP` atomic write/recovery, zero `c3m1.cfg` schema change, `FORMAT SD` preservation, automatic `TGT = 0x80` isolation inside `opt_rx_run_modal`, cross-body verified on two units).
+- **ISO-Scaled DNG `NoiseProfile` (`0xC761`) (`Core/Src/c3m1_dng.c`)**:
+  - Replaced fixed ISO-100 noise pairs with pure-integer IEEE-754 binary64 encoding (`f64_rat_bits`, 0 soft-float) scaling dynamically with `exif->iso` (`S = 8.85e-4·(ISO/100)`, `O = 1.00e-6·(ISO/100)²`).
+- **Calibrated `C3M1 4mm F2.1` Lens Preset & Bundled Film-Inspired 3D LUTs (`Core/Src/c3m1_cfg.c`, `luts/{p400,p400_plus,g200,g200_v,c800}.{c3f,cube}`, `scripts/gen_{p400,g200,c800}_lut.py`)**:
+  - Populated `C3M1 4mm F2.1` calibration (`distort = -0.100`, `vignette = +1.30`);
+  - Added parametric film-inspired 3D LUTs (`P400 / P400Plus`, `G200 / G200V`, `C800` tungsten cinema) and GitHub Pages bilingual online optical flasher & LUT catalog (`tools/c3m1_optical_tx.html`).
+
+### Improved
+- **Expanded Optical Center Range to `±120 px` (`Core/Inc/c3m1_cfg.h`, `Core/Inc/c3m1_dng.h`, `Core/Inc/c3m1_jpeg.h`, `Core/Src/c3m1_dng.c`, `Core/Src/c3m1_jpeg.c`, `Core/Src/c3m1_opt_rx.c`, `Core/Src/menu.c`, `Core/Src/playback.c`)**:
+  - Expanded `LENS PROFILES > OPTICAL CENTER` from `±64 px` to `±120 px` (`step = 2 px`, exact 1:1 `240 px` menu ruler, zero `c3m1.cfg` schema change, `+0 B` `.bss`), synchronized with `|kr1| <= 0.160 (4/25)`, `super16` 3-row edge safety margin (`0` ring overwrites across all 4 quadrants), and DNG playback limits (`k0 <= 6.0`, `crop_w <= 343`, `cy_q16` ULP margin).
+- **Full-Pipeline White-Point Normalization & High-Signal Vignette Headroom (`Core/Src/main.c`, `Core/Src/c3m1_jpeg.c`, `Core/Src/playback.c`)**:
+  - Unified `4064 / (4064 - BL_c)` white-point normalization across live viewfinder LUT, DNG thumbnails, Color/B&W JPEG, DNG playback, 1X/4X AE/ETTR metering, and AWB; aligned per-frame HDR `unstep` and removed premature `4064` vignette pre-clamping on thumbnails, playback, and unwarped Color JPEG.
+
+### Fixed
+- **OV7725 Datasheet-Compliant Single 12 MHz Clock & Register Cleanup (`Drivers/BSP/OV7725/ov7725*`, `Core/Src/main.c`, `Core/Inc/c3m1_jpeg.h`, `tools/c3m1_optical_tx.html`, `docs/sensor_clock_review.md`, `docs/ov7725_experiments*.md`)**:
+  - Migrated OV7725 to single datasheet-compliant 12 MHz internal clock / 6 MHz PCLK (`COM4=0x41`, `CLKRC=0x81`, `COM2=0x00`, `7,653 lines/s`, 15.0 fps) and preserved OV7725 v1.2 Table 6 reset defaults (`CLKRC[7]`, `COM4[0]`, `COM5`, `COM13[1:0]`, `DSP_Ctrl3[4]`, `AWB_Ctrl0[5]`), completely eliminating overclock-induced vertical striping and dark-band ghosting across sensor batches;
+  - Rescaled all 15 shutter LUT entries, P-curve, AWB daylight sky guard (`aec <= 8`), slow-shutter/wake/HDR/JSR timeouts, `C3M1_OV7725_UNSTEP_MAX_AEC = 350U`, and optical TX default frame rate (`5 FPS`).
+
 ## [v0.2.6] - 2026-12-05
 
 See [docs/releases/v0.2.6.md](./docs/releases/v0.2.6.md) for detailed release notes.

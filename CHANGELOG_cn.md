@@ -6,6 +6,31 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.7] - 2026-12-14
+
+详细发布说明见 [docs/releases/v0.2.7_cn.md](./docs/releases/v0.2.7_cn.md)。
+
+### Added
+- **机内按机身独立黑场校准（`Core/Inc/c3m1_cfg.h`、`Core/Src/c3m1_cfg.c`、`Core/Src/main.c`、`Core/Src/menu.c`、`Core/Inc/c3m1_i18n.h`、`Core/Src/c3m1_i18n.c`、`Core/Inc/c3m1_cjk_font.h`、`Drivers/BSP/OV7725/ov7725*`）**：
+  - 移除旧 36 MHz 单机硬编码黑电平表，未校准时统一使用全 OV7725 通用 12 MHz 默认表（`TGT_* = 0x80`，四通道对称 `1×: 16 ADU → ≥16×: 0 ADU`）；
+  - 新增 `CAMERA SETTINGS > DARK CALIBRATION / 黑场校准`（四语菜单 + 447 字 CJK 点阵字库），自动采集 4 档增益锚点（`[1×, 4×, 16×, 31×]`，`settle = 8` 帧，漏光拦截，实际暗帧数计入 `ShutterCount`），按 STM32 96-bit UID 24-bit CRC-32 哈希写入独立 44 字节严格 8.3 短文件名 `0:CAYE_CFG/BL<6HEX>.BIN`（`.TMP` 原子写/恢复，零 `c3m1.cfg` schema 改动，`FORMAT SD` 自动保留，`opt_rx` 自动临时切回 `TGT = 0x80`，已在双机跨卡交叉验证通过）。
+- **DNG `NoiseProfile` (`0xC761`) 随 ISO 动态缩放（`Core/Src/c3m1_dng.c`）**：
+  - 替换原固定 ISO 100 噪声对，采用纯整数 IEEE-754 binary64 编码器（`f64_rat_bits`，0 soft-float）按 `S = 8.85×10⁻⁴·(ISO/100)`、`O = 1.00×10⁻⁶·(ISO/100)²` 随 `exif->iso` 动态输出。
+- **`C3M1 4mm F2.1` 镜头标定预设、胶片风格 3D LUT 与在线光传页（`Core/Src/c3m1_cfg.c`、`luts/{p400,p400_plus,g200,g200_v,c800}.{c3f,cube}`、`scripts/gen_{p400,g200,c800}_lut.py`、`tools/c3m1_optical_tx.html`）**：
+  - 写入 `C3M1 4mm F2.1` 实测畸变（`-0.100`）与暗角（`+1.30`）标定参数；
+  - 新增 `P400 / P400Plus`、`G200 / G200V`、`C800` 钨丝灯电影参数化胶片风格 3D LUT 及 GitHub Pages 双语在线无线光传固件/滤镜目录。
+
+### Improved
+- **光心偏心校准范围扩展至 `±120 px`（`Core/Inc/c3m1_cfg.h`、`Core/Inc/c3m1_dng.h`、`Core/Inc/c3m1_jpeg.h`、`Core/Src/c3m1_dng.c`、`Core/Src/c3m1_jpeg.c`、`Core/Src/c3m1_opt_rx.c`、`Core/Src/menu.c`、`Core/Src/playback.c`）**：
+  - 将 `LENS PROFILES > OPTICAL CENTER` 从 `±64 px` 扩至 `±120 px`（`2 px` 步进，严格 1:1 匹配菜单 `240 px` 标尺，零 `c3m1.cfg` schema 改动、`+0 B .bss`），同步更新 `|kr1| <= 0.160 (4/25)` 护栏、`super16` 3 行边界安全裕量（全四象限 0 覆写）以及 DNG 回看解析上限（`k0 <= 6.0`、`crop_w <= 343`、`cy_q16` ULP 余量）。
+- **全管线白点归一化与高光暗角裕量统一（`Core/Src/main.c`、`Core/Src/c3m1_jpeg.c`、`Core/Src/playback.c`）**：
+  - 取景器 LUT、DNG 缩略图、彩色/黑白 JPEG、DNG 回看、1X/4X AE/ETTR 测光与 AWB 全面补齐 `4064 / (4064 - BL_c)` 白点归一化；对齐 HDR 逐帧 `unstep` 并解除缩略图、回看与无畸变彩色 JPEG 的过早 `4064` 暗角预截顶。
+
+### Fixed
+- **OV7725 手册合规单 12 MHz 时钟迁移与寄存器规范清理（`Drivers/BSP/OV7725/ov7725*`、`Core/Src/main.c`、`Core/Inc/c3m1_jpeg.h`、`tools/c3m1_optical_tx.html`、`docs/sensor_clock_review.md`、`docs/ov7725_experiments*.md`）**：
+  - 将 OV7725 迁至符合手册 ADC 上限的单一 **12 MHz 内部时钟 / 6 MHz PCLK**（`COM4=0x41`、`CLKRC=0x81`、`COM2=0x00`、`7,653 lines/s`、`15.0 fps`），并严格保留手册 v1.2 Table 6 复位默认保留位（`CLKRC[7]`、`COM4[0]`、`COM5`、`COM13[1:0]`、`DSP_Ctrl3[4]`、`AWB_Ctrl0[5]`），根除部分批次芯片在 36/24/18 MHz 超频下出现的竖条纹、灯源上下对称黑块与重影异常；
+  - 全量重算 15 档快门表、P 曲线、AWB 晴天蓝天护栏（`aec <= 8`）、慢门/唤醒/HDR/JSR 超时、`C3M1_OV7725_UNSTEP_MAX_AEC = 350U`，并将光传网页默认帧率下调至 `5 FPS` 匹配 15 fps 接收物理上限。
+
 ## [v0.2.6] - 2026-12-05
 
 详细发布说明见 [docs/releases/v0.2.6_cn.md](./docs/releases/v0.2.6_cn.md)。
