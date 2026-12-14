@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_log.h
  * @brief       Compile-time UART debug logging gate (default OFF in production; build with `make DEBUG_LOG=1`).

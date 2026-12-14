@@ -2,6 +2,7 @@
  * @file        led.h
  * @brief       C3M1 status LED driver (LED1 on PD9, open-drain active LOW).
  *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
  */
 
 #ifndef C3M1_LED_H_

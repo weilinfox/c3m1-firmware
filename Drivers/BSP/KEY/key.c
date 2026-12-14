@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        key.c
  * @brief       C3M1 non-blocking debounced button, film lever & BCD dial driver.

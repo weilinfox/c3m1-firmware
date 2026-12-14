@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        playback.c
  * @brief       On-camera photo playback (DNG embedded preview / legacy RAW / Baseline JPEG,

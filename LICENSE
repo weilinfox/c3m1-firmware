@@ -1,32 +1,57 @@
-Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 
-本作品遵循以下法律许可：
-Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
-https://creativecommons.org/licenses/by-nc-sa/4.0/
+Copyright (c) weilinfox and c3m1-firmware contributors
+(https://github.com/weilinfox/c3m1-firmware)
+
+Unless otherwise noted in NOTICE, all original and independently rewritten
+firmware source code, bootloader code, build scripts, host tools, LUT
+generators, LUT files, and documentation in this repository are
+dual-licensed under your choice of either:
+
+  1. PolyForm Noncommercial License 1.0.0 (PolyForm-Noncommercial-1.0.0)
+     - Noncommercial use only; no copyleft source-disclosure requirement.
+     - Full text: LICENSE-POLYFORM-NC
+     - Official URL: https://polyformproject.org/licenses/noncommercial/1.0.0
+
+  OR
+
+  2. Mulan Public License, Version 2 (MulanPubL-2.0 / 木兰公共许可证，第2版)
+     - Commercial use permitted under strong copyleft obligations
+       (distribution and network/online service delivery of Derivative
+       Works must disclose Corresponding Source Code under MulanPubL-2.0).
+     - Full bilingual text: LICENSE-MULANPUBL
+     - Official URL: http://license.coscl.org.cn/MulanPubL-2.0
+
+You may choose either license at your option.
 
 ========================================================================
+本仓库（除 NOTICE 中另行注明的第三方组件、保留徽标与 `c3m1-factory-patch/`
+目录外）采用双许可证（二选一，OR）授权，您可任选其一遵守：
 
-You are free to:
-  - Share — copy and redistribute the material in any medium or format
-  - Adapt — remix, transform, and build upon the material
+  1. PolyForm Noncommercial License 1.0.0（详见 LICENSE-POLYFORM-NC）
+     - 仅限非商业用途；修改后不强制开源源码。
 
-Under the following terms:
-  - Attribution — You must give appropriate credit, provide a link to the
-    license, and indicate if changes were made.
-  - NonCommercial — You may not use the material for commercial purposes.
-  - ShareAlike — If you remix, transform, or build upon the material, you
-    must distribute your contributions under the same license as the original.
-  - No additional restrictions — You may not apply legal terms or
-    technological measures that legally restrict others from doing anything
-    the license permits.
+  或（OR）
 
-Full Legal Code:
-https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+  2. 木兰公共许可证，第2版 / MulanPubL-2.0（详见 LICENSE-MULANPUBL）
+     - 允许商业用途，但具有强传染性：以任何形式分发或通过网络提供服务时，
+       必须按木兰公共许可证第2版公开衍生作品的对应源代码。
 
 ========================================================================
-Third-Party Components Notice:
-  - Drivers/STM32F1xx_HAL_Driver & Drivers/CMSIS: STMicroelectronics / ARM
-    (see Drivers/STM32F1xx_HAL_Driver/LICENSE.txt and file headers)
-  - Middlewares/Third_Party/FatFs: FatFs by ChaN (BSD-style license)
-  - Original hardware & baseline firmware: C3M1 (C3MarkI) open-source
-    release (CAYE Technology / based on ALIENTEK STM32F103 reference code)
+Important Notices for Commercial Redistribution (MulanPubL-2.0):
+  1. Reserved Boot Branding (`Core/Src/boot_anim.c`):
+     The `白玉楼制作所` emblem (`s_org_logo`) and brand name are All Rights
+     Reserved and excluded from MulanPubL-2.0 commercial grants. Commercial
+     redistributors MUST build with `make C3M1_BOOT_LOGO=0` (or replace the
+     boot artwork with their own branding).
+  2. Separately Licensed Subdirectory (`c3m1-factory-patch/`) & Git History:
+     - `c3m1-factory-patch/` is separately licensed under CC BY-NC-SA 4.0
+       (NonCommercial; see `c3m1-factory-patch/LICENSE`).
+     - Historical Git commits `<= v0.2.7` (`2c3de95`) remain under their
+       historical licenses (including CC BY-NC-SA 4.0 and legacy vendor files).
+     - Commercial redistributors choosing MulanPubL-2.0 MUST exclude
+       `c3m1-factory-patch/` and pre-relicensing Git history (`<= v0.2.7`).
+  3. Third-Party Notices & Embedded Fonts:
+     See `NOTICE` and `LICENSE-OFL` for required third-party attributions
+     (STMicroelectronics BSD-3-Clause, Arm CMSIS Apache-2.0, ChaN FatFs,
+     Independent JPEG Group, and Google Noto Sans CJK SIL OFL-1.1).

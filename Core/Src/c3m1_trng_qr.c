@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_trng_qr.c
  * @brief       Pure-integer SHA-256, RFC 4648 Base64, and minimal ISO/IEC 18004

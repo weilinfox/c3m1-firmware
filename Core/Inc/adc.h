@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file    adc.h
  * @brief   C3M1 battery voltage ADC1 driver (PA1 / ADC1_IN1, 10k/10k divider).

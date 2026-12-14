@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file c3m1_srgb4065.h
  * @brief Pre-interpolated 4,065-entry 12-bit linear -> 8-bit sRGB LUT in Flash

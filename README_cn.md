@@ -7,7 +7,7 @@
 [![Last Commit](https://img.shields.io/github/last-commit/weilinfox/c3m1-firmware?label=last%20commit)](https://github.com/weilinfox/c3m1-firmware/commits/main)
 ![MCU](https://img.shields.io/badge/MCU-STM32F103ZET6-03234B?logo=stmicroelectronics&logoColor=white)
 ![Sensor](https://img.shields.io/badge/Sensor-OV7725%20RAW-555555)
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](./LICENSE)
+[![License: PolyForm NC 1.0.0 OR MulanPubL 2.0](https://img.shields.io/badge/License-PolyForm%20NC%201.0.0%20%7C%20MulanPubL%202.0-lightgrey.svg)](./LICENSE)
 
 适配 **C3M1 / C3MarkI 量产硬件** 的开源 STM32F103ZET6 RAW 数码相机固件。
 
@@ -208,10 +208,17 @@
 
 ## 许可证
 
-本作品遵循以下法律许可：[Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/)，详见 [LICENSE](./LICENSE)。
+本仓库中所有原创及独立重写的固件源码、Bootloader、脚本、上位机工具、LUT 与文档（不含 `c3m1-factory-patch/`、保留开屏徽标及 [NOTICE](./NOTICE) 中列明的第三方组件）采用**双协议（二选一，`PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0`）**授权——详见 [LICENSE](./LICENSE) 与 [NOTICE](./NOTICE)：
 
-- **第三方与素材声明**：
-  - 第三方底层库（STM32F1 HAL / CMSIS、FatFs）继续遵循其各自原有许可协议。
-  - 开机动画所用徽标（Logo）归 **白玉楼制作所** 所有。
-  - 开机动画中的「白玉楼制作所」6 枚 24×24 点阵字模由开源字体 **Google Noto Sans CJK SC (DemiLight)** 光栅化生成，遵循 [SIL Open Font License 1.1 (OFL-1.1)](https://scripts.sil.org/OFL)。
-- **原始硬件与基线代码来源**：C3M1 (C3MarkI) 开源资料包（基于正点原子 STM32F103 示例改造），本仓库在其基础上完成量产板适配、常驻 RAW 微单化重构、菜单配置系统与缺陷修复，按相同许可共享，仅供非商业学习研究使用。
+- **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)**（[LICENSE-POLYFORM-NC](./LICENSE-POLYFORM-NC)）——仅限非商业用途，修改后不强制开源源码；
+- **[木兰公共许可证，第2版（`MulanPubL-2.0`）](http://license.coscl.org.cn/MulanPubL-2.0)**（[LICENSE-MULANPUBL](./LICENSE-MULANPUBL)）——允许商业用途，但具备强传染性（分发硬件/固件或提供在线服务时，必须按 `MulanPubL-2.0` 公开衍生作品对应源代码）。
+
+- **选择 `MulanPubL-2.0` 商业再分发的必须排除项**：
+  - **保留开屏徽标**：`Core/Src/boot_anim.c` 中的「白玉楼制作所」徽标与名称保留全部权利（不含在 `MulanPubL-2.0` 授权内）；商业再分发时**必须**使用 `make C3M1_BOOT_LOGO=0` 编译移除（或替换为自有品牌标识）。
+  - **原厂固件补丁与历史提交**：`c3m1-factory-patch/` 目录单独保留 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（[c3m1-factory-patch/LICENSE](./c3m1-factory-patch/LICENSE)），`<= v0.2.7` 的历史 Git 提交亦保留其历史许可；商业再分发时**必须**排除 `c3m1-factory-patch/` 与历史提交。
+- **第三方组件与素材声明**（完整清单见 [NOTICE](./NOTICE)）：
+  - **STM32F1xx HAL 驱动与 STM32CubeMX 模板**：STMicroelectronics（BSD-3-Clause）。
+  - **ARM CMSIS**：Arm Limited（Apache-2.0）。
+  - **FatFs R0.15a**：ChaN（FatFs 类 BSD 许可）。
+  - **Independent JPEG Group（IJG）**：本软件部分基于 Independent JPEG Group 的工作（`c3m1_jpeg.c` / `c3m1_jdec.c` 整数 DCT/IDCT）。
+  - **内置点阵字库**（`Drivers/BSP/LCD/lcdfont.h`、`Core/Inc/c3m1_cjk_font.h` 及 `Core/Src/boot_anim.c` 中 `s_org_name_24`）：由 **Google Noto Sans CJK**（`Copyright 2014-2021 Adobe / Google LLC`）光栅化生成，字模表单独遵循 [SIL Open Font License 1.1（OFL-1.1）](./LICENSE-OFL)。

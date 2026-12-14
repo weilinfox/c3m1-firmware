@@ -3,6 +3,7 @@
  * @brief       C3M1 (C3MarkI) Digital RAW Camera Firmware
  *              MCU: STM32F103ZET6 | CMOS: OV7725 + AL422B | LCD: 2.0" ST7789V3 (8-bit FSMC)
  *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
  *
  * SystemClock_Config() and Error_Handler() retain standard STM32CubeMX HAL
  * initialization sequences (Copyright (c) STMicroelectronics, BSD-3-Clause).

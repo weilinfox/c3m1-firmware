@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_clock.c
  * @brief       Software real-time clock anchored to 2000-01-01 00:00:00 (epoch = 0).

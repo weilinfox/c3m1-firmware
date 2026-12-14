@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        ov7725cfg.h
  * @brief       OV7725 Datasheet v1.2 register addresses and C3M1 12 MHz 644x480 Bayer RAW init table.

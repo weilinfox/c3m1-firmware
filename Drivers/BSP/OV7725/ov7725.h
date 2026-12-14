@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        ov7725.h
  * @brief       C3M1 OV7725 sensor + AL422B FIFO control and manual/auto exposure API.

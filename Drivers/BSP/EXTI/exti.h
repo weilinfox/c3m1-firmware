@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        exti.h
  * @brief       OV7725 VSYNC external-interrupt frame-lock state machine for C3M1.

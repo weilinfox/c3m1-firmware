@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 """
 Generate the Clear-S translucent/airy 3D LUT (inspired by Panasonic LUMIX Clear-S,
 Standard-base sRGB) tuned for C3M1's sRGB SOOC pipeline, exporting both a standard

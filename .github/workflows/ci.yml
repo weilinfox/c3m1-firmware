@@ -23,10 +23,15 @@ jobs:
           brew install --cask gcc-arm-embedded
           arm-none-eabi-gcc --version
 
-      - name: Build dual-partition firmware
+      - name: Build dual-partition firmware (C3M1_BOOT_LOGO=0 commercial & default)
         run: |
           make clean
-          make -j"$(sysctl -n hw.ncpu)"
+          make -j"$(sysctl -n hw.ncpu)" C3M1_BOOT_LOGO=0
+          if arm-none-eabi-nm build/app/c3m1_app.elf | grep -qE "s_org_logo|s_org_name_24"; then
+            echo "::error::Reserved boot logo symbols leaked into C3M1_BOOT_LOGO=0 build"
+            exit 1
+          fi
+          make -j"$(sysctl -n hw.ncpu)" C3M1_BOOT_LOGO=1
 
       - name: Verify CJK font coverage and i18n layout
         run: python3 scripts/gen_cjk_font.py --check-coverage
@@ -75,4 +80,11 @@ jobs:
             build/bootloader/c3m1_bootloader.map
             build/app/c3m1_app.elf
             build/app/c3m1_app.map
+            LICENSE
+            LICENSE-POLYFORM-NC
+            LICENSE-MULANPUBL
+            LICENSE-OFL
+            LICENSE-BSD-3-STM32HAL
+            Drivers/CMSIS/LICENSE.txt
+            NOTICE
           retention-days: 14

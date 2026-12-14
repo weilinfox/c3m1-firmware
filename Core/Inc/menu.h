@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        menu.h
  * @brief       4-language camera menu UI for C3M1 (dial navigation, SHOT confirm, ASA back).

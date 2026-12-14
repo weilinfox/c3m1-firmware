@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_cfg.c
  * @brief       SD-card binary configuration loader/saver (0:CAYE_CFG/c3m1.cfg).

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 """
 C3M1 v0.2.0 Firmware Packer & Intel HEX Merger (zero third-party dependencies).
 

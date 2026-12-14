@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_opt_rx.c
  * @brief       C3OPT v1 dual-layer RS FEC + 48x36 8-color projective optical decoder.

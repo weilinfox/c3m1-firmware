@@ -1,10 +1,19 @@
 /**
  * @file        boot_anim.c
  * @brief       Minimal ~0.5s startup animation for C3M1 firmware.
- *   Set C3M1_BOOT_LOGO=0 to compile out the 白玉楼制作所 emblem/title and
- *   display a neutral "C3M1" startup banner instead.
- *   The six 24x24 glyphs in `s_org_name_24` were rasterized from Google
- *   Noto Sans CJK SC DemiLight (SIL OFL-1.1).
+ *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
+ *
+ * Branding & Third-Party Asset Notice:
+ *   - When C3M1_BOOT_LOGO == 1 (default personal/upstream build), this file
+ *     includes the 32x27 emblem `s_org_logo` and "白玉楼制作所" brand title.
+ *     The emblem artwork and brand name belong to 白玉楼制作所 (All Rights
+ *     Reserved; excluded from MulanPubL-2.0 commercial grants).
+ *     Commercial redistributors under MulanPubL-2.0 MUST build with
+ *     `make C3M1_BOOT_LOGO=0` (or replace the artwork with their own branding).
+ *   - The six 24x24 glyphs in `s_org_name_24` were rasterized from Google
+ *     Noto Sans CJK SC DemiLight and remain separately licensed under
+ *     SIL Open Font License 1.1 (OFL-1.1); see LICENSE-OFL and NOTICE.
  */
 
 #include <stdio.h>

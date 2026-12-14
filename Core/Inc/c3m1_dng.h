@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_dng.h
  * @brief       DNG 1.4 (TIFF/EP) header builder with IFD0 160x120 RGB embedded preview

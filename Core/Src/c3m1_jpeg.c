@@ -2,6 +2,13 @@
  * @file        c3m1_jpeg.c
  * @brief       Pure-integer Baseline JPEG encoder (640x480 YCbCr 4:2:2, Q=96 Super Fine)
  *              for STM32F103ZET6 (zero float, zero heap, shared Bayer ring buffer).
+ *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
+ *
+ * Third-party attribution:
+ *   The integer forward DCT (fdct_islow_i8) is based in part on the work of the
+ *   Independent JPEG Group (IJG libjpeg jfdctint.c, Loeffler/Ligtenberg/Moschytz
+ *   algorithm). See NOTICE for details.
  */
 
 #pragma GCC optimize("O2")

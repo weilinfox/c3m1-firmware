@@ -67,13 +67,27 @@ jobs:
           cp build/c3m1_full.bin "dist/c3m1_full_${TAG}.bin"
           cp build/c3m1_app.c3fw "dist/c3m1_app_${TAG}.c3fw"
           cp build/c3m1_bootloader.hex "dist/c3m1_bootloader_${TAG}.hex"
+          cp LICENSE dist/LICENSE
+          cp LICENSE-POLYFORM-NC dist/LICENSE-POLYFORM-NC
+          cp LICENSE-MULANPUBL dist/LICENSE-MULANPUBL
+          cp LICENSE-OFL dist/LICENSE-OFL
+          cp LICENSE-BSD-3-STM32HAL dist/LICENSE-BSD-3-STM32HAL
+          cp Drivers/CMSIS/LICENSE.txt dist/LICENSE-APACHE-2.0-CMSIS.txt
+          cp NOTICE dist/NOTICE
           (
             cd dist
             shasum -a 256 \
               "c3m1_full_${TAG}.hex" \
               "c3m1_full_${TAG}.bin" \
               "c3m1_app_${TAG}.c3fw" \
-              "c3m1_bootloader_${TAG}.hex" > SHA256SUMS.txt
+              "c3m1_bootloader_${TAG}.hex" \
+              LICENSE \
+              LICENSE-POLYFORM-NC \
+              LICENSE-MULANPUBL \
+              LICENSE-OFL \
+              LICENSE-BSD-3-STM32HAL \
+              LICENSE-APACHE-2.0-CMSIS.txt \
+              NOTICE > SHA256SUMS.txt
           )
 
           GCC_VER="$(arm-none-eabi-gcc --version | head -n 1)"
@@ -93,6 +107,9 @@ jobs:
             echo '```text'
             cat dist/SHA256SUMS.txt
             echo '```'
+            echo "- **License**: Dual-licensed under [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) OR [Mulan Public License, Version 2 (MulanPubL-2.0)](http://license.coscl.org.cn/MulanPubL-2.0) (see attached \`LICENSE\`, \`LICENSE-POLYFORM-NC\`, \`LICENSE-MULANPUBL\`, \`LICENSE-OFL\`, third-party license texts, and \`NOTICE\`)"
+            echo "- \`$(head -n 1 NOTICE)\`"
+            echo "- *This software is based in part on the work of the Independent JPEG Group.*"
           } >> dist/release_body.md
 
       - name: Publish GitHub Pre-release
@@ -104,6 +121,13 @@ jobs:
             "dist/c3m1_full_${TAG}.bin"
             "dist/c3m1_app_${TAG}.c3fw"
             "dist/c3m1_bootloader_${TAG}.hex"
+            "dist/LICENSE"
+            "dist/LICENSE-POLYFORM-NC"
+            "dist/LICENSE-MULANPUBL"
+            "dist/LICENSE-OFL"
+            "dist/LICENSE-BSD-3-STM32HAL"
+            "dist/LICENSE-APACHE-2.0-CMSIS.txt"
+            "dist/NOTICE"
             "dist/SHA256SUMS.txt"
           )
 

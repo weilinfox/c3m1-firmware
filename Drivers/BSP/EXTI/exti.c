@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        exti.c
  * @brief       OV7725 VSYNC rising-edge callback managing AL422B non-concurrent frame capture.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        sccb.c
  * @brief       2-wire open-drain SCCB bit-bang driver (~100 kHz) for C3M1 OV7725.

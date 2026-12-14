@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_ui_text.h
  * @brief       UTF-8 mixed ASCII + 2-bit anti-aliased CJK (16x16 / 12x12) text renderer for ST7789V3.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        lcd.c
  * @brief       C3M1 2.0-inch IPS ST7789V3 8-bit 8080 FSMC LCD driver (320x240 landscape).

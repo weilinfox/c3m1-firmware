@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_lut_candy.h
  * @brief       Built-in 9x9x9 RGB8 3D LUTs (3 x 2,187 B Flash .rodata, 0 B .bss):

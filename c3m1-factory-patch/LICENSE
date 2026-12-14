@@ -1,0 +1,41 @@
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+
+This license applies specifically to the `c3m1-factory-patch/` directory,
+which contains unmodified stock C3M1 (C3MarkI) factory firmware binary dumps
+(`C3M1生产烧录.hex`, `c3m1_board_backup.bin`) and binary patch artifacts derived
+directly from the stock factory firmware.
+
+本目录（`c3m1-factory-patch/`）内包含 C3M1 (C3MarkI) 原厂量产固件二进制镜像及其
+定向二进制补丁产物，单独遵循以下法律许可：
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+========================================================================
+
+You are free to:
+  - Share — copy and redistribute the material in any medium or format
+  - Adapt — remix, transform, and build upon the material
+
+Under the following terms:
+  - Attribution — You must give appropriate credit, provide a link to the
+    license, and indicate if changes were made.
+  - NonCommercial — You may not use the material for commercial purposes.
+  - ShareAlike — If you remix, transform, or build upon the material, you
+    must distribute your contributions under the same license as the original.
+  - No additional restrictions — You may not apply legal terms or
+    technological measures that legally restrict others from doing anything
+    the license permits.
+
+Full Legal Code:
+https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+========================================================================
+Attribution:
+  - Stock factory firmware binary: C3M1 (C3MarkI) open-source hardware/firmware
+    release (CAYE Technology).
+  - The parent repository's independently rewritten firmware source code
+    outside this directory is dual-licensed separately under
+    `PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0`
+    (see `../LICENSE`, `../LICENSE-POLYFORM-NC`, `../LICENSE-MULANPUBL`,
+    and `../NOTICE`). Commercial redistributors choosing MulanPubL-2.0
+    must exclude this `c3m1-factory-patch/` directory.

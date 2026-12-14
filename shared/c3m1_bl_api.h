@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_bl_api.h
  * @brief       Shared Flash/SRAM partition map, Bootloader Service Table (C3BL ABI),

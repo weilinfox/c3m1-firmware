@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_lut.c
  * @brief       SD-card external 9x9x9 3D LUT (.c3f) loader, directory scanner,

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_cfg.h
  * @brief       Persistent binary configuration stored on SD card at 0:CAYE_CFG/c3m1.cfg

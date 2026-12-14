@@ -2,6 +2,7 @@
  * @file        stmflash.c
  * @brief       STM32F103 internal Flash read helper & wear-leveled shutter counter page driver.
  *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
  */
 
 #include "stmflash.h"

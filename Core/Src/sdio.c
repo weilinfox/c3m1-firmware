@@ -12,6 +12,9 @@
   * This software is licensed under terms that can be found in the LICENSE file
   * in the root directory of this software component.
   * If no LICENSE file comes with this software, it is provided AS-IS.
+  *
+  * C3M1 modifications and DMA2 SDIO driver additions:
+  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
   ******************************************************************************
   */
 /* USER CODE END Header */

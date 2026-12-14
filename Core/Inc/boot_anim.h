@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        boot_anim.h
  * @brief       Minimal ~0.5s startup animation for 白玉楼制作所 (320x240 ST7789V3).

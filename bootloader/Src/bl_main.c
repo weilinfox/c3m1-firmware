@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        bl_main.c
  * @brief       C3M1 Bootloader entry: fast App CRC-32 boot (~15ms), 4X rescue mode,

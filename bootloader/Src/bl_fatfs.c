@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        bl_fatfs.c
  * @brief       Bootloader FatFs driver linkage & runtime get_fattime callback hook (zero unused FATFS/FIL RAM).

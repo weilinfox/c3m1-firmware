@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        bl_rtt.c
  * @brief       Shared zero-stdio SEGGER RTT file-transfer engine (ls / get / put) exported to

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 """
 Generate the CANDY pastel 3D LUT tuned for C3M1's sRGB SOOC pipeline,
 exporting both a standard 33x33x33 .cube and a C3M1 9x9x9 .c3f.

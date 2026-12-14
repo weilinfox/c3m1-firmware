@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        delay.c
  * @brief       Cortex-M3 SysTick polling delay implementation for C3M1 (STM32F103ZET6).

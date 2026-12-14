@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        bl_it.c
  * @brief       Bootloader interrupt handlers (SysTick, SDIO, DMA2_Channel4_5).

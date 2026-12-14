@@ -15,6 +15,7 @@
  *   Reads slot[1022..1023]; presence of "C3WL" selects WEAR-LVL, otherwise STOCK.
  *   Requires 0 B static SRAM buffer.
  *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
  */
 
 #ifndef C3M1_STMFLASH_H_

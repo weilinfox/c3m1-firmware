@@ -107,3 +107,9 @@ openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
 - 实机验证样本量有限：**每个补丁固件仅实机拍摄约 5 张照片进行验证，且测试环境仅有 2 张 SD 卡**，无法保证覆盖所有硬件批次、SD 卡型号或边界工况。
 - **外部用户如自行烧录使用本目录中的任何固件或脚本，一切风险与后果（包括但不限于刷写失败、数据丢失、硬件损坏等）均由使用者自行承担**；烧录前请务必自行备份原机固件并严格确认 3.3V SWD 接线安全。
 - **不信任 AI 的用户请勿使用**，直接保留原厂固件即可。
+
+---
+
+## 许可证
+
+本目录（`c3m1-factory-patch/`）内的原厂固件二进制镜像与定向二进制补丁产物单独遵循 **[Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/)**——详见 [LICENSE](./LICENSE)。上层目录中的固件源码采用 `PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0` 双协议授权（见 [../LICENSE](../LICENSE)）；选择 `MulanPubL-2.0` 进行商业再分发时必须排除本目录。

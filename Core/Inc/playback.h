@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        playback.h
  * @brief       On-camera photo playback (1X full-frame, 1:1 zoom & pan, paired DNG+JPG delete).

@@ -7,7 +7,7 @@
 [![Last Commit](https://img.shields.io/github/last-commit/weilinfox/c3m1-firmware?label=last%20commit)](https://github.com/weilinfox/c3m1-firmware/commits/main)
 ![MCU](https://img.shields.io/badge/MCU-STM32F103ZET6-03234B?logo=stmicroelectronics&logoColor=white)
 ![Sensor](https://img.shields.io/badge/Sensor-OV7725%20RAW-555555)
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](./LICENSE)
+[![License: PolyForm NC 1.0.0 OR MulanPubL 2.0](https://img.shields.io/badge/License-PolyForm%20NC%201.0.0%20%7C%20MulanPubL%202.0-lightgrey.svg)](./LICENSE)
 
 Open-source STM32F103ZET6 RAW digital camera firmware for **C3M1 / C3MarkI production hardware**.
 
@@ -208,10 +208,17 @@ When importing light frames and `CDIyyyyy_dark.dng` from a `CDIxxxxx_7 / _14 / _
 
 ## License
 
-This project is licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/) license — see [LICENSE](./LICENSE).
+All original and independently rewritten firmware source code, bootloader code, scripts, host tools, LUTs, and documentation in this repository (outside `c3m1-factory-patch/`, reserved boot branding, and third-party components listed in [NOTICE](./NOTICE)) are **dual-licensed** under your choice of either (`PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0`, see [LICENSE](./LICENSE) and [NOTICE](./NOTICE)):
 
-- **Third-Party & Asset Attributions**:
-  - Underlying third-party libraries (STM32F1 HAL / CMSIS, FatFs) remain under their respective original licenses.
-  - The boot splash logo belongs to **白玉楼制作所**.
-  - The six 24×24 bitmap glyphs for 「白玉楼制作所」 in the boot animation were rasterized from the open-source **Google Noto Sans CJK SC (DemiLight)** font under the [SIL Open Font License 1.1 (OFL-1.1)](https://scripts.sil.org/OFL).
-- **Original Hardware & Baseline Code Attribution**: Derived from the C3M1 (C3MarkI) open-source hardware/firmware package (based on ALIENTEK STM32F103 examples). This repository adapts it to the production PCB, refactors it into an always-on RAW mirrorless pipeline, adds the menu/config system, and fixes hardware/firmware bugs; shared under the same license for non-commercial study and research only.
+- **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)** ([LICENSE-POLYFORM-NC](./LICENSE-POLYFORM-NC)) — Noncommercial use only; no copyleft source-disclosure requirement.
+- **[Mulan Public License, Version 2 (`MulanPubL-2.0`)](http://license.coscl.org.cn/MulanPubL-2.0)** ([LICENSE-MULANPUBL](./LICENSE-MULANPUBL)) — Commercial use permitted under strong copyleft obligations (distributing binaries/hardware or providing online services requires disclosing Corresponding Source Code under `MulanPubL-2.0`).
+
+- **Mandatory Exclusions for Commercial Redistribution (`MulanPubL-2.0`)**:
+  - **Boot Splash Branding**: The `白玉楼制作所` emblem and brand title in `Core/Src/boot_anim.c` are All Rights Reserved (excluded from `MulanPubL-2.0` grants). Commercial redistributors **must** build with `make C3M1_BOOT_LOGO=0` (or replace them with their own branding).
+  - **Stock Factory Patches & Pre-Relicensing History**: `c3m1-factory-patch/` remains separately licensed under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** ([c3m1-factory-patch/LICENSE](./c3m1-factory-patch/LICENSE)), and historical Git commits `<= v0.2.7` remain under their historical licenses. Commercial redistributors under `MulanPubL-2.0` **must** exclude `c3m1-factory-patch/` and pre-relicensing Git history.
+- **Third-Party & Asset Attributions** (full details in [NOTICE](./NOTICE)):
+  - **STM32F1xx HAL Driver & STM32CubeMX boilerplate**: STMicroelectronics (BSD-3-Clause).
+  - **ARM CMSIS**: Arm Limited (Apache-2.0).
+  - **FatFs R0.15a**: ChaN (FatFs 1-clause BSD-style license).
+  - **Independent JPEG Group (IJG)**: This software is based in part on the work of the Independent JPEG Group (`c3m1_jpeg.c` / `c3m1_jdec.c` integer DCT/IDCT).
+  - **Embedded Bitmap Fonts** (`Drivers/BSP/LCD/lcdfont.h`, `Core/Inc/c3m1_cjk_font.h`, and `s_org_name_24` in `Core/Src/boot_anim.c`): Rasterized from **Google Noto Sans CJK** (`Copyright 2014-2021 Adobe / Google LLC`); these font tables remain separately licensed under [SIL Open Font License 1.1 (OFL-1.1)](./LICENSE-OFL).

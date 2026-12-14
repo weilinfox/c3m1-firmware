@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_i18n.h
  * @brief       4-language menu localization (English, Simplified Chinese, Hong Kong Traditional Chinese, Japanese).

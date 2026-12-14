@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 """
 Convert a standard .cube 3D LUT or generate a C3M1 SD-card external LUT (.c3f):
   - 3D Color (2,224 B, grid=9): 9x9x9 RGB8 3D LUT for color grading (and toned/creative monochrome)

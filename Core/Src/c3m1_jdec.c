@@ -1,6 +1,13 @@
 /**
  * @file        c3m1_jdec.c
  * @brief       Pure-integer streaming Baseline DCT JPEG decoder (IJG LLM integer IDCT).
+ *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
+ *
+ * Third-party attribution:
+ *   The integer inverse DCT (idct_islow) is based in part on the work of the
+ *   Independent JPEG Group (IJG libjpeg jidctint.c, Loeffler/Ligtenberg/Moschytz
+ *   algorithm). See NOTICE for details.
  */
 
 #pragma GCC optimize("O2")

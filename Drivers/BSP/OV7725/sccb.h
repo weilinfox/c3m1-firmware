@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        sccb.h
  * @brief       Two-wire open-drain SCCB bus interface for C3M1 OV7725 control (PD3 SCL, PG13 SDA).

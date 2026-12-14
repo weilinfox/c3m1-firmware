@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_ui_text.c
  * @brief       Zero-float, zero-heap UTF-8 mixed ASCII + 2-bit AA CJK text renderer.

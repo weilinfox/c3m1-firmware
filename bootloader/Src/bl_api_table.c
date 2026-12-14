@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        bl_api_table.c
  * @brief       Read-only Bootloader Service Jump Table placed at fixed address 0x08000200 (.bl_api_table).

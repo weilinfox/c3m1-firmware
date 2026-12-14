@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        bl_update.h
  * @brief       Bootloader App verification & safe SD-card .c3fw upgrade engine.

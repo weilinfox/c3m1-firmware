@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 """
 Build the static GitHub Pages site for the C3M1 Optical Firmware & LUT Transmitter.
 
@@ -49,8 +50,8 @@ LUT_CATALOG: Dict[str, Dict[str, Any]] = {
         "order": 10,
         "wb_hint": "AUTO / 5500K",
         "is_film_inspired": True,
-        "summary_en": "Portra 400-inspired look: warm skin tones, gentle highlights, soft greens (stylistic approximation, not a 1:1 film scan).",
-        "summary_zh": "仿 Portra 400 风格：肤色暖润、高光柔和、绿色清淡（风格仿色，非 1:1 底片复刻）。",
+        "summary_en": "Portrait Negative 400 look: warm skin tones, gentle highlights, soft greens (procedural film-style color grade).",
+        "summary_zh": "人像负片 400 风格：肤色暖润、高光柔和、绿色清淡（参数化胶片风格调色）。",
         "builtin": None,
     },
     "p400plus.c3f": {
@@ -58,15 +59,15 @@ LUT_CATALOG: Dict[str, Dict[str, Any]] = {
         "wb_hint": "AUTO / 5500K",
         "is_film_inspired": True,
         "summary_en": "Airy +1 EV overexposed take on P400 with lifted shadows and low-contrast highlights.",
-        "summary_zh": "仿 Portra 400 过曝一档的感觉：暗部更亮、反差更轻，偏空气感高调。",
+        "summary_zh": "空气感过曝版 P400：暗部更亮、反差更轻，偏柔和日系高调。",
         "builtin": None,
     },
     "g200.c3f": {
         "order": 30,
         "wb_hint": "5500K / AUTO",
         "is_film_inspired": True,
-        "summary_en": "Gold 200-inspired look: sunny golden warmth, amber highlights, clean shadows (stylistic approximation).",
-        "summary_zh": "仿 Gold 200 风格：阳光暖黄、高光偏琥珀、暗部干净（风格仿色，非 1:1 底片复刻）。",
+        "summary_en": "Warm Negative 200 look: sunny golden warmth, amber highlights, clean shadows (procedural film-style color grade).",
+        "summary_zh": "暖调负片 200 风格：阳光暖黄、高光偏琥珀、暗部干净（参数化胶片风格调色）。",
         "builtin": None,
     },
     "g200v.c3f": {
@@ -81,8 +82,8 @@ LUT_CATALOG: Dict[str, Dict[str, Any]] = {
         "order": 50,
         "wb_hint": "3200K / AUTO",
         "is_film_inspired": True,
-        "summary_en": "CineStill 800T-inspired tungsten night look: cool teal shadows, warm amber highlights.",
-        "summary_zh": "仿 CineStill 800T 夜景灯光卷：暗部青蓝、高光暖黄，适合夜拍霓虹和钨丝灯。",
+        "summary_en": "Tungsten Cinema 800T night look: cool teal shadows, warm amber highlights for neon and tungsten lighting.",
+        "summary_zh": "钨丝灯电影 800T 夜景风格：暗部青蓝、高光暖黄，适合夜拍霓虹和钨丝灯。",
         "builtin": None,
     },
     "silver.c3f": {
@@ -684,6 +685,21 @@ def build_site(args: argparse.Namespace) -> int:
 
     shutil.copy2(src_html, out_dir / "index.html")
     (out_dir / ".nojekyll").write_text("", encoding="ascii")
+
+    # Bundle all license & third-party notice files alongside web tool, LUTs, and mirrored .c3fw binaries
+    legal_files = [
+        (repo_root / "LICENSE", out_dir / "LICENSE"),
+        (repo_root / "LICENSE-POLYFORM-NC", out_dir / "LICENSE-POLYFORM-NC"),
+        (repo_root / "LICENSE-MULANPUBL", out_dir / "LICENSE-MULANPUBL"),
+        (repo_root / "LICENSE-OFL", out_dir / "LICENSE-OFL"),
+        (repo_root / "LICENSE-BSD-3-STM32HAL", out_dir / "LICENSE-BSD-3-STM32HAL"),
+        (repo_root / "Drivers" / "CMSIS" / "LICENSE.txt", out_dir / "LICENSE-APACHE-2.0-CMSIS.txt"),
+        (repo_root / "NOTICE", out_dir / "NOTICE"),
+    ]
+    for src_f, dst_f in legal_files:
+        if not src_f.is_file():
+            sys.exit(f"ERROR: Missing required license/notice file: {src_f}")
+        shutil.copy2(src_f, dst_f)
 
     luts = collect_luts(repo_root, out_dir)
     local_c3fw = [pathlib.Path(p).resolve() for p in (args.local_c3fw or [])]

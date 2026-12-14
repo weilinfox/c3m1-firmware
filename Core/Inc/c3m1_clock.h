@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_clock.h
  * @brief       Software real-time clock (2000..2099) seeded from firmware build time

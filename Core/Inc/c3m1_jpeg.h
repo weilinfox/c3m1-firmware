@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_jpeg.h
  * @brief       Streaming pure-integer Baseline JPEG encoder (640x480 YCbCr 4:2:2, Q=96 Super Fine)

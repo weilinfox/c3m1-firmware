@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        key.h
  * @brief       C3M1 top-board button, 16-position BCD shutter dial, and film lever driver.

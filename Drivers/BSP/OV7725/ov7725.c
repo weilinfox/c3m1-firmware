@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        ov7725.c
  * @brief       C3M1 OV7725 SCCB access, 12 MHz Bayer RAW initialization, and exposure control.

@@ -107,3 +107,9 @@ openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
 - Hardware test coverage is limited: **each patched firmware was verified with only ~5 test shots across 2 SD cards**, which cannot guarantee coverage of all hardware revisions, SD card models, or edge cases.
 - **External users who flash or run any firmware or script in this directory assume all risks and consequences (including but not limited to failed flashes, data loss, or hardware damage).** Always back up your own stock firmware and double-check 3.3V SWD wiring before flashing.
 - **If you do not trust AI-authored patches, do not use them** — stay on the stock factory firmware.
+
+---
+
+## License
+
+All stock factory firmware dumps and binary patch artifacts in this directory (`c3m1-factory-patch/`) are separately licensed under **[Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/)** — see [LICENSE](./LICENSE). The parent firmware repository outside this directory is dual-licensed under `PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0` (see [../LICENSE](../LICENSE)); commercial redistributors under `MulanPubL-2.0` must exclude this directory.

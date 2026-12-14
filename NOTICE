@@ -1,0 +1,97 @@
+Required Notice: Copyright (c) weilinfox and c3m1-firmware contributors (https://github.com/weilinfox/c3m1-firmware)
+
+========================================================================
+License Scope
+========================================================================
+
+Unless otherwise noted below, all original and independently rewritten
+firmware source code, bootloader code, build scripts, host tools, LUT
+generators, LUT files, and documentation in this repository are
+dual-licensed under your choice of either:
+  - PolyForm Noncommercial License 1.0.0 (`LICENSE-POLYFORM-NC`), OR
+  - Mulan Public License, Version 2 / MulanPubL-2.0 (`LICENSE-MULANPUBL`).
+See `LICENSE` in the repository root for details.
+
+========================================================================
+Mandatory Exclusions for Commercial Redistribution (MulanPubL-2.0)
+========================================================================
+
+1. Reserved Boot Splash Branding (`Core/Src/boot_anim.c`):
+   The 32x27 emblem (`s_org_logo`) and "白玉楼制作所" brand title belong to
+   白玉楼制作所 (All Rights Reserved; excluded from MulanPubL-2.0 grants).
+   Commercial redistributors under MulanPubL-2.0 MUST compile with
+   `make C3M1_BOOT_LOGO=0` (which removes both the emblem and brand glyphs)
+   or replace them with their own branding.
+
+2. Separately Licensed Subdirectory (`c3m1-factory-patch/`):
+   `c3m1-factory-patch/` contains unmodified stock C3M1 factory firmware
+   binary dumps (`C3M1生产烧录.hex`, `c3m1_board_backup.bin`) and minimal
+   binary patches derived from them. It is NOT linked into the firmware
+   build and is separately licensed under Creative Commons
+   Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0).
+   See `c3m1-factory-patch/LICENSE`. Commercial redistributors choosing
+   MulanPubL-2.0 MUST exclude `c3m1-factory-patch/`.
+
+3. Historical Git Commits (`<= v0.2.7` / `2c3de95`):
+   Historical commits prior to the driver rewrite and relicensing remain
+   under their original historical notices (including CC BY-NC-SA 4.0 and
+   legacy vendor files). Commercial redistributors choosing MulanPubL-2.0
+   MUST redistribute only from the relicensed tree and exclude pre-v0.2.7
+   Git history.
+
+========================================================================
+Third-Party Components, Embedded Fonts & Interoperability Notices
+========================================================================
+
+- STM32F1xx HAL Driver & STM32CubeMX Peripheral/Startup Boilerplate:
+  Copyright (c) STMicroelectronics. Licensed under BSD-3-Clause
+  (full text in `LICENSE-BSD-3-STM32HAL`; see also
+  `Drivers/STM32F1xx_HAL_Driver/LICENSE.txt` and source headers).
+  Covers `Drivers/STM32F1xx_HAL_Driver/`, `Core/Startup/startup_stm32f103zetx.s`,
+  `Core/Inc/{fsmc,gpio,main,sdio,stm32f1xx_hal_conf,stm32f1xx_it,tim,usart}.h`,
+  `Core/Src/{fsmc,gpio,sdio,stm32f1xx_hal_msp,stm32f1xx_it,syscalls,sysmem,system_stm32f1xx,tim,usart}.c`,
+  CubeMX `SystemClock_Config`/`Error_Handler` sequences in `Core/Src/main.c`,
+  `FATFS/App/fatfs.h`, and `FATFS/Target/{bsp_driver_sd.c,bsp_driver_sd.h,ffconf.h}`.
+
+- ARM CMSIS (`Drivers/CMSIS/`):
+  Copyright (c) Arm Limited. Licensed under Apache License 2.0
+  (full text in `Drivers/CMSIS/LICENSE.txt`).
+
+- FatFs R0.15a (`Middlewares/Third_Party/FatFs/`):
+  Copyright (C) 2024, ChaN, all right reserved.
+  FatFs module is an open source software. Redistribution and use of FatFs in
+  source and binary forms, with or without modification, are permitted provided
+  that the following condition is met:
+    1. Redistributions of source code must retain the above copyright notice,
+       this condition and the following disclaimer.
+  This software is provided by the copyright holder and contributors "AS IS"
+  and any warranties related to this software are DISCLAIMED.
+  The copyright owner or contributors be NOT LIABLE for any damages caused
+  by use of this software.
+
+- Independent JPEG Group (`Core/Src/c3m1_jpeg.c`, `Core/Src/c3m1_jdec.c`):
+  This software is based in part on the work of the Independent JPEG Group
+  (integer forward/inverse DCT implementations derived from IJG libjpeg
+  `jfdctint.c` / `jidctint.c`).
+
+- Embedded Bitmap Fonts (`Drivers/BSP/LCD/lcdfont.h`,
+  `Core/Inc/c3m1_cjk_font.h`, and `s_org_name_24` in `Core/Src/boot_anim.c`):
+  Copyright 2014-2021 Adobe / Google LLC (Noto Sans CJK).
+  Rasterized from Google Noto Sans CJK (`Noto Sans Mono CJK SC Regular`,
+  `Noto Sans CJK SC/HK/JP Regular`, `Noto Sans CJK SC DemiLight`).
+  These embedded bitmap font tables remain separately licensed under the
+  SIL Open Font License 1.1 (`OFL-1.1`, full text in `LICENSE-OFL`) and
+  are NOT relicensed standalone under PolyForm Noncommercial 1.0.0 or
+  MulanPubL-2.0.
+
+- RTT Host Interoperability Trademark Notice (`Core/Src/c3m1_rtt.c`):
+  "SEGGER RTT" is a trademark of SEGGER Microcontroller GmbH. `c3m1_rtt.c`
+  is an independent ring-buffer implementation reproducing only the 72-byte
+  control block layout and signature needed for OpenOCD RTT host
+  interoperability, and is not affiliated with or endorsed by SEGGER.
+
+- Third-Party Trademarks Notice (Documentation & Parametric LUT Descriptions):
+  All third-party brand, film, and camera names referenced descriptively in
+  documentation or scripts are the property of their respective trademark
+  owners. C3M1 firmware and bundled parametric LUTs are independent works and
+  are not affiliated with, sponsored by, or endorsed by any third-party brand.

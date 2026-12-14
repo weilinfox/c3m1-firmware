@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        bl_update.c
  * @brief       App Flash CRC-32 verifier & power-safe SD-card .c3fw upgrade engine.

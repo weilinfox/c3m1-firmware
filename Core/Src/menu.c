@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        menu.c
  * @brief       4-language camera menu UI for C3M1 (320x240 ST7789V3: EN / zh-CN / zh-HK / ja).

@@ -1,7 +1,15 @@
 /**
  * @file        c3m1_rtt.c
- * @brief       Minimal zero-dependency SEGGER RTT control block & ring buffers
+ * @brief       Minimal zero-dependency RTT control block & ring buffers
  *              for bidirectional PC <-> C3M1 communication over ST-Link SWD.
+ *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
+ *
+ * Interoperability notice:
+ *   Implements only the 72-byte memory control block layout and "SEGGER RTT"
+ *   signature required for OpenOCD RTT host interoperability. "SEGGER RTT" is
+ *   a trademark of SEGGER Microcontroller GmbH; this independent implementation
+ *   is not affiliated with or endorsed by SEGGER.
  */
 
 #include "c3m1_rtt.h"

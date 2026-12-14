@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 """
 Generate reproducible, parametric Kodak Gold 200-inspired 3D LUTs (.cube + C3M1 9x9x9 .c3f)
 tuned for C3M1's OV7725 + v0.2.6 sRGB SOOC pipeline.

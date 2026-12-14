@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_jdec.h
  * @brief       Pure-integer streaming Baseline DCT JPEG decoder (SOF0, 4:2:0/4:2:2/4:4:4/Gray)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_lut.h
  * @brief       SD-card external 3D/Mono LUT (.c3f) loader and zero-float tetrahedral interpolator.

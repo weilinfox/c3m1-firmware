@@ -13,7 +13,7 @@ SIZE      := $(PREFIX)size
 PYTHON    ?= python3
 
 # Build options forwarded to Bootloader & App sub-makes
-# Set C3M1_BOOT_LOGO=0 to build without the 白玉楼制作所 boot artwork
+# Set C3M1_BOOT_LOGO=0 to strip reserved 白玉楼制作所 boot artwork (required for MulanPubL-2.0 commercial builds)
 OPT            ?= -O1
 DEBUG          ?= -g3
 DEBUG_LOG      ?= 0

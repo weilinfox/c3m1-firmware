@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        delay.h
  * @brief       Cortex-M3 SysTick microsecond and millisecond delay interface for C3M1.

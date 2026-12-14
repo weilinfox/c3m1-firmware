@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        c3m1_dng.c
  * @brief       Programmatic DNG 1.4 (TIFF/EP) multi-IFD header builder.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
  * @file        app_header.c
  * @brief       Fixed 128-byte C3AP App image header at 0x08010200 (.app_header).

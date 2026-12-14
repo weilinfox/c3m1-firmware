@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0
 """
 c3m1_swd.py - Zero-dependency PC <-> C3M1 camera link over ST-Link V2 SWD (SEGGER RTT).
 
