@@ -8,6 +8,7 @@
 ![MCU](https://img.shields.io/badge/MCU-STM32F103ZET6-03234B?logo=stmicroelectronics&logoColor=white)
 ![Sensor](https://img.shields.io/badge/Sensor-OV7725%20RAW-555555)
 [![License: PolyForm NC 1.0.0 OR MulanPubL 2.0](https://img.shields.io/badge/License-PolyForm%20NC%201.0.0%20%7C%20MulanPubL%202.0-lightgrey.svg)](./LICENSE)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fweilinfox%2Fc3m1-firmware.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Fweilinfox%2Fc3m1-firmware?ref=badge_shield)
 
 适配 **C3M1 / C3MarkI 量产硬件** 的开源 STM32F103ZET6 RAW 数码相机固件。
 
