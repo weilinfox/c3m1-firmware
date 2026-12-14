@@ -6,6 +6,28 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.8] - 2026-12-14
+
+详细发布说明见 [docs/releases/v0.2.8_cn.md](./docs/releases/v0.2.8_cn.md)。
+
+### Added
+- **Bootloader 救砖模式波轮 `.c3fw` 固件选择器（`bootloader/Src/bl_update.{h,c}`、`bootloader/Src/bl_main.c`）**：
+  - 自动扫描 `/CAYE_FW/` 下最多 8 个 `.c3fw` 固件包（`BL_FW_NAME_MAX = 64`），支持拨动快门波轮切换（`[DIAL] SELECT`）、按 `SHOT` 手动刷写（保留 SD 卡 `.c3fw` 原文件不重命名 `rename_done = 0`，方便反复双固件切换）、`[4X] RESCAN` 重新扫描与 `[ASA] BOOT APP` 直接启动现有 App；
+  - 严格保持 `C3BL ABI 2.0`（`+0 B` `BL_RAM`），先点亮救砖界面再等待 `4X` 松手，并对手动 `SHOT` 刷写增加 RTT `screen_dirty` 安全护栏。
+- **原厂补丁固件重打包为 `C3BL ABI 2.0` App（`c3m1-factory-patch/{c3bl_factory_hooks.s,pack_c3bl_app.py,c3m1_factory_app.{c3fw,hex,bin},README*.md}`）**：
+  - 将 `C3M1_patched_dng_tear_orient.hex` 经重定位（`Flash +0x10400`、`SRAM +0x1600`）打包为可直接刷写的 `C3BL ABI 2.0` App（`/CAYE_FW/c3m1_factory_app.c3fw`），与 `/CAYE_FW/c3m1_app.c3fw` 同卡共存；
+  - 将原厂快门计数读写桥接至 C3BL 多槽磨损均衡计数器（`WEAR-LVL` / `STOCK` 无损互通），并在原厂取景态新增**长按 `4X ≥ 1.5 s`** 软重启回 C3BL 救砖菜单，无需电脑即可机内一键切回 C3M1 固件。
+- **商业再分发徽标裁剪宏与 FOSSA 合规徽章（`Core/Src/boot_anim.c`、`Makefile`、`.github/workflows/{ci,release}.yml`、`README*.md`）**：
+  - 新增 `C3M1_BOOT_LOGO=0/1` 编译开关（CI 自动验证 `C3M1_BOOT_LOGO=0` 下零残留保留开屏徽标符号）；
+  - 在 `README.md` 与 `README_cn.md` 添加已通过的 FOSSA 许可证扫描状态徽章。
+
+### Changed
+- **双协议切换与全仓第三方合规清理（`LICENSE*`、`NOTICE`、`c3m1-factory-patch/LICENSE`、`Drivers/BSP/*`、`Drivers/SYSTEM/*`、`Middlewares/Third_Party/FatFs/src/diskio.c`、`Core/Src/sdio.c`、`FATFS/Target/bsp_driver_sd.c`）**：
+  - 独立重写历史遗留 BSP 与系统驱动（`lcd`、`key`、`exti`、`stmflash`、`delay`、`sccb`、`ov7725`、`sys.h`），并将 `st-bsd-restricted` ST FatFs 胶水层替换为干净的 FatFs R0.15a `diskio.c`（同步加固 SD 热插拔）；
+  - 全部原创及独立重写源码切换为 **`PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0`** 双协议，`c3m1-factory-patch/` 独立保留 `CC-BY-NC-SA-4.0`，CI 与 Release 自动随包附带全部许可证与声明文本（FOSSA 扫描全绿通过）。
+- **内置 ASCII 点阵字库切换为 Ark Pixel 12/16（`Drivers/BSP/LCD/lcdfont.h`、`scripts/gen_ascii_font.py`、`NOTICE`、`README*.md`）**：
+  - 将内置 `6×12`、`8×16` 及 `2×` `12×24` ASCII 字模替换为手绘等宽像素字体 **Ark Pixel Font `v2026.09.01`**（`OFL-1.1`，大写高 `8 px` / `10 px`，0 裁剪，纯 Python BDF 生成脚本），大幅改善中英混排菜单与状态栏清晰度。
+
 ## [v0.2.7] - 2026-12-14
 
 详细发布说明见 [docs/releases/v0.2.7_cn.md](./docs/releases/v0.2.7_cn.md)。

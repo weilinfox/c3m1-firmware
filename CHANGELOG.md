@@ -6,6 +6,28 @@ All notable changes to `c3m1-firmware` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.8] - 2026-12-14
+
+See [docs/releases/v0.2.8.md](./docs/releases/v0.2.8.md) for detailed release notes.
+
+### Added
+- **Bootloader Rescue Mode Dial `.c3fw` Firmware Selector (`bootloader/Src/bl_update.{h,c}`, `bootloader/Src/bl_main.c`)**:
+  - Scans up to 8 `.c3fw` firmware packages under `/CAYE_FW/` (`BL_FW_NAME_MAX = 64`), allowing shutter-dial browsing (`[DIAL] SELECT`), manual flashing (`[SHOT] FLASH`, preserving `.c3fw` files on SD with `rename_done = 0` for effortless dual-firmware switching), `[4X] RESCAN`, and `[ASA] BOOT APP`;
+  - Strictly preserves `C3BL ABI 2.0` (`+0 B` `BL_RAM`), illuminates the Rescue UI before waiting for `4X` key release, and guards manual `SHOT` flashing with RTT `screen_dirty` safety.
+- **Stock Factory Firmware Repacked as `C3BL ABI 2.0` App (`c3m1-factory-patch/{c3bl_factory_hooks.s,pack_c3bl_app.py,c3m1_factory_app.{c3fw,hex,bin},README*.md}`)**:
+  - Relocated `C3M1_patched_dng_tear_orient.hex` (`Flash +0x10400`, `SRAM +0x1600`) into a flashable `C3BL ABI 2.0` App (`/CAYE_FW/c3m1_factory_app.c3fw`) that coexists with `/CAYE_FW/c3m1_app.c3fw` on the SD card;
+  - Bridges stock shutter counter reads/increments to C3BL's multi-slot wear-leveled counter (`WEAR-LVL` / `STOCK`) and adds live-view long-press `4X ≥ 1.5 s` soft-reboot into C3BL Rescue Mode to switch back to C3M1 firmware in-camera.
+- **Commercial Build Logo Exclusion & FOSSA Compliance (`Core/Src/boot_anim.c`, `Makefile`, `.github/workflows/{ci,release}.yml`, `README*.md`)**:
+  - Added `C3M1_BOOT_LOGO=0/1` build flag (CI-verified zero symbol leakage of reserved `白玉楼制作所` boot branding when `C3M1_BOOT_LOGO=0`);
+  - Added the passing FOSSA license scan badge to `README.md` and `README_cn.md`.
+
+### Changed
+- **Dual-Licensing & Full Third-Party Compliance Cleanup (`LICENSE*`, `NOTICE`, `c3m1-factory-patch/LICENSE`, `Drivers/BSP/*`, `Drivers/SYSTEM/*`, `Middlewares/Third_Party/FatFs/src/diskio.c`, `Core/Src/sdio.c`, `FATFS/Target/bsp_driver_sd.c`)**:
+  - Independently rewrote legacy BSP and system drivers (`lcd`, `key`, `exti`, `stmflash`, `delay`, `sccb`, `ov7725`, `sys.h`) and replaced legacy `st-bsd-restricted` ST FatFs middleware glue with a clean FatFs R0.15a `diskio.c` (with SD hot-swap robustness);
+  - Dual-licensed all original and independently rewritten firmware source code under **`PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0`**, isolating `c3m1-factory-patch/` under `CC-BY-NC-SA-4.0` and bundling all required license/notice texts in CI and Release archives (FOSSA license scan passing).
+- **Ark Pixel 12/16 Embedded ASCII Bitmap Font (`Drivers/BSP/LCD/lcdfont.h`, `scripts/gen_ascii_font.py`, `NOTICE`, `README*.md`)**:
+  - Switched embedded `6×12`, `8×16`, and `2×` `12×24` ASCII bitmap tables to hand-crafted **Ark Pixel Font `v2026.09.01`** (`OFL-1.1`, `8 px` / `10 px` cap heights, `0` clipped pixels, pure-Python BDF generator) for crisp CJK+ASCII menu and HUD legibility.
+
 ## [v0.2.7] - 2026-12-14
 
 See [docs/releases/v0.2.7.md](./docs/releases/v0.2.7.md) for detailed release notes.
