@@ -57,7 +57,7 @@ Third-Party Components, Embedded Fonts & Interoperability Notices
   Copyright (c) Arm Limited. Licensed under Apache License 2.0
   (full text in `Drivers/CMSIS/LICENSE.txt`).
 
-- FatFs R0.15a (`Middlewares/Third_Party/FatFs/`):
+- FatFs R0.15a (`Middlewares/Third_Party/FatFs/src/{ff.c,ff.h,ffunicode.c,diskio.h}`):
   Copyright (C) 2024, ChaN, all right reserved.
   FatFs module is an open source software. Redistribution and use of FatFs in
   source and binary forms, with or without modification, are permitted provided

@@ -36,8 +36,7 @@ C_INCLUDES := \
 	-I$(ROOT)/Drivers/CMSIS/Include \
 	-I$(ROOT)/FATFS/Target \
 	-I$(ROOT)/FATFS/App \
-	-I$(ROOT)/Middlewares/Third_Party/FatFs/src \
-	-I$(ROOT)/Middlewares/Third_Party/FatFs/src/drivers
+	-I$(ROOT)/Middlewares/Third_Party/FatFs/src
 
 # FatFs, SDIO/HAL_SD, stmflash/HAL_FLASH, LCD/fonts, and SEGGER RTT live in Bootloader (routed via app/Src/bl_shim.c)
 C_SOURCES := \

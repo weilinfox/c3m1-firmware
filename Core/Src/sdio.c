@@ -25,7 +25,7 @@
 #include <string.h>
 
 /* USER CODE BEGIN 0 */
-uint8_t g_sd_status = 0U;
+uint8_t g_sd_status = 1U;
 
 /* Target & fallback dividers (SDIOCLK = 72 MHz, SDIO_CK = 72 / (ClockDiv + 2)) */
 #define C3M1_SDIO_CLKDIV_24M       0x01U /* 24.0 MHz (4-bit DMA2, <= 25 MHz SD Default Speed) */
@@ -75,6 +75,7 @@ static HAL_StatusTypeDef sdio_wait_card_transfer(uint32_t timeout_ms)
   {
     if (!sd_card_is_present())
     {
+      g_sd_status = 1U;
       s_sd_last_err = 0x40000000UL;
       return HAL_ERROR;
     }
@@ -94,6 +95,7 @@ static HAL_StatusTypeDef sdio_dma_xfer_chunk(uint8_t is_read, uint8_t *aligned_b
 {
   if (!sd_card_is_present())
   {
+    g_sd_status = 1U;
     s_sd_last_err = 0x40000000UL;
     return HAL_ERROR;
   }
@@ -132,6 +134,7 @@ static HAL_StatusTypeDef sdio_dma_xfer_chunk(uint8_t is_read, uint8_t *aligned_b
   {
     if (!sd_card_is_present())
     {
+      g_sd_status = 1U;
       s_sd_last_err = 0x40000000UL;
       sdio_abort_clean();
       return HAL_ERROR;
@@ -586,7 +589,7 @@ void HAL_SD_ErrorCallback(SD_HandleTypeDef *hsd_cb)
   s_sd_xfer_done = 3U;
 }
 
-/* Override weak polling BSP hooks so FatFs (sd_diskio.c) automatically uses DMA2 */
+/* Override weak polling BSP hooks so FatFs (diskio.c) automatically uses DMA2 */
 uint8_t BSP_SD_ReadBlocks(uint32_t *pData, uint32_t ReadAddr, uint32_t NumOfBlocks, uint32_t Timeout)
 {
   return (sdio_dma_read_sync((uint8_t *)pData, ReadAddr, NumOfBlocks, Timeout) == HAL_OK)

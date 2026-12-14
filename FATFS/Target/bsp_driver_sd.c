@@ -54,10 +54,14 @@ __weak uint8_t BSP_SD_Init(void)
   {
     return MSD_ERROR;
   }
-  /* Reuse already-initialized 4-bit SDIO handle from MX_SDIO_SD_Init() */
-  if (g_sd_status == 0U && hsd.State == HAL_SD_STATE_READY)
+  /* Reuse already-initialized 4-bit SDIO handle only if the live card still responds */
+  if (g_sd_status == 0U && hsd.State == HAL_SD_STATE_READY && hsd.Instance == SDIO)
   {
-    return MSD_OK;
+    HAL_SD_CardStateTypeDef cs = HAL_SD_GetCardState(&hsd);
+    if (cs == HAL_SD_CARD_TRANSFER || cs == HAL_SD_CARD_PROGRAMMING || cs == HAL_SD_CARD_RECEIVING)
+    {
+      return MSD_OK;
+    }
   }
   return (MX_SDIO_SD_Init() == 0) ? MSD_OK : MSD_ERROR;
 }
@@ -208,6 +212,10 @@ __weak uint8_t BSP_SD_Erase(uint32_t StartAddr, uint32_t EndAddr)
   */
 __weak uint8_t BSP_SD_GetCardState(void)
 {
+  if (hsd.Instance != SDIO || hsd.State == HAL_SD_STATE_RESET)
+  {
+    return SD_TRANSFER_BUSY;
+  }
   return ((HAL_SD_GetCardState(&hsd) == HAL_SD_CARD_TRANSFER ) ? SD_TRANSFER_OK : SD_TRANSFER_BUSY);
 }
 

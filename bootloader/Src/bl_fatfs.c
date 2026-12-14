@@ -14,15 +14,11 @@ static c3m1_fattime_cb_t s_fattime_cb = NULL;
 
 void MX_FATFS_Init(void)
 {
-    static uint8_t s_linked = 0U;
-    if (!s_linked)
-    {
-        retSD = FATFS_LinkDriver(&SD_Driver, SDPath);
-        if (retSD == 0U)
-        {
-            s_linked = 1U;
-        }
-    }
+    SDPath[0] = '0';
+    SDPath[1] = ':';
+    SDPath[2] = '/';
+    SDPath[3] = '\0';
+    retSD = 0U;
 }
 
 void bl_set_fattime_cb(c3m1_fattime_cb_t cb)

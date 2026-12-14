@@ -33,8 +33,7 @@ C_INCLUDES := \
 	-I$(ROOT)/Drivers/CMSIS/Include \
 	-I$(ROOT)/FATFS/Target \
 	-I$(ROOT)/FATFS/App \
-	-I$(ROOT)/Middlewares/Third_Party/FatFs/src \
-	-I$(ROOT)/Middlewares/Third_Party/FatFs/src/drivers
+	-I$(ROOT)/Middlewares/Third_Party/FatFs/src
 
 C_SOURCES := \
 	bootloader/Src/bl_main.c \
@@ -71,9 +70,7 @@ C_SOURCES := \
 	FATFS/Target/bsp_driver_sd.c \
 	Middlewares/Third_Party/FatFs/src/diskio.c \
 	Middlewares/Third_Party/FatFs/src/ff.c \
-	Middlewares/Third_Party/FatFs/src/ff_gen_drv.c \
-	Middlewares/Third_Party/FatFs/src/ffunicode.c \
-	Middlewares/Third_Party/FatFs/src/drivers/sd_diskio.c
+	Middlewares/Third_Party/FatFs/src/ffunicode.c
 
 ASM_SOURCES := \
 	Core/Startup/startup_stm32f103zetx.s

@@ -1,175 +1,199 @@
-/*-----------------------------------------------------------------------*/
-/* Low level disk I/O module skeleton for FatFs     (C)ChaN, 2014        */
-/*                                                                       */
-/*   Portions COPYRIGHT 2017 STMicroelectronics                          */
-/*   Portions Copyright (C) 2014, ChaN, all right reserved               */
-/*-----------------------------------------------------------------------*/
-/* If a working storage control module is available, it should be        */
-/* attached to the FatFs via a glue function rather than modifying it.   */
-/* This is an example of glue functions to attach various exsisting      */
-/* storage control modules to the FatFs module with a defined API.       */
-/*-----------------------------------------------------------------------*/
-
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR MulanPubL-2.0 */
 /**
-  ******************************************************************************
-  * @file    diskio.c 
-  * @author  MCD Application Team
-  * @version V1.4.1
-  * @date    14-February-2017
-  * @brief   FatFs low level disk I/O module.
-  ******************************************************************************
-  * @attention
-  *
-  *
-  * Redistribution and use in source and binary forms, with or without 
-  * modification, are permitted, provided that the following conditions are met:
-  *
-  * 1. Redistribution of source code must retain the above copyright notice, 
-  *    this list of conditions and the following disclaimer.
-  * 2. Redistributions in binary form must reproduce the above copyright notice,
-  *    this list of conditions and the following disclaimer in the documentation
-  *    and/or other materials provided with the distribution.
-  * 3. Neither the name of STMicroelectronics nor the names of other 
-  *    contributors to this software may be used to endorse or promote products 
-  *    derived from this software without specific written permission.
-  * 4. This software, including modifications and/or derivative works of this 
-  *    software, must execute solely and exclusively on microcontroller or
-  *    microprocessor devices manufactured by or for STMicroelectronics.
-  * 5. Redistribution and use of this software other than as permitted under 
-  *    this license is void and will automatically terminate your rights under 
-  *    this license. 
-  *
-  * THIS SOFTWARE IS PROVIDED BY STMICROELECTRONICS AND CONTRIBUTORS "AS IS" 
-  * AND ANY EXPRESS, IMPLIED OR STATUTORY WARRANTIES, INCLUDING, BUT NOT 
-  * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A 
-  * PARTICULAR PURPOSE AND NON-INFRINGEMENT OF THIRD PARTY INTELLECTUAL PROPERTY
-  * RIGHTS ARE DISCLAIMED TO THE FULLEST EXTENT PERMITTED BY LAW. IN NO EVENT 
-  * SHALL STMICROELECTRONICS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-  * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-  * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, 
-  * OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF 
-  * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING 
-  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
-  * EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-  *
-  ******************************************************************************
-  */
+ * @file        diskio.c
+ * @brief       FatFs R0.15a low-level SDIO disk I/O glue for C3M1 (single logical drive 0).
+ *
+ * Bridges ChaN FatFs R0.15a directly to BSP_SD_* (DMA2 SDIO in Core/Src/sdio.c)
+ * with hot-plug re-initialization, transient write-busy waiting with fast card-removal
+ * bailout, LBA_t sector addressing (up to 2 TB exFAT), and GET_BLOCK_SIZE = 1
+ * sector for in-camera f_mkfs().
+ */
 
-/* Includes ------------------------------------------------------------------*/
-#include "ff_gen_drv.h"
+#include <stddef.h>
+#include <stdint.h>
 
-/* Private typedef -----------------------------------------------------------*/
-/* Private define ------------------------------------------------------------*/
-/* Private variables ---------------------------------------------------------*/
-extern Disk_drvTypeDef  disk;
+#include "ff.h"
+#include "diskio.h"
+#include "bsp_driver_sd.h"
 
-/* Private function prototypes -----------------------------------------------*/
-/* Private functions ---------------------------------------------------------*/
+#define C3M1_SD_STATUS_WAIT_MS  250U
+#define C3M1_SD_IO_WAIT_MS      1000U
 
-/**
-  * @brief  Gets Disk Status 
-  * @param  pdrv: Physical drive number (0..)
-  * @retval DSTATUS: Operation status
-  */
-DSTATUS disk_status (
-	BYTE pdrv		/* Physical drive nmuber to identify the drive */
-)
+static volatile DSTATUS s_disk_stat = STA_NOINIT;
+
+static uint8_t wait_card_ready(uint32_t timeout_ms)
 {
-  DSTATUS stat;
-  
-  stat = disk.drv[pdrv]->disk_status(disk.lun[pdrv]);
-  return stat;
+    uint32_t t0 = HAL_GetTick();
+    while (BSP_SD_GetCardState() != SD_TRANSFER_OK)
+    {
+        if (BSP_SD_IsDetected() != SD_PRESENT)
+        {
+            s_disk_stat = STA_NOINIT | STA_NODISK;
+            return 0U;
+        }
+        if ((HAL_GetTick() - t0) >= timeout_ms)
+        {
+            return 0U;
+        }
+    }
+    return 1U;
 }
 
-/**
-  * @brief  Initializes a Drive
-  * @param  pdrv: Physical drive number (0..)
-  * @retval DSTATUS: Operation status
-  */
-DSTATUS disk_initialize (
-	BYTE pdrv				/* Physical drive nmuber to identify the drive */
-)
+DSTATUS disk_initialize(BYTE pdrv)
 {
-  DSTATUS stat;
+    if (pdrv != 0U)
+    {
+        return STA_NOINIT;
+    }
 
-  /* Always delegate to driver so SD hot-plug / card swap re-initializes cleanly */
-  stat = disk.drv[pdrv]->disk_initialize(disk.lun[pdrv]);
-  disk.is_initialized[pdrv] = (stat == 0) ? 1 : 0;
-  return stat;
+    if (BSP_SD_IsDetected() != SD_PRESENT)
+    {
+        s_disk_stat = STA_NOINIT | STA_NODISK;
+        return s_disk_stat;
+    }
+
+    s_disk_stat = STA_NOINIT;
+    /* Always delegate to BSP_SD_Init so SD hot-plug / card swap re-initializes cleanly */
+    if (BSP_SD_Init() == MSD_OK)
+    {
+        s_disk_stat = 0U;
+    }
+    return s_disk_stat;
 }
 
-/**
-  * @brief  Reads Sector(s) 
-  * @param  pdrv: Physical drive number (0..)
-  * @param  *buff: Data buffer to store read data
-  * @param  sector: Sector address (LBA)
-  * @param  count: Number of sectors to read (1..128)
-  * @retval DRESULT: Operation result
-  */
-DRESULT disk_read (
-	BYTE pdrv,		/* Physical drive nmuber to identify the drive */
-	BYTE *buff,		/* Data buffer to store read data */
-	LBA_t sector,	        /* Sector address in LBA */
-	UINT count		/* Number of sectors to read */
-)
+DSTATUS disk_status(BYTE pdrv)
 {
-  DRESULT res;
- 
-  res = disk.drv[pdrv]->disk_read(disk.lun[pdrv], buff, sector, count);
-  return res;
+    if (pdrv != 0U)
+    {
+        return STA_NOINIT;
+    }
+
+    if (BSP_SD_IsDetected() != SD_PRESENT)
+    {
+        s_disk_stat = STA_NOINIT | STA_NODISK;
+        return s_disk_stat;
+    }
+
+    if ((s_disk_stat & STA_NOINIT) != 0U)
+    {
+        s_disk_stat = STA_NOINIT;
+        return s_disk_stat;
+    }
+
+    /* Wait briefly for transient card-internal write busy instead of falsely flagging STA_NOINIT */
+    if (!wait_card_ready(C3M1_SD_STATUS_WAIT_MS))
+    {
+        if (BSP_SD_IsDetected() != SD_PRESENT)
+        {
+            s_disk_stat = STA_NOINIT | STA_NODISK;
+        }
+        else
+        {
+            s_disk_stat = STA_NOINIT;
+        }
+        return s_disk_stat;
+    }
+
+    return s_disk_stat;
 }
 
-/**
-  * @brief  Writes Sector(s)  
-  * @param  pdrv: Physical drive number (0..)
-  * @param  *buff: Data to be written
-  * @param  sector: Sector address (LBA)
-  * @param  count: Number of sectors to write (1..128)
-  * @retval DRESULT: Operation result
-  */
+DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
+{
+    if (pdrv != 0U || buff == NULL || count == 0U ||
+        ((uint64_t)sector + (uint64_t)count) > 0x100000000ULL)
+    {
+        return RES_PARERR;
+    }
+    if ((s_disk_stat & STA_NOINIT) != 0U)
+    {
+        return RES_NOTRDY;
+    }
+
+    if (BSP_SD_ReadBlocks((uint32_t *)buff, (uint32_t)sector,
+                          (uint32_t)count, SD_DATATIMEOUT) != MSD_OK)
+    {
+        if (BSP_SD_IsDetected() != SD_PRESENT)
+        {
+            s_disk_stat = STA_NOINIT | STA_NODISK;
+        }
+        return RES_ERROR;
+    }
+
+    return wait_card_ready(C3M1_SD_IO_WAIT_MS) ? RES_OK : RES_ERROR;
+}
+
 #if !FF_FS_READONLY
-DRESULT disk_write (
-	BYTE pdrv,		/* Physical drive nmuber to identify the drive */
-	const BYTE *buff,	/* Data to be written */
-	LBA_t sector,		/* Sector address in LBA */
-	UINT count        	/* Number of sectors to write */
-)
+DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
 {
-  DRESULT res;
-  
-  res = disk.drv[pdrv]->disk_write(disk.lun[pdrv], buff, sector, count);
-  return res;
+    if (pdrv != 0U || buff == NULL || count == 0U ||
+        ((uint64_t)sector + (uint64_t)count) > 0x100000000ULL)
+    {
+        return RES_PARERR;
+    }
+    if ((s_disk_stat & STA_NOINIT) != 0U)
+    {
+        return RES_NOTRDY;
+    }
+
+    if (BSP_SD_WriteBlocks((uint32_t *)(uintptr_t)buff, (uint32_t)sector,
+                           (uint32_t)count, SD_DATATIMEOUT) != MSD_OK)
+    {
+        if (BSP_SD_IsDetected() != SD_PRESENT)
+        {
+            s_disk_stat = STA_NOINIT | STA_NODISK;
+        }
+        return RES_ERROR;
+    }
+
+    return wait_card_ready(C3M1_SD_IO_WAIT_MS) ? RES_OK : RES_ERROR;
 }
 #endif /* !FF_FS_READONLY */
 
-/**
-  * @brief  I/O control operation  
-  * @param  pdrv: Physical drive number (0..)
-  * @param  cmd: Control code
-  * @param  *buff: Buffer to send/receive control data
-  * @retval DRESULT: Operation result
-  */
-DRESULT disk_ioctl (
-	BYTE pdrv,		/* Physical drive nmuber (0..) */
-	BYTE cmd,		/* Control code */
-	void *buff		/* Buffer to send/receive control data */
-)
+DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
 {
-  DRESULT res;
+    BSP_SD_CardInfo info;
 
-  res = disk.drv[pdrv]->disk_ioctl(disk.lun[pdrv], cmd, buff);
-  return res;
+    if (pdrv != 0U)
+    {
+        return RES_PARERR;
+    }
+    if ((s_disk_stat & STA_NOINIT) != 0U)
+    {
+        return RES_NOTRDY;
+    }
+
+    switch (cmd)
+    {
+        case CTRL_SYNC:
+            return wait_card_ready(C3M1_SD_IO_WAIT_MS) ? RES_OK : RES_ERROR;
+
+        case GET_SECTOR_COUNT:
+            if (buff == NULL)
+            {
+                return RES_PARERR;
+            }
+            BSP_SD_GetCardInfo(&info);
+            *(LBA_t *)buff = (LBA_t)info.LogBlockNbr;
+            return RES_OK;
+
+        case GET_SECTOR_SIZE:
+            if (buff == NULL)
+            {
+                return RES_PARERR;
+            }
+            BSP_SD_GetCardInfo(&info);
+            *(WORD *)buff = (WORD)info.LogBlockSize;
+            return RES_OK;
+
+        case GET_BLOCK_SIZE:
+            if (buff == NULL)
+            {
+                return RES_PARERR;
+            }
+            *(DWORD *)buff = 1UL; /* Erase block size in sectors (required by f_mkfs) */
+            return RES_OK;
+
+        default:
+            return RES_PARERR;
+    }
 }
-
-/**
-  * @brief  Gets Time from RTC 
-  * @param  None
-  * @retval Time in DWORD
-  */
-__weak DWORD get_fattime (void)
-{
-  return 0;
-}
-
-/************************ (C) COPYRIGHT STMicroelectronics *****END OF FILE****/
-
