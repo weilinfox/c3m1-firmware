@@ -221,4 +221,4 @@
   - **ARM CMSIS**：Arm Limited（Apache-2.0）。
   - **FatFs R0.15a**：ChaN（FatFs 类 BSD 许可）。
   - **Independent JPEG Group（IJG）**：本软件部分基于 Independent JPEG Group 的工作（`c3m1_jpeg.c` / `c3m1_jdec.c` 整数 DCT/IDCT）。
-  - **内置点阵字库**（`Drivers/BSP/LCD/lcdfont.h`、`Core/Inc/c3m1_cjk_font.h` 及 `Core/Src/boot_anim.c` 中 `s_org_name_24`）：由 **Google Noto Sans CJK**（`Copyright 2014-2021 Adobe / Google LLC`）光栅化生成，字模表单独遵循 [SIL Open Font License 1.1（OFL-1.1）](./LICENSE-OFL)。
+  - **内置点阵字库**：`Drivers/BSP/LCD/lcdfont.h`（ASCII 6×12/8×16/12×24，取自 **Ark Pixel Font** `v2026.09.01`，`Copyright (c) 2021, TakWolf`）与 `Core/Inc/c3m1_cjk_font.h` + `Core/Src/boot_anim.c` 中 `s_org_name_24`（中日汉字，由 **Google Noto Sans CJK** `Copyright 2014-2021 Adobe / Google LLC` 光栅化生成）；所有内置字模表单独遵循 [SIL Open Font License 1.1（OFL-1.1）](./LICENSE-OFL)。

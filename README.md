@@ -221,4 +221,4 @@ All original and independently rewritten firmware source code, bootloader code, 
   - **ARM CMSIS**: Arm Limited (Apache-2.0).
   - **FatFs R0.15a**: ChaN (FatFs 1-clause BSD-style license).
   - **Independent JPEG Group (IJG)**: This software is based in part on the work of the Independent JPEG Group (`c3m1_jpeg.c` / `c3m1_jdec.c` integer DCT/IDCT).
-  - **Embedded Bitmap Fonts** (`Drivers/BSP/LCD/lcdfont.h`, `Core/Inc/c3m1_cjk_font.h`, and `s_org_name_24` in `Core/Src/boot_anim.c`): Rasterized from **Google Noto Sans CJK** (`Copyright 2014-2021 Adobe / Google LLC`); these font tables remain separately licensed under [SIL Open Font License 1.1 (OFL-1.1)](./LICENSE-OFL).
+  - **Embedded Bitmap Fonts**: `Drivers/BSP/LCD/lcdfont.h` (ASCII 6×12/8×16/12×24, from **Ark Pixel Font** `v2026.09.01`, `Copyright (c) 2021, TakWolf`) and `Core/Inc/c3m1_cjk_font.h` + `s_org_name_24` in `Core/Src/boot_anim.c` (CJK, rasterized from **Google Noto Sans CJK**, `Copyright 2014-2021 Adobe / Google LLC`); all embedded font tables remain separately licensed under [SIL Open Font License 1.1 (OFL-1.1)](./LICENSE-OFL).

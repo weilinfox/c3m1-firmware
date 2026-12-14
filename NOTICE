@@ -74,11 +74,18 @@ Third-Party Components, Embedded Fonts & Interoperability Notices
   (integer forward/inverse DCT implementations derived from IJG libjpeg
   `jfdctint.c` / `jidctint.c`).
 
-- Embedded Bitmap Fonts (`Drivers/BSP/LCD/lcdfont.h`,
-  `Core/Inc/c3m1_cjk_font.h`, and `s_org_name_24` in `Core/Src/boot_anim.c`):
+- Embedded ASCII Bitmap Font (`Drivers/BSP/LCD/lcdfont.h`):
+  Copyright (c) 2021, TakWolf (https://takwolf.com) (Ark Pixel Font v2026.09.01,
+  `ark-pixel-12px-monospaced-latin.bdf` and `ark-pixel-16px-monospaced-latin.bdf`).
+  Licensed under the SIL Open Font License 1.1 (`OFL-1.1`, full text in
+  `LICENSE-OFL`) and NOT relicensed standalone under PolyForm Noncommercial
+  1.0.0 or MulanPubL-2.0.
+
+- Embedded CJK Bitmap Fonts (`Core/Inc/c3m1_cjk_font.h`,
+  and `s_org_name_24` in `Core/Src/boot_anim.c`):
   Copyright 2014-2021 Adobe / Google LLC (Noto Sans CJK).
-  Rasterized from Google Noto Sans CJK (`Noto Sans Mono CJK SC Regular`,
-  `Noto Sans CJK SC/HK/JP Regular`, `Noto Sans CJK SC DemiLight`).
+  Rasterized from Google Noto Sans CJK (`Noto Sans CJK SC/HK/JP Regular`,
+  `Noto Sans CJK SC DemiLight`).
   These embedded bitmap font tables remain separately licensed under the
   SIL Open Font License 1.1 (`OFL-1.1`, full text in `LICENSE-OFL`) and
   are NOT relicensed standalone under PolyForm Noncommercial 1.0.0 or
