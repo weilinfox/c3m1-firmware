@@ -90,6 +90,20 @@ openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
 
 ---
 
+## C3BL ABI 2.0 App Repack (`c3m1_factory_app.c3fw`)
+
+`pack_c3bl_app.py` + `c3bl_factory_hooks.s` repack `C3M1_patched_dng_tear_orient.hex` into a flashable **C3BL ABI 2.0** App (`c3m1_factory_app.{c3fw,hex,bin}`, `59.5 KB / 384 KB`) that coexists with the C3M1 dual-partition Bootloader (`0x08000000..0x0800FFFF`):
+
+- **Rigid Flash & SRAM Relocation**: Relocates all 153 Flash pointers by `+0x10400` (`0x08010400`, 1024 B VTOR aligned) and all 132 SRAM pointers by `+0x1600` (`0x20001600..0x20003658`), keeping `BL_RAM` (`0x20000000..0x200015DF`) and `C3M1_BL_MBOX` (`0x200015E0..0x200015FF`) completely intact.
+- **Multi-Slot Wear-Leveled Shutter Counter**: Forwards `SysTick` to `C3M1_BL->systick_isr()` and bridges all 4 `0x08070000` shutter-counter accesses to `C3M1_BL->flash_counter_load()` / `flash_counter_save()`, preserving seamless switching with C3M1's 1,022-slot wear-leveled counter (and stock single-slot format).
+- **In-Camera Return to C3BL Rescue Mode**: Holding **`4X` (PF3) ≥ 1.5 s** in live view writes `C3M1_MBOX_CMD_RESCUE` and soft-reboots into C3BL Rescue Mode (holding `4X` on power-on also works). Place both `c3m1_app.c3fw` and `c3m1_factory_app.c3fw` under `/CAYE_FW/`, then use the shutter dial + `SHOT` in C3BL Rescue Mode to switch freely on a single SD card.
+
+```bash
+python3 c3m1-factory-patch/pack_c3bl_app.py
+```
+
+---
+
 ## Appendix: Archived Experimental SDIO Patch Details (in `archive/`, Not Applied)
 
 | Patch Item | Address | Original Instruction / Value | Patched Value | Design Goal |

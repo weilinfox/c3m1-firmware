@@ -90,6 +90,20 @@ openocd -f interface/stlink.cfg -f target/stm32f1x.cfg \
 
 ---
 
+## C3BL ABI 2.0 兼容 App 重打包（`c3m1_factory_app.c3fw`）
+
+`pack_c3bl_app.py` 配合 `c3bl_factory_hooks.s` 可将 `C3M1_patched_dng_tear_orient.hex` 自动重定位并封包为标准 **C3BL ABI 2.0** App（`c3m1_factory_app.{c3fw,hex,bin}`，`59.5 KB / 384 KB`），与 C3M1 双分区 Bootloader（`0x08000000..0x0800FFFF`）无缝共存：
+
+- **Flash 与 SRAM 刚性重定位**：153 处 Flash 指针平移 `+0x10400` 至 `0x08010400`（1024 B VTOR 对齐），132 处 SRAM 指针平移 `+0x1600` 至 `0x20001600..0x20003658`，完整保留 `BL_RAM`（`0x20000000..0x200015DF`）与 `C3M1_BL_MBOX`（`0x200015E0..0x200015FF`）。
+- **多槽磨损均衡快门计数兼容**：转发 `SysTick` 给 `C3M1_BL->systick_isr()`，并将原厂全部 4 处 `0x08070000` 快门计数读写桥接到 `C3M1_BL->flash_counter_load()` / `flash_counter_save()`，与 C3M1 固件的 1,022 槽磨损均衡和原厂单槽格式双向自动兼容。
+- **机内长按 `4X` 回 C3BL Rescue**：在原厂取景态持续按住 **`4X`（PF3）≥ 1.5 秒** 自动写入 `C3M1_MBOX_CMD_RESCUE` 并软重启进 C3BL Rescue Mode（关机按住 `4X` 开机同样有效）。将 `c3m1_app.c3fw` 与 `c3m1_factory_app.c3fw` 同置于 SD 卡 `/CAYE_FW/` 下，即可在 C3BL Rescue 中拧波轮选包、按 `SHOT` 单卡自由来回切换。
+
+```bash
+python3 c3m1-factory-patch/pack_c3bl_app.py
+```
+
+---
+
 ## 附录：归档备用的 SDIO 补丁明细（位于 `archive/`，未应用）
 
 | 补丁项 | 地址 | 原指令 / 原值 | 修改后 | 设计目的 |
