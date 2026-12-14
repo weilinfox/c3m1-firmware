@@ -95,8 +95,8 @@
 #define C3M1_LENS_DIST_MIN      (-100) /* WarpRectilinear kr1 = val * 0.002 (-0.200..+0.200, 0=OFF) */
 #define C3M1_LENS_DIST_MAX      100
 #define C3M1_LENS_VIG_MAX       50U    /* FixVignetteRadial k0 = val * 0.05 (0.00..+2.50, 0=OFF) */
-#define C3M1_LENS_CTR_MIN       (-64)  /* Optical center offset in VGA px (-64..+64, 2 px step, 0=centered) */
-#define C3M1_LENS_CTR_MAX       64
+#define C3M1_LENS_CTR_MIN       (-120) /* Optical center offset in VGA px (-120..+120, 2 px step, 0=centered) */
+#define C3M1_LENS_CTR_MAX       120
 #define C3M1_LENS_CTR_STEP      2
 #define C3M1_LENS_DIST_INCAM_CNT 2U    /* 0:OFF (DNG metadata only, def), 1:ON (VF+JPEG+thumb warp) */
 #define C3M1_HIGH_ISO_NR_COUNT   2U    /* 0:OFF, 1:ON (def, reserved for JPEG high-ISO NR) */
@@ -170,8 +170,8 @@ typedef struct
     uint8_t  high_iso_nr;       /* 0:OFF, 1:ON (def, ISO-adaptive JPEG + DNG playback NR) */
     uint8_t  anti_alias;        /* 0:OFF, 1:ON (def, unified 1X VF U1 + DNG 4x4 thumb + JPEG 5x5) */
     uint8_t  color_mode;        /* 0:COLOR (def), 1:B&W, 2:B&W HI, 3:B&W RED, 4:CANDY, 5:CANDY 2, 6:CLEAR */
-    int8_t   lens_cx_off;       /* -64..+64 (VGA px, def 0) -> optical center X = 320 + cx_off */
-    int8_t   lens_cy_off;       /* -64..+64 (VGA px, def 0) -> optical center Y = 240 + cy_off */
+    int8_t   lens_cx_off;       /* -120..+120 (VGA px, def 0) -> optical center X = 320 + cx_off */
+    int8_t   lens_cy_off;       /* -120..+120 (VGA px, def 0) -> optical center Y = 240 + cy_off */
     uint8_t  shutter_dial;      /* 0:MARKED (def, follow silkscreen), 1:RELATIVE (+/-1 command dial) */
     uint8_t  rel_dial_pos;      /* A-mode remembered RELATIVE dial pos: 0..15 (def 15=AUTO) */
     uint8_t  exp_mode;          /* 0:P, 1:A (def, native dial+ASA), 2:S, 3:M */

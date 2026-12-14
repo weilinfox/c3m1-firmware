@@ -238,10 +238,10 @@ static uint32_t build_opcode_list3(uint8_t *dst, const c3m1_dng_lens_t *lens)
 
     int32_t cx_off = (int32_t)lens->cx_off;
     int32_t cy_off = (int32_t)lens->cy_off;
-    if (cx_off < -64L) cx_off = -64L;
-    if (cx_off >  64L) cx_off =  64L;
-    if (cy_off < -64L) cy_off = -64L;
-    if (cy_off >  64L) cy_off =  64L;
+    if (cx_off < -120L) cx_off = -120L;
+    if (cx_off >  120L) cx_off =  120L;
+    if (cy_off < -120L) cy_off = -120L;
+    if (cy_off >  120L) cy_off =  120L;
 
     const int32_t  cx_px   = 320L + cx_off;
     const int32_t  cy_px   = 240L + cy_off;
@@ -249,7 +249,7 @@ static uint32_t build_opcode_list3(uint8_t *dst, const c3m1_dng_lens_t *lens)
     const uint32_t abs_cy  = (uint32_t)((cy_off < 0L) ? -cy_off : cy_off);
     const uint32_t dx_max  = 320UL + abs_cx;
     const uint32_t dy_max  = 240UL + abs_cy;
-    const uint32_t m2      = dx_max * dx_max + dy_max * dy_max; /* 160000..239872 */
+    const uint32_t m2      = dx_max * dx_max + dy_max * dy_max; /* 160000..323200 */
     const uint32_t dx_min  = 320UL - abs_cx;
     const uint32_t dy_min  = 240UL - abs_cy;
     const uint32_t d_min   = (dx_min < dy_min) ? dx_min : dy_min;
@@ -289,15 +289,15 @@ static uint32_t build_opcode_list3(uint8_t *dst, const c3m1_dng_lens_t *lens)
         /*
          * Decoupled physical distortion referenced to fixed m0=400 px (m0^2 = 160,000):
          *   kr1_400 = dist / 500 -> DNG kr1 = kr1_400 * (m^2 / 160,000) = (dist * m^2) / 80,000,000
-         *   Clamped to |kr1| <= 0.200 (16,000,000 / 80,000,000) to guarantee <= 49-row Bayer ring span.
+         *   Clamped to |kr1| <= 0.160 (12,800,000 / 80,000,000 = 4/25) to guarantee <= 47-row JPEG / <= 35-row PB ring span.
          * Max-FOV inscribed zero-black-border scale on 640x480 active area for arbitrary (cx, cy):
          *   barrel     (kr1 < 0): kr0 = 1 - kr1 * (d_min^2 / m^2)
          *   pincushion (kr1 > 0): kr0 = 1 - kr1
          */
         int32_t  kr1_num = dist * (int32_t)m2;
         uint8_t  clamped = 0U;
-        if (kr1_num < -16000000L) { kr1_num = -16000000L; clamped = 1U; }
-        if (kr1_num >  16000000L) { kr1_num =  16000000L; clamped = 1U; }
+        if (kr1_num < -12800000L) { kr1_num = -12800000L; clamped = 1U; }
+        if (kr1_num >  12800000L) { kr1_num =  12800000L; clamped = 1U; }
 
         int32_t  kr0_num;
         uint32_t kr0_den;
@@ -305,9 +305,9 @@ static uint32_t build_opcode_list3(uint8_t *dst, const c3m1_dng_lens_t *lens)
         {
             if (clamped)
             {
-                /* kr1 = -1/5 -> kr0 = 1 + (1/5) * (d_min^2 / m^2) = (5*m^2 + d_min^2) / (5*m^2) */
-                kr0_num = (int32_t)(5UL * m2 + d_min2);
-                kr0_den = 5UL * m2;
+                /* kr1 = -4/25 -> kr0 = 1 + (4/25) * (d_min^2 / m^2) = (25*m^2 + 4*d_min^2) / (25*m^2) */
+                kr0_num = (int32_t)(25UL * m2 + 4UL * d_min2);
+                kr0_den = 25UL * m2;
             }
             else
             {

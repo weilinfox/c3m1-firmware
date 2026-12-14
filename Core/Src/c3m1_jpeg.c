@@ -4139,7 +4139,8 @@ static uint8_t __attribute__((noinline, optimize("O2"))) jpeg_encode_bayer_vga_c
                 uint16_t sp = (uint16_t)(req - lo + 1U);
                 if (sp > max_span16) max_span16 = sp;
             }
-            if (max_span16 <= BAYER_RING_SUPER_MOD)
+            /* Reserve 3-row margin for Malvar 5x5 top/bottom edge clipping at y0={0,464} */
+            if (max_span16 <= (BAYER_RING_SUPER_MOD - 3U))
             {
                 use_super16 = 1U;
             }

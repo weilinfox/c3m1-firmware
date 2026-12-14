@@ -28,8 +28,8 @@ typedef struct
     const char     *lens_model;     /* Optional EXIF LensModel (0xA434) ASCII string */
     int8_t          lens_distort;   /* -100..+100 -> WarpRectilinear kr1 = val * 0.002 (0=OFF) */
     uint8_t         lens_vignette;  /* 0..50 -> g(r) = 1 + (val*0.05)*r^2 (0=OFF) */
-    int8_t          lens_cx_off;    /* -64..+64 -> optical center X = 320 + cx_off (0=centered) */
-    int8_t          lens_cy_off;    /* -64..+64 -> optical center Y = 240 + cy_off (0=centered) */
+    int8_t          lens_cx_off;    /* -120..+120 -> optical center X = 320 + cx_off (0=centered) */
+    int8_t          lens_cy_off;    /* -120..+120 -> optical center Y = 240 + cy_off (0=centered) */
     uint8_t         anti_alias;     /* 1: Malvar-He-Cutler 5x5 demosaic (unwarped), 0: 3x3 bilinear */
     uint8_t         high_iso_nr;    /* 1: ISO-adaptive 3-stage NR (ISO > 200), 0: OFF */
     uint8_t         color_mode;     /* 0:COLOR, 1..3:B&W (Grayscale Nf=1), 4:CANDY, 5:CANDY 2, 6:CLEAR (4:2:2 + 3D LUT) */
@@ -48,14 +48,14 @@ typedef struct
     int32_t  kr0_q16;       /* Max-FOV inscribed zero-black-border scale (Q16) */
     int32_t  kr1_q16;       /* WarpRectilinear kr1 = distort * 0.002 (Q16) */
     uint32_t inv_m2_q31;    /* round(2^31 / m^2), m^2 = (320+|cx_off|)^2 + (240+|cy_off|)^2 */
-    int16_t  cx;            /* Optical center X in VGA pixels: 320 + cx_off (256..384) */
-    int16_t  cy;            /* Optical center Y in VGA pixels: 240 + cy_off (176..304) */
+    int16_t  cx;            /* Optical center X in VGA pixels: 320 + cx_off (200..440) */
+    int16_t  cy;            /* Optical center Y in VGA pixels: 240 + cy_off (120..360) */
 } c3m1_lens_warp_t;
 
 static inline int8_t c3m1_lens_clamp_ctr_off(int8_t off)
 {
-    if (off < -64) return -64;
-    if (off >  64) return  64;
+    if (off < -120) return -120;
+    if (off >  120) return  120;
     return off;
 }
 
@@ -91,7 +91,7 @@ static inline __attribute__((always_inline)) uint32_t c3m1_lens_vig_gain_q8_ex(
 /*
  * Exact fixed-point mirror of DNG WarpRectilinear with lens distortion decoupled from camera center offset:
  *   distort is referenced to fixed m0=400 px (kr1_400 = distort/500), converted to DNG kr1 = kr1_400*(m^2/160,000)
- *   and capped at |kr1| <= 0.200 to strictly preserve <= 49-row Bayer ring bounds across all (cx, cy).
+ *   and capped at |kr1| <= 0.160 (4/25) to strictly preserve <= 47-row JPEG / <= 35-row 4X PB ring bounds across ±120 px.
  */
 static inline void c3m1_lens_warp_init(c3m1_lens_warp_t *w, int8_t distort, int8_t cx_off, int8_t cy_off)
 {
@@ -112,8 +112,8 @@ static inline void c3m1_lens_warp_init(c3m1_lens_warp_t *w, int8_t distort, int8
 
     int32_t kr1_num = (int32_t)distort * (int32_t)m2; /* / 80,000,000 */
     uint8_t clamped = 0U;
-    if (kr1_num < -16000000L) { kr1_num = -16000000L; clamped = 1U; }
-    if (kr1_num >  16000000L) { kr1_num =  16000000L; clamped = 1U; }
+    if (kr1_num < -12800000L) { kr1_num = -12800000L; clamped = 1U; }
+    if (kr1_num >  12800000L) { kr1_num =  12800000L; clamped = 1U; }
 
     int64_t kr1_s = (int64_t)kr1_num * 65536LL;
     int32_t kr1   = (int32_t)((kr1_s + ((kr1_s >= 0LL) ? 40000000LL : -40000000LL)) / 80000000LL);
@@ -123,8 +123,8 @@ static inline void c3m1_lens_warp_init(c3m1_lens_warp_t *w, int8_t distort, int8
         uint64_t num, den;
         if (clamped)
         {
-            den = 5ULL * (uint64_t)m2;
-            num = den + (uint64_t)d_min2;
+            den = 25ULL * (uint64_t)m2;
+            num = den + 4ULL * (uint64_t)d_min2;
         }
         else
         {

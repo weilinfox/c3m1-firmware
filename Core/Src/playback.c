@@ -95,8 +95,8 @@ _Static_assert((PB_SCR_W * 6UL + 17UL * C3M1_DNG_THUMB_W * 3UL + PB_THUMB_NR_BYT
 _Static_assert((512UL + 18UL * 1300UL) <= PB_AFTER_IDX_NEEDED, "Unwarped DNG zoom batch (keep=2 + 16) exceeds scratch");
 _Static_assert((512UL + 18UL * 644UL + PB_ZOOM_NR_TOTAL_BYTES) <= PB_AFTER_IDX_NEEDED, "Unwarped 8-bit DNG zoom + NR exceeds scratch");
 _Static_assert((512UL + 14UL * 1300UL + PB_ZOOM_NR_TOTAL_BYTES) <= PB_AFTER_IDX_NEEDED, "Unwarped 16-bit DNG zoom + NR exceeds scratch");
-_Static_assert((512UL + 35UL * 340UL + 16UL * 644UL + PB_ZOOM_NR_TOTAL_BYTES) <= PB_AFTER_IDX_NEEDED, "Warped 8-bit DNG zoom + NR exceeds scratch");
-_Static_assert((35UL * 340UL * 2UL + PB_ZOOM_NR_CHROMA_BYTES + 3UL * PB_SCR_W) <= PB_AFTER_IDX_NEEDED, "Warped 16-bit DNG zoom + split NR exceeds scratch");
+_Static_assert((512UL + 35UL * 343UL + 16UL * 644UL + PB_ZOOM_NR_TOTAL_BYTES) <= PB_AFTER_IDX_NEEDED, "Warped 8-bit DNG zoom + NR exceeds scratch");
+_Static_assert((35UL * 343UL * 2UL + PB_ZOOM_NR_CHROMA_BYTES + 3UL * PB_SCR_W) <= PB_AFTER_IDX_NEEDED, "Warped 16-bit DNG zoom + split NR exceeds scratch");
 
 typedef struct
 {
@@ -969,14 +969,14 @@ static void dng_parse_opcode_list3(const uint8_t *op, uint32_t len, dng_info_t *
 
         if (id == 3UL && plen >= 56UL)
         {
-            /* FixVignetteRadial: k0 <= 4.0 (covers C3M1 vignette=0..50 max k0=2.50 with zero uint32 overflow) */
+            /* FixVignetteRadial: k0 <= 6.0 (covers C3M1 vig=0..50 across +/-120 px, max k0=5.05, zero uint32 overflow) */
             int32_t k0_q16 = pb_f64_be_to_q16(&op[pos]);
-            if (k0_q16 > 0L && k0_q16 <= (4L << 16))
+            if (k0_q16 > 0L && k0_q16 <= (6L << 16))
             {
                 int32_t cx_q16 = pb_f64_be_to_q16(&op[pos + 40U]);
                 int32_t cy_q16 = pb_f64_be_to_q16(&op[pos + 48U]);
                 if (cx_q16 < 16384L || cx_q16 > 49152L) cx_q16 = 32768L;
-                if (cy_q16 < 16384L || cy_q16 > 49152L) cy_q16 = 32768L;
+                if (cy_q16 < 14000L || cy_q16 > 51536L) cy_q16 = 32768L;
                 int32_t  vcx    = (cx_q16 * 640L + 32768L) >> 16;
                 int32_t  vcy    = (cy_q16 * 480L + 32768L) >> 16;
                 uint32_t dx_max = (vcx >= 320L) ? (uint32_t)vcx : (uint32_t)(640L - vcx);
@@ -1001,7 +1001,7 @@ static void dng_parse_opcode_list3(const uint8_t *op, uint32_t len, dng_info_t *
                     int32_t  cx_q16 = pb_f64_be_to_q16(&op[c_off]);
                     int32_t  cy_q16 = pb_f64_be_to_q16(&op[c_off + 8UL]);
                     if (cx_q16 < 16384L || cx_q16 > 49152L) cx_q16 = 32768L;
-                    if (cy_q16 < 16384L || cy_q16 > 49152L) cy_q16 = 32768L;
+                    if (cy_q16 < 14000L || cy_q16 > 51536L) cy_q16 = 32768L;
                     int32_t  wcx    = (cx_q16 * 640L + 32768L) >> 16;
                     int32_t  wcy    = (cy_q16 * 480L + 32768L) >> 16;
                     uint32_t dx_max = (wcx >= 320L) ? (uint32_t)wcx : (uint32_t)(640L - wcx);
@@ -3174,7 +3174,7 @@ static uint8_t __attribute__((noinline, optimize("O2"))) dng_render_zoom_raw_war
     int32_t crop_x0   = (min_sx > 2L) ? (min_sx - 2L) : 0L;
     int32_t crop_x1   = (max_sx + 2L < (int32_t)raw_w) ? (max_sx + 2L) : ((int32_t)raw_w - 1L);
     uint32_t crop_w   = (uint32_t)(crop_x1 - crop_x0 + 1L);
-    if (crop_w > 340UL) return 0U; /* Fallback safety guard */
+    if (crop_w > 343UL) return 0U; /* Fallback safety guard */
 
     pb_dng_look_t lk;
     dng_resolve_pb_look(fp, info, &lk);

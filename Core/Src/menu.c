@@ -1356,7 +1356,7 @@ static void menu_draw_lens_center_popup(int16_t cx_off, int16_t cy_off, uint8_t 
                  (int)val);
         ui_draw_text(36U, y_lbl, 248U, 16U, buf, active ? vcol : lcol, BLACK, lang);
 
-        /* Ruler x = 40..280 (span 240 px covering -64..+64) */
+        /* Ruler x = 40..280 (span 240 px covering -120..+120, exact 1:1 px) */
         lcd_draw_hline(40U, y_bar, 241U, active ? MENU_COL_DIVIDER : 0x2104U);
         lcd_draw_line(40U,  (uint16_t)(y_bar - 5U), 40U,  (uint16_t)(y_bar + 5U), lcol);
         lcd_draw_line(160U, (uint16_t)(y_bar - 6U), 160U, (uint16_t)(y_bar + 6U), active ? GREEN : MENU_COL_DIM);
@@ -1372,9 +1372,9 @@ static void menu_draw_lens_center_popup(int16_t cx_off, int16_t cy_off, uint8_t 
     }
 
     g_back_color = BLACK;
-    lcd_show_string(31U,  158U, 24U, 12U, 12U, "-64", GRAY);
-    lcd_show_string(157U, 158U, 12U, 12U, 12U, "0",   GREEN);
-    lcd_show_string(271U, 158U, 24U, 12U, 12U, "+64", GRAY);
+    lcd_show_string(28U,  158U, 24U, 12U, 12U, "-120", GRAY);
+    lcd_show_string(157U, 158U, 12U, 12U, 12U, "0",    GREEN);
+    lcd_show_string(268U, 158U, 24U, 12U, 12U, "+120", GRAY);
     const char *hint = c3m1_tr(lang, (axis == 0U) ? STR_HINT_CTR_X : STR_HINT_CTR_Y);
     ui_draw_text_center(22U, 297U, 174U, 12U, hint, GRAY, BLACK, lang);
 }

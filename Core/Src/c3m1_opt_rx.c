@@ -909,10 +909,10 @@ uint8_t c3opt_build_pass2_buckets(const c3opt_corners_t *corners, int8_t lens_di
         return 0U;
     }
 
-    if (cx_off_i8 < -64) cx_off_i8 = -64;
-    if (cx_off_i8 >  64) cx_off_i8 =  64;
-    if (cy_off_i8 < -64) cy_off_i8 = -64;
-    if (cy_off_i8 >  64) cy_off_i8 =  64;
+    if (cx_off_i8 < -120) cx_off_i8 = -120;
+    if (cx_off_i8 >  120) cx_off_i8 =  120;
+    if (cy_off_i8 < -120) cy_off_i8 = -120;
+    if (cy_off_i8 >  120) cy_off_i8 =  120;
     int32_t cx_q4 = (320L + (int32_t)cx_off_i8) * 16L;
     int32_t cy_q4 = (240L + (int32_t)cy_off_i8) * 16L;
 
