@@ -20,12 +20,16 @@
 #include "bl_rtt.h"
 #include "../../BSP/LCD/lcd.h"
 #include "../../SYSTEM/delay/delay.h"
+#include <string.h>
 
 #define BL_COL_HDR_BG   0x10A4U /* Deep navy header */
 #define BL_COL_BAR_BG   0x2104U /* Dark charcoal progress bar track */
 
 static uint8_t s_lcd_ready = 0U;
 static uint8_t s_rtt_ready = 0U;
+
+/* Reclaimed by App on jump (0 B BL_RAM) */
+static char s_fw_names[BL_FW_MAX_FILES][BL_FW_NAME_MAX] __attribute__((section(".bl_scratch")));
 
 void Error_Handler(void)
 {
@@ -142,9 +146,56 @@ static void bl_draw_progress(const char *stage, uint8_t pct)
     }
 }
 
+static void bl_draw_sd_line(uint8_t present)
+{
+    g_back_color = BLACK;
+    lcd_fill(98, 86, 240, 101, BLACK);
+    lcd_show_string(98, 86, 140, 16, 16, present ? "INSERTED" : "NO CARD",
+                    present ? GREEN : RED);
+}
+
+static void bl_draw_fw_line(uint8_t fw_count, uint8_t fw_sel)
+{
+    char line[48];
+
+    g_back_color = BLACK;
+    lcd_fill(12, 164, 307, 175, BLACK);
+    if (fw_count == 0U)
+    {
+        lcd_show_string(12, 164, 296, 12, 12, "FW: NO .c3fw IN /CAYE_FW/", GRAY);
+        return;
+    }
+    if (fw_sel >= fw_count)
+    {
+        fw_sel = 0U;
+    }
+
+    /* Format "FW [x/n]: <filename>" without stdio */
+    _Static_assert(BL_FW_MAX_FILES <= 9U, "bl_draw_fw_line assumes single-digit BL_FW_MAX_FILES");
+    line[0] = 'F';
+    line[1] = 'W';
+    line[2] = ' ';
+    line[3] = '[';
+    line[4] = (char)('1' + fw_sel);
+    line[5] = '/';
+    line[6] = (char)('0' + fw_count);
+    line[7] = ']';
+    line[8] = ':';
+    line[9] = ' ';
+    size_t nlen = strlen(s_fw_names[fw_sel]);
+    if (nlen > (sizeof(line) - 11U))
+    {
+        nlen = sizeof(line) - 11U;
+    }
+    memcpy(line + 10U, s_fw_names[fw_sel], nlen);
+    line[10U + nlen] = '\0';
+    lcd_show_string(12, 164, 296, 12, 12, line, CYAN);
+}
+
 static void bl_draw_status_screen(const char *reason, uint16_t bat_mv,
                                   uint8_t app_valid, const c3m1_app_hdr_t *app_hdr,
-                                  const char *msg, uint16_t msg_col)
+                                  const char *msg, uint16_t msg_col,
+                                  uint8_t fw_count, uint8_t fw_sel)
 {
     char bat_str[8];
     bl_fmt_mv(bat_str, bat_mv);
@@ -157,8 +208,7 @@ static void bl_draw_status_screen(const char *reason, uint16_t bat_mv,
     lcd_show_string(98, 64, 80, 16, 16, (bat_mv < 2000U) ? "USB/SWD" : bat_str, bat_ok ? GREEN : RED);
 
     lcd_show_string(12, 86, 80, 16, 16, "SD CARD :", GRAY);
-    lcd_show_string(98, 86, 140, 16, 16, sd_card_is_present() ? "INSERTED" : "NO CARD",
-                    sd_card_is_present() ? GREEN : RED);
+    bl_draw_sd_line(sd_card_is_present());
 
     lcd_show_string(12, 108, 80, 16, 16, "APP FW  :", GRAY);
     if (app_valid && app_hdr != NULL)
@@ -182,11 +232,11 @@ static void bl_draw_status_screen(const char *reason, uint16_t bat_mv,
 
     lcd_draw_hline(12, 134, 296, GRAY);
     lcd_show_string(12, 144, 296, 16, 16, msg, msg_col);
-    lcd_show_string(12, 164, 296, 12, 12, "PATH: /CAYE_FW/c3m1_app.c3fw", GRAY);
+    bl_draw_fw_line(fw_count, fw_sel);
     lcd_show_string(12, 179, 296, 12, 12, "SWD RTT: READY (c3m1_swd.py)", GREEN);
 
     lcd_draw_hline(12, 196, 296, GRAY);
-    lcd_show_string(12, 204, 296, 12, 12, "[SHOT] SCAN & FLASH FROM SD", CYAN);
+    lcd_show_string(12, 204, 296, 12, 12, "[DIAL] SELECT  [SHOT] FLASH  [4X] RESCAN", CYAN);
     if (app_valid)
     {
         lcd_show_string(12, 220, 296, 12, 12, "[ASA]  BOOT EXISTING APP", WHITE);
@@ -200,6 +250,139 @@ static void bl_draw_status_screen(const char *reason, uint16_t bat_mv,
 static uint8_t bl_is_key_low(GPIO_TypeDef *port, uint16_t pin)
 {
     return (HAL_GPIO_ReadPin(port, pin) == GPIO_PIN_RESET) ? 1U : 0U;
+}
+
+typedef struct
+{
+    uint8_t  stable;
+    uint8_t  last_raw;
+    uint8_t  same_cnt;
+    uint32_t change_tick;
+    uint32_t last_poll;
+} bl_dial_state_t;
+
+static void bl_bcd_settle_delay(void)
+{
+    for (volatile uint32_t i = 0U; i < 300U; i++)
+    {
+        __NOP();
+    }
+}
+
+/* Single-pin pull-down BCD sampling (matches Drivers/BSP/KEY/key.c) */
+static uint8_t bl_read_bcd_raw(void)
+{
+    uint8_t val = 0U;
+
+    GPIOF->BRR = (TSR1_Pin | TSR2_Pin | TSR4_Pin | TSR8_Pin);
+
+    uint32_t crl_float = (GPIOF->CRL & 0x00FFFFFFUL) | 0x44000000UL;
+    uint32_t crh_float = (GPIOF->CRH & 0xFFFFFF00UL) | 0x00000044UL;
+
+    GPIOF->CRH = crh_float;
+    GPIOF->CRL = (crl_float & 0xF0FFFFFFUL) | 0x08000000UL;
+    bl_bcd_settle_delay();
+    if ((GPIOF->IDR & TSR1_Pin) != 0U) val |= 1U;
+
+    GPIOF->CRL = (crl_float & 0x0FFFFFFFUL) | 0x80000000UL;
+    bl_bcd_settle_delay();
+    if ((GPIOF->IDR & TSR2_Pin) != 0U) val |= 2U;
+
+    GPIOF->CRL = crl_float;
+    GPIOF->CRH = (crh_float & 0xFFFFFFF0UL) | 0x00000008UL;
+    bl_bcd_settle_delay();
+    if ((GPIOF->IDR & TSR4_Pin) != 0U) val |= 4U;
+
+    GPIOF->CRH = (crh_float & 0xFFFFFF0FUL) | 0x00000080UL;
+    bl_bcd_settle_delay();
+    if ((GPIOF->IDR & TSR8_Pin) != 0U) val |= 8U;
+
+    GPIOF->CRL = (crl_float & 0x00FFFFFFUL) | 0x88000000UL;
+    GPIOF->CRH = (crh_float & 0xFFFFFF00UL) | 0x00000088UL;
+
+    return val;
+}
+
+static uint8_t bl_dial_poll(bl_dial_state_t *st)
+{
+    uint32_t now = HAL_GetTick();
+    uint32_t gap = now - st->last_poll;
+    if (gap < 8UL)
+    {
+        return st->stable;
+    }
+    st->last_poll = now;
+
+    uint8_t raw = bl_read_bcd_raw();
+    if (raw != st->last_raw || gap > 120UL)
+    {
+        st->last_raw    = raw;
+        st->change_tick = now;
+        st->same_cnt    = 1U;
+    }
+    else
+    {
+        if (st->same_cnt < 255U) st->same_cnt++;
+        if (st->same_cnt >= 3U && (now - st->change_tick) >= 55UL)
+        {
+            st->stable = raw;
+        }
+    }
+    return st->stable;
+}
+
+static void bl_dial_init(bl_dial_state_t *st)
+{
+    uint32_t now    = HAL_GetTick();
+    st->stable      = bl_read_bcd_raw();
+    st->last_raw    = st->stable;
+    st->same_cnt    = 3U;
+    st->change_tick = now;
+    st->last_poll   = now;
+    for (uint8_t i = 0U; i < 8U; i++)
+    {
+        delay_ms(10);
+        (void)bl_dial_poll(st);
+    }
+}
+
+static int8_t bl_dial_wrap_delta(uint8_t prev, uint8_t now)
+{
+    int8_t d = (int8_t)((now - prev) & 0x0FU);
+    if (d > 8)
+    {
+        d -= 16;
+    }
+    return d;
+}
+
+static void bl_rescan_fw_list(uint8_t *io_count, uint8_t *io_sel)
+{
+    char prev_name[BL_FW_NAME_MAX];
+    uint8_t had_prev = 0U;
+
+    if (*io_count > 0U && *io_sel < *io_count)
+    {
+        memcpy(prev_name, s_fw_names[*io_sel], BL_FW_NAME_MAX);
+        had_prev = 1U;
+    }
+
+    bl_rtt_sd_release();
+    uint8_t n = bl_scan_sd_packages(s_fw_names);
+    uint8_t sel = 0U;
+    if (had_prev && n > 0U)
+    {
+        for (uint8_t i = 0U; i < n; i++)
+        {
+            if (strcmp(s_fw_names[i], prev_name) == 0)
+            {
+                sel = i;
+                break;
+            }
+        }
+    }
+    *io_count = n;
+    *io_sel   = sel;
 }
 
 static void __attribute__((noreturn)) bl_jump_to_app(void)
@@ -311,13 +494,11 @@ int main(void)
         auto_try = 1U;
     }
 
-    /* Wait for user to release 4X before polling SHOT/ASA */
-    while (bl_is_key_low(KEY4X_GPIO_Port, KEY4X_Pin))
-    {
-        delay_ms(10);
-    }
-
     bl_upd_status_t last_st = BL_UPD_ERR_NO_FILE;
+    uint8_t fw_count = 0U;
+    uint8_t fw_sel   = 0U;
+    const char *status_msg = "READY - PRESS SHOT TO FLASH";
+    uint16_t status_col    = CYAN;
     if (auto_try)
     {
         bl_draw_header(reason);
@@ -329,24 +510,38 @@ int main(void)
             delay_ms(800);
             bl_jump_to_app();
         }
-        app_valid = bl_verify_app_in_flash(&app_hdr);
-        bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
-                              bl_upd_status_str(last_st), RED);
+        app_valid  = bl_verify_app_in_flash(&app_hdr);
+        status_msg = bl_upd_status_str(last_st);
+        status_col = RED;
     }
-    else
+
+    bl_rescan_fw_list(&fw_count, &fw_sel);
+    bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
+                          status_msg, status_col, fw_count, fw_sel);
+
+    /* Wait for user to release 4X AFTER lighting up Rescue UI so feedback is immediate */
+    while (bl_is_key_low(KEY4X_GPIO_Port, KEY4X_Pin))
     {
-        bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
-                              "READY - PRESS SHOT TO FLASH", CYAN);
+        delay_ms(10);
     }
 
     /* Enable minimal SEGGER RTT rescue server (ping/status/ls/get/put/flash/boot) */
     bl_rtt_start();
     s_rtt_ready = 1U;
 
-    /* Wait for SHOT (retry update), ASA (boot existing valid App), or SWD RTT commands */
+    bl_dial_state_t dial;
+    bl_dial_init(&dial);
+    uint8_t  last_dial     = dial.stable;
+    uint8_t  last_sd       = sd_card_is_present();
+    uint8_t  sd_pending    = 0U;
+    uint32_t sd_chg_tick   = 0UL;
+
+    /* Wait for DIAL (select .c3fw), SHOT (flash), 4X (rescan), ASA (boot), or SWD RTT */
     uint8_t  shot_cnt      = 0U;
     uint8_t  asa_cnt       = 0U;
+    uint8_t  k4x_cnt       = 0U;
     uint8_t  ui_dirty      = 0U;
+    uint8_t  screen_dirty  = 0U;
     uint32_t last_bat_tick = HAL_GetTick();
     while (1)
     {
@@ -355,6 +550,91 @@ int main(void)
         {
             last_bat_tick = now_tick;
             bat_mv        = adc_battery_get_mv();
+        }
+
+        /* Auto-rescan /CAYE_FW .c3fw packages on SD card removal or hot-insertion */
+        uint8_t sd_now = sd_card_is_present();
+        if (sd_now != last_sd)
+        {
+            if (!sd_now)
+            {
+                last_sd    = 0U;
+                sd_pending = 0U;
+                fw_count   = 0U;
+                fw_sel     = 0U;
+                bl_rtt_sd_release();
+                if (screen_dirty)
+                {
+                    screen_dirty = 0U;
+                    bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
+                                          status_msg, status_col, 0U, 0U);
+                }
+                else
+                {
+                    bl_draw_sd_line(0U);
+                    bl_draw_fw_line(0U, 0U);
+                }
+            }
+            else if (!sd_pending)
+            {
+                sd_pending  = 1U;
+                sd_chg_tick = now_tick;
+            }
+        }
+        else if (sd_pending && !sd_now)
+        {
+            sd_pending = 0U;
+        }
+        if (sd_pending && (now_tick - sd_chg_tick) >= 250UL)
+        {
+            sd_pending = 0U;
+            if (sd_card_is_present())
+            {
+                last_sd = 1U;
+                bl_rescan_fw_list(&fw_count, &fw_sel);
+                if (screen_dirty)
+                {
+                    screen_dirty = 0U;
+                    bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
+                                          status_msg, status_col, fw_count, fw_sel);
+                }
+                else
+                {
+                    bl_draw_sd_line(1U);
+                    bl_draw_fw_line(fw_count, fw_sel);
+                }
+            }
+        }
+
+        /* Shutter dial selects among /CAYE_FW .c3fw packages */
+        uint8_t d_now = bl_dial_poll(&dial);
+        int8_t  dd    = bl_dial_wrap_delta(last_dial, d_now);
+        if (dd != 0)
+        {
+            last_dial = d_now;
+            if (screen_dirty)
+            {
+                screen_dirty = 0U;
+                bl_rescan_fw_list(&fw_count, &fw_sel);
+                if (fw_count > 1U)
+                {
+                    int32_t next = ((int32_t)fw_sel + (int32_t)dd) % (int32_t)fw_count;
+                    if (next < 0) next += (int32_t)fw_count;
+                    fw_sel = (uint8_t)next;
+                }
+                bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
+                                      status_msg, status_col, fw_count, fw_sel);
+            }
+            else if (fw_count > 1U)
+            {
+                int32_t next = ((int32_t)fw_sel + (int32_t)dd) % (int32_t)fw_count;
+                if (next < 0)
+                {
+                    next += (int32_t)fw_count;
+                }
+                fw_sel = (uint8_t)next;
+                bl_draw_fw_line(fw_count, fw_sel);
+            }
         }
 
         bl_rtt_action_t act = bl_rtt_poll(bat_mv, app_valid, bl_draw_progress, &ui_dirty);
@@ -372,6 +652,35 @@ int main(void)
             }
         }
 
+        /* Short-press 4X rescans SD card /CAYE_FW .c3fw packages */
+        if (bl_is_key_low(KEY4X_GPIO_Port, KEY4X_Pin))
+        {
+            if (++k4x_cnt >= 30U)
+            {
+                k4x_cnt = 0U;
+                while (bl_is_key_low(KEY4X_GPIO_Port, KEY4X_Pin)) { delay_ms(10); }
+                last_sd    = sd_card_is_present();
+                sd_pending = 0U;
+                bl_rescan_fw_list(&fw_count, &fw_sel);
+                if (screen_dirty)
+                {
+                    screen_dirty = 0U;
+                    bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
+                                          status_msg, status_col, fw_count, fw_sel);
+                }
+                else
+                {
+                    bl_draw_sd_line(last_sd);
+                    bl_draw_fw_line(fw_count, fw_sel);
+                }
+                last_dial = bl_dial_poll(&dial);
+            }
+        }
+        else
+        {
+            k4x_cnt = 0U;
+        }
+
         uint8_t do_flash = (act == BL_RTT_ACT_FLASH) ? 1U : 0U;
         if (!do_flash && bl_is_key_low(KEYSHOT_GPIO_Port, KEYSHOT_Pin))
         {
@@ -379,7 +688,21 @@ int main(void)
             {
                 shot_cnt = 0U;
                 while (bl_is_key_low(KEYSHOT_GPIO_Port, KEYSHOT_Pin)) { delay_ms(10); }
-                do_flash = 1U;
+                if (screen_dirty)
+                {
+                    /* After RTT transfer covered the file list, rescan & reveal updated list first */
+                    screen_dirty = 0U;
+                    last_sd      = sd_card_is_present();
+                    sd_pending   = 0U;
+                    bl_rescan_fw_list(&fw_count, &fw_sel);
+                    bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
+                                          status_msg, status_col, fw_count, fw_sel);
+                    last_dial = bl_dial_poll(&dial);
+                }
+                else
+                {
+                    do_flash = 1U;
+                }
             }
         }
         else
@@ -398,7 +721,30 @@ int main(void)
             bl_draw_header("SD FIRMWARE UPDATE");
             bl_draw_progress("MOUNTING SD...", 2U);
             c3m1_fw_pkg_hdr_t pkg;
-            last_st = bl_run_sd_update(bat_mv, bl_draw_progress, &pkg);
+            if (act == BL_RTT_ACT_FLASH)
+            {
+                last_st = bl_run_sd_update(bat_mv, bl_draw_progress, &pkg);
+            }
+            else if (fw_count > 0U && fw_sel < fw_count)
+            {
+                char fw_path[80];
+                const char *prefix = C3M1_FW_SD_DIR "/";
+                size_t plen = strlen(prefix);
+                size_t nlen = strlen(s_fw_names[fw_sel]);
+                if ((plen + nlen) >= sizeof(fw_path))
+                {
+                    nlen = sizeof(fw_path) - plen - 1U;
+                }
+                memcpy(fw_path, prefix, plen);
+                memcpy(fw_path + plen, s_fw_names[fw_sel], nlen);
+                fw_path[plen + nlen] = '\0';
+                /* Manual Rescue flash preserves .c3fw on SD for repeatable multi-slot switching */
+                last_st = bl_run_sd_update_file(fw_path, 0U, bat_mv, bl_draw_progress, &pkg);
+            }
+            else
+            {
+                last_st = bl_run_sd_update_file(C3M1_FW_SD_PATH, 0U, bat_mv, bl_draw_progress, &pkg);
+            }
             if (last_st == BL_UPD_OK)
             {
                 if (act == BL_RTT_ACT_FLASH)
@@ -415,11 +761,20 @@ int main(void)
                 bl_rtt_send_line(bl_upd_status_str(last_st), 300U);
                 bl_rtt_send_line("\n", 300U);
             }
-            bl_draw_status_screen("SD UPDATE FAILED", bat_mv, app_valid, app_hdr,
-                                  bl_upd_status_str(last_st), RED);
+            reason     = "SD UPDATE FAILED";
+            status_msg = bl_upd_status_str(last_st);
+            status_col = RED;
+            bl_rescan_fw_list(&fw_count, &fw_sel);
+            bl_draw_status_screen(reason, bat_mv, app_valid, app_hdr,
+                                  status_msg, status_col, fw_count, fw_sel);
+            last_sd       = sd_card_is_present();
+            sd_pending    = 0U;
             shot_cnt      = 0U;
             asa_cnt       = 0U;
+            k4x_cnt       = 0U;
             ui_dirty      = 0U;
+            screen_dirty  = 0U;
+            last_dial     = bl_dial_poll(&dial);
             last_bat_tick = HAL_GetTick();
             continue;
         }
@@ -440,10 +795,13 @@ int main(void)
 
         if (ui_dirty)
         {
-            /* Keep LCD progress visible; reset key counters across blocking RTT transfers */
-            shot_cnt = 0U;
-            asa_cnt  = 0U;
-            ui_dirty = 0U;
+            /* Keep LCD progress visible & RTT SD mount hot; rescan on next dial/4X/SD event */
+            screen_dirty = 1U;
+            shot_cnt     = 0U;
+            asa_cnt      = 0U;
+            k4x_cnt      = 0U;
+            ui_dirty     = 0U;
+            last_dial    = bl_dial_poll(&dial);
         }
         delay_ms(1);
     }

@@ -13,7 +13,97 @@
 /* All Bootloader update buffers live in .bl_scratch (0x20001600..), reclaimed by App on jump */
 static FATFS   s_bl_fs  __attribute__((section(".bl_scratch"), aligned(4)));
 static FIL     s_bl_fil __attribute__((section(".bl_scratch"), aligned(4)));
+static DIR     s_bl_dir __attribute__((section(".bl_scratch"), aligned(4)));
+static FILINFO s_bl_fno __attribute__((section(".bl_scratch"), aligned(4)));
 static uint8_t s_bl_buf[4096] __attribute__((section(".bl_scratch"), aligned(4)));
+
+static uint8_t bl_has_c3fw_ext(const char *name)
+{
+    size_t len = strlen(name);
+    if (len < 6U || len >= BL_FW_NAME_MAX)
+    {
+        return 0U;
+    }
+    const char *ext = name + (len - 5U);
+    return (ext[0] == '.' &&
+            (ext[1] == 'c' || ext[1] == 'C') &&
+            ext[2] == '3' &&
+            (ext[3] == 'f' || ext[3] == 'F') &&
+            (ext[4] == 'w' || ext[4] == 'W')) ? 1U : 0U;
+}
+
+uint8_t bl_scan_sd_packages(char out_names[BL_FW_MAX_FILES][BL_FW_NAME_MAX])
+{
+    uint8_t count = 0U;
+
+    if (out_names == NULL || !sd_card_is_present())
+    {
+        return 0U;
+    }
+
+    MX_FATFS_Init();
+    if (MX_SDIO_SD_Init() != 0U)
+    {
+        return 0U;
+    }
+    if (f_mount(&s_bl_fs, "0:", 1) != FR_OK)
+    {
+        (void)f_mount(NULL, "0:", 0);
+        MX_SDIO_SD_DeInit();
+        return 0U;
+    }
+
+    if (f_opendir(&s_bl_dir, C3M1_FW_SD_DIR) == FR_OK)
+    {
+        for (;;)
+        {
+            if (f_readdir(&s_bl_dir, &s_bl_fno) != FR_OK || s_bl_fno.fname[0] == '\0')
+            {
+                break;
+            }
+            if ((s_bl_fno.fattrib & (AM_DIR | AM_HID | AM_SYS)) != 0U ||
+                s_bl_fno.fname[0] == '.')
+            {
+                continue;
+            }
+            if (!bl_has_c3fw_ext(s_bl_fno.fname))
+            {
+                continue;
+            }
+
+            /* Streaming insertion sort: keep lexicographically first BL_FW_MAX_FILES names */
+            uint8_t pos = count;
+            while (pos > 0U && strcmp(s_bl_fno.fname, out_names[pos - 1U]) < 0)
+            {
+                pos--;
+            }
+            if (pos < BL_FW_MAX_FILES)
+            {
+                uint8_t end = (count < BL_FW_MAX_FILES) ? count : (BL_FW_MAX_FILES - 1U);
+                for (uint8_t j = end; j > pos; j--)
+                {
+                    memcpy(out_names[j], out_names[j - 1U], BL_FW_NAME_MAX);
+                }
+                size_t nlen = strlen(s_bl_fno.fname);
+                if (nlen >= BL_FW_NAME_MAX)
+                {
+                    nlen = BL_FW_NAME_MAX - 1U;
+                }
+                memcpy(out_names[pos], s_bl_fno.fname, nlen);
+                out_names[pos][nlen] = '\0';
+                if (count < BL_FW_MAX_FILES)
+                {
+                    count++;
+                }
+            }
+        }
+        (void)f_closedir(&s_bl_dir);
+    }
+
+    (void)f_mount(NULL, "0:", 0);
+    MX_SDIO_SD_DeInit();
+    return count;
+}
 
 uint8_t bl_verify_app_in_flash(const c3m1_app_hdr_t **out_hdr)
 {
@@ -71,12 +161,14 @@ uint8_t bl_verify_app_in_flash(const c3m1_app_hdr_t **out_hdr)
     return 1U;
 }
 
-bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
-                                 c3m1_fw_pkg_hdr_t *out_pkg_hdr)
+bl_upd_status_t bl_run_sd_update_file(const char *sd_path, uint8_t rename_done,
+                                      uint16_t bat_mv, bl_progress_cb_t prog_cb,
+                                      c3m1_fw_pkg_hdr_t *out_pkg_hdr)
 {
     bl_upd_status_t st = BL_UPD_OK;
     uint8_t file_open  = 0U;
     uint8_t mounted    = 0U;
+    const char *path   = (sd_path != NULL && sd_path[0] != '\0') ? sd_path : C3M1_FW_SD_PATH;
 
     if (!sd_card_is_present())
     {
@@ -96,7 +188,7 @@ bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
     }
     mounted = 1U;
 
-    if (f_open(&s_bl_fil, C3M1_FW_SD_PATH, FA_READ) != FR_OK)
+    if (f_open(&s_bl_fil, path, FA_READ) != FR_OK)
     {
         st = BL_UPD_ERR_NO_FILE;
         goto cleanup;
@@ -293,11 +385,14 @@ bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
         goto cleanup;
     }
 
-    /* Close and rename .c3fw -> .c3fw.done so reboot does not re-trigger update */
+    /* Close file; rename .c3fw -> .c3fw.done only for auto-triggered updates */
     f_close(&s_bl_fil);
     file_open = 0U;
-    (void)f_unlink(C3M1_FW_SD_DONE_PATH);
-    (void)f_rename(C3M1_FW_SD_PATH, C3M1_FW_SD_DONE_PATH);
+    if (rename_done != 0U)
+    {
+        (void)f_unlink(C3M1_FW_SD_DONE_PATH);
+        (void)f_rename(path, C3M1_FW_SD_DONE_PATH);
+    }
 
     if (prog_cb != NULL)
     {
@@ -318,6 +413,12 @@ cleanup:
     return st;
 }
 
+bl_upd_status_t bl_run_sd_update(uint16_t bat_mv, bl_progress_cb_t prog_cb,
+                                 c3m1_fw_pkg_hdr_t *out_pkg_hdr)
+{
+    return bl_run_sd_update_file(C3M1_FW_SD_PATH, 1U, bat_mv, prog_cb, out_pkg_hdr);
+}
+
 const char *bl_upd_status_str(bl_upd_status_t st)
 {
     switch (st)
@@ -326,7 +427,7 @@ const char *bl_upd_status_str(bl_upd_status_t st)
         case BL_UPD_ERR_NO_SD:        return "NO SD CARD";
         case BL_UPD_ERR_SD_INIT:      return "SD INIT FAIL";
         case BL_UPD_ERR_MOUNT:        return "SD MOUNT FAIL";
-        case BL_UPD_ERR_NO_FILE:      return "NO /CAYE_FW/c3m1_app.c3fw";
+        case BL_UPD_ERR_NO_FILE:      return "FW FILE NOT FOUND";
         case BL_UPD_ERR_BAD_HDR:      return "BAD FW HEADER";
         case BL_UPD_ERR_ABI_MISMATCH: return "BL ABI TOO OLD";
         case BL_UPD_ERR_LOW_BAT:      return "LOW BAT (<3.45V)";
