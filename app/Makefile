@@ -10,9 +10,10 @@ AS        := $(PREFIX)gcc -x assembler-with-cpp
 OBJCOPY   := $(PREFIX)objcopy
 SIZE      := $(PREFIX)size
 
-OPT       ?= -O1
-DEBUG     ?= -g3
-DEBUG_LOG ?= 0
+OPT            ?= -O1
+DEBUG          ?= -g3
+DEBUG_LOG      ?= 0
+C3M1_BOOT_LOGO ?= 1
 
 CPU       := -mcpu=cortex-m3
 MCU       := $(CPU) -mthumb -mfloat-abi=soft
@@ -21,6 +22,7 @@ C_DEFS    := \
 	-DDEBUG \
 	-DC3M1_APP_BUILD=1 \
 	-DC3M1_DEBUG_LOG=$(DEBUG_LOG) \
+	-DC3M1_BOOT_LOGO=$(C3M1_BOOT_LOGO) \
 	-DUSE_HAL_DRIVER \
 	-DSTM32F103xE
 

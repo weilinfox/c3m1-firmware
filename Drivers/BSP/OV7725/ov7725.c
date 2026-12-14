@@ -1,6 +1,6 @@
-/*
+/**
  * @file        ov7725.c
- * @brief       OV7725 驱动代码
+ * @brief       C3M1 OV7725 SCCB access, 12 MHz Bayer RAW initialization, and exposure control.
  */
 
 #include <stdio.h>
@@ -11,52 +11,39 @@
 #include "usart.h"
 #include "../../SYSTEM/delay/delay.h"
 
-/**
- * @brief       OV7725 读SCCB寄存器
- * @param       reg : 寄存器地址
- * @retval      读到的寄存器值
- */
-/*为什么分两次通信‌？第一次*预约*要读的寄存器，第二次*取数据*，这是协议规定的步骤*/
-uint8_t ov7725_read_reg(uint16_t reg)  /*读OV7725的SCCB，要读的寄存器是16位的，返回一个8位结果*/
+uint8_t ov7725_read_reg(uint16_t reg)
 {
-    uint8_t data = 0;  /*先定义一个变量data给初值0，一会用来存读到的数*/
-    
-    sccb_start();                       /* 通信起始信号，相当于对OV说：我要开始和你说话了！ */
-    sccb_send_byte(OV7725_ADDR);        /* 发送通讯地址，就是IIC总线里面的摄像头设备地址比如0X00 */
-    sccb_send_byte(reg);                /* 把要读的寄存器地址告诉OV */
-    sccb_stop();                        /* 说完上面的话，先停一下。停止信号 */
-    
-    /* 设置寄存器地址后，才是读 */
-    sccb_start();                       /* 起始信号，重新开始通讯 */
-    sccb_send_byte(OV7725_ADDR | 0X01); /* 读通讯地址 ，设备地址+1表示要读*/
-    data = sccb_read_byte();            /* 读取数据，比如亮度、对比度等等 */
-    sccb_nack();                        /* 非应答信号，要终止通信了。好了，我收到了，不用再发了！ */
-    sccb_stop();                        /* 停止信号 */
-    
-    return data;   /*把读到的寄存器值（比如0x80）返回给调用者*/
+    uint8_t val;
+
+    /* SCCB 2-phase write (device addr + register addr) followed by 2-phase read */
+    sccb_start();
+    (void)sccb_send_byte(OV7725_ADDR);
+    (void)sccb_send_byte((uint8_t)reg);
+    sccb_stop();
+
+    sccb_start();
+    (void)sccb_send_byte((uint8_t)(OV7725_ADDR | 0x01U));
+    val = sccb_read_byte();
+    sccb_nack();
+    sccb_stop();
+
+    return val;
 }
 
-/**
- * @brief       OV7725 写SCCB寄存器
- * @param       reg : 寄存器地址
- * @param       data: 要写入寄存器的值
- * @retval      0, 成功; 1, 失败;
- */
 uint8_t ov7725_write_reg(uint8_t reg, uint8_t data)
 {
-    uint8_t res = 0;
-    
-    sccb_start();   /* 起始信号 */
+    uint8_t err = 0U;
 
-    if (sccb_send_byte(OV7725_ADDR))res = 1;    /* 写通讯地址 */
-    if (sccb_send_byte(reg))res = 1;            /* 寄存器地址 */
-    if (sccb_send_byte(data))res = 1;           /* 写数据 */
-    sccb_stop();    /* 停止信号 */
-    
-    return res;
+    sccb_start();
+    err |= sccb_send_byte(OV7725_ADDR);
+    err |= sccb_send_byte(reg);
+    err |= sccb_send_byte(data);
+    sccb_stop();
+
+    return err;
 }
 
-/* Shadow cache so live AE never rewrites unchanged CLKRC/COM8/COM5 mid-frame */
+/* Shadow cache so live AE never rewrites unchanged CLKRC/DM_LN/AEC/GAIN mid-frame */
 static uint8_t  s_raw_cache_valid = 0U;
 static uint8_t  s_raw_last_clkrc  = 0xFFU;
 static uint16_t s_raw_last_dummy  = 0xFFFFU;
@@ -65,9 +52,6 @@ static uint8_t  s_raw_last_gain   = 0xFFU;
 
 uint8_t ov7725_RAW_init(void)
 {
-    uint16_t i;
-    uint16_t reg;
-
     OV7725_WRST(1);
     OV7725_RRST(1);
     OV7725_OE(1);
@@ -76,35 +60,34 @@ uint8_t ov7725_RAW_init(void)
 
     sccb_init();
 
-    if (ov7725_write_reg(0x12, 0x80))   /* Software reset */
+    if (ov7725_write_reg(COM7, 0x80U) != 0U)
     {
         return 1U;
     }
-    delay_ms(5);
+    delay_ms(5UL);
 
-    reg  = (uint16_t)ov7725_read_reg(0x1C) << 8;
-    reg |= (uint16_t)ov7725_read_reg(0x1D);
-    if ((reg != OV7725_MID) && (reg != OV7725_MID1))
+    uint16_t mid = ((uint16_t)ov7725_read_reg(MIDH) << 8) | (uint16_t)ov7725_read_reg(MIDL);
+    if (mid != OV7725_MID && mid != OV7725_MID1)
     {
-        C3M1_LOG("MID:0x%04X\r\n", (unsigned int)reg);
+        C3M1_LOG("MID:0x%04X\r\n", (unsigned int)mid);
         return 1U;
     }
 
-    reg  = (uint16_t)ov7725_read_reg(0x0A) << 8;
-    reg |= (uint16_t)ov7725_read_reg(0x0B);
-    if (reg != OV7725_PID)
+    uint16_t pid = ((uint16_t)ov7725_read_reg(PID) << 8) | (uint16_t)ov7725_read_reg(VER);
+    if (pid != OV7725_PID)
     {
-        C3M1_LOG("PID:0x%04X\r\n", (unsigned int)reg);
+        C3M1_LOG("PID:0x%04X\r\n", (unsigned int)pid);
         return 2U;
     }
 
-    for (i = 0; i < sizeof(ov7725_init_reg_tbRAW) / sizeof(ov7725_init_reg_tbRAW[0]); i++)
+    const uint16_t n_regs = (uint16_t)(sizeof(ov7725_init_reg_tbRAW) / sizeof(ov7725_init_reg_tbRAW[0]));
+    for (uint16_t i = 0U; i < n_regs; i++)
     {
         uint8_t r = ov7725_init_reg_tbRAW[i][0];
-        ov7725_write_reg(r, ov7725_init_reg_tbRAW[i][1]);
+        (void)ov7725_write_reg(r, ov7725_init_reg_tbRAW[i][1]);
         if (r == COM4 || r == CLKRC || r == COM7)
         {
-            delay_ms(2); /* Allow internal PLL / clock tree / format path to settle */
+            delay_ms(2UL); /* Allow internal PLL / clock tree / format path to settle */
         }
     }
     s_raw_cache_valid = 0U;

@@ -52,7 +52,7 @@ make clean
 If a different batch of 2.0" ST7789V3 panels shows inverted colors or orientation issues, adjust the macros in `Drivers/BSP/LCD/lcd.h` and rebuild with `make -j` (no application code changes required):
 - `LCD_ST7789_INVERSION`: `1` enables inversion (`0x21`, common for IPS panels) / `0` disables inversion (`0x20`)
 - `LCD_ST7789_RGB_ORDER`: `0x00` (RGB) / `0x08` (BGR)
-- To flip the viewfinder vertically by 180°, adjust the default scan direction in `lcd_display_dir(1)` inside `Drivers/BSP/LCD/lcd.c`.
+- To flip the landscape viewfinder by 180°, change `ST7789_MADCTL_LANDSCAPE` (`0xA0U`, MY=1/MX=0/MV=1 → `0x60U`, MY=0/MX=1/MV=1) in `Drivers/BSP/LCD/lcd.c`.
 
 ---
 

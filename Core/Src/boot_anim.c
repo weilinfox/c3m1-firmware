@@ -1,10 +1,10 @@
 /**
  * @file        boot_anim.c
- * @brief       Minimal ~0.5s startup animation for 白玉楼制作所.
- *              Assets: 32x27 1-bit emblem (108 B, logo owned by 白玉楼制作所)
- *              + 6x 24x24 glyphs (432 B) rasterized from Google Noto Sans CJK SC
- *              DemiLight (SIL OFL 1.1).
- *              Total asset footprint: 540 B Flash, 0 B static RAM.
+ * @brief       Minimal ~0.5s startup animation for C3M1 firmware.
+ *   Set C3M1_BOOT_LOGO=0 to compile out the 白玉楼制作所 emblem/title and
+ *   display a neutral "C3M1" startup banner instead.
+ *   The six 24x24 glyphs in `s_org_name_24` were rasterized from Google
+ *   Noto Sans CJK SC DemiLight (SIL OFL-1.1).
  */
 
 #include <stdio.h>
@@ -16,15 +16,24 @@
 #include "../../BSP/LCD/lcd.h"
 #include "../../SYSTEM/delay/delay.h"
 
+#ifndef C3M1_BOOT_LOGO
+#ifdef FW_BOOT_LOGO
+#define C3M1_BOOT_LOGO      FW_BOOT_LOGO
+#else
+#define C3M1_BOOT_LOGO      1
+#endif
+#endif
+
 #define BOOT_ANIM_TOTAL_MS  500U
+#define DIVIDER_Y           134U
+#define DIVIDER_HALF_MAX    96U
+
+#if C3M1_BOOT_LOGO
 #define LOGO_W              32U
 #define LOGO_H              27U
 #define LOGO_SCALE          3U
 #define LOGO_X              ((320U - (LOGO_W * LOGO_SCALE)) / 2U) /* 112 */
 #define LOGO_Y              38U
-
-#define DIVIDER_Y           134U
-#define DIVIDER_HALF_MAX    96U
 
 #define TITLE_GLYPHS        6U
 #define GLYPH_W             24U
@@ -153,6 +162,7 @@ static void boot_draw_glyph24(uint16_t x0, uint16_t y0, const uint8_t *bmp, uint
         }
     }
 }
+#endif /* C3M1_BOOT_LOGO */
 
 uint32_t boot_anim_start(void)
 {
@@ -163,16 +173,22 @@ uint32_t boot_anim_start(void)
 
     uint32_t t0 = HAL_GetTick();
     lcd_clear(BLACK);
+    g_back_color = BLACK;
 
-    /* Phase 1 (~200ms): emblem fade-in + horizontal divider expanding from center */
+    /* Phase 1 (~200ms): emblem/title fade-in + horizontal divider expanding from center */
     for (uint8_t i = 0; i < 8U; i++)
     {
+#if C3M1_BOOT_LOGO
         boot_draw_logo(fade_ramp[i]);
+#else
+        lcd_show_string(136U, 96U, 48U, 24U, 24U, "C3M1", fade_ramp[i]);
+#endif
         uint16_t half = (uint16_t)(((uint32_t)DIVIDER_HALF_MAX * (i + 1U)) / 8U);
         lcd_draw_hline((uint16_t)(160U - half), DIVIDER_Y, (uint16_t)(half * 2U), 0x6B4DU);
         delay_ms(24);
     }
 
+#if C3M1_BOOT_LOGO
     /* Phase 2 (~150ms): swift left-to-right reveal of 白玉楼制作所 */
     for (uint8_t i = 0; i < TITLE_GLYPHS; i++)
     {
@@ -180,6 +196,7 @@ uint32_t boot_anim_start(void)
                           TITLE_Y, s_org_name_24[i], WHITE);
         delay_ms(24);
     }
+#endif
 
     /* Firmware version, short hash & build timestamp (YYYY-MM-DD HH:MM:SS) */
     char sub[52];

@@ -1,12 +1,12 @@
-/* USER CODE BEGIN Header */
 /**
- ****************************************************************************************************
  * @file        main.c
  * @brief       C3M1 (C3MarkI) Digital RAW Camera Firmware
  *              MCU: STM32F103ZET6 | CMOS: OV7725 + AL422B | LCD: 2.0" ST7789V3 (8-bit FSMC)
- ****************************************************************************************************
+ *
+ *
+ * SystemClock_Config() and Error_Handler() retain standard STM32CubeMX HAL
+ * initialization sequences (Copyright (c) STMicroelectronics, BSD-3-Clause).
  */
-/* USER CODE END Header */
 
 #include <string.h>
 

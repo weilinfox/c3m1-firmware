@@ -52,7 +52,7 @@ make clean
 若不同批次 2.0" ST7789V3 屏幕出现颜色反转或方向偏差，只需修改 `Drivers/BSP/LCD/lcd.h` 中对应宏后重新 `make -j`（无需改动业务逻辑）：
 - `LCD_ST7789_INVERSION`：`1` 开启反相 (`0x21`，IPS 屏常用) / `0` 关闭反相 (`0x20`)
 - `LCD_ST7789_RGB_ORDER`：`0x00` (RGB) / `0x08` (BGR)
-- 如需上下 180° 翻转取景画面，可在 `Drivers/BSP/LCD/lcd.c` 的 `lcd_display_dir(1)` 中调整默认扫描方向。
+- 如需将横屏取景画面 180° 翻转，可将 `Drivers/BSP/LCD/lcd.c` 中的 `ST7789_MADCTL_LANDSCAPE` 由 `0xA0U`（MY=1/MX=0/MV=1）调整为 `0x60U`（MY=0/MX=1/MV=1）。
 
 ---
 

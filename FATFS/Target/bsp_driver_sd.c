@@ -55,7 +55,7 @@ __weak uint8_t BSP_SD_Init(void)
     return MSD_ERROR;
   }
   /* Reuse already-initialized 4-bit SDIO handle from MX_SDIO_SD_Init() */
-  if (g_sd_sta == 0 && hsd.State == HAL_SD_STATE_READY)
+  if (g_sd_status == 0U && hsd.State == HAL_SD_STATE_READY)
   {
     return MSD_OK;
   }

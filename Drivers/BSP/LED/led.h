@@ -1,19 +1,27 @@
 /**
  * @file        led.h
- * @brief       C3M1 status LED driver (LED1 on PD9, active LOW).
+ * @brief       C3M1 status LED driver (LED1 on PD9, open-drain active LOW).
+ *
  */
 
-#ifndef LED_H_
-#define LED_H_
+#ifndef C3M1_LED_H_
+#define C3M1_LED_H_
 
+#include <stdint.h>
 #include "main.h"
 
-/* LED1 (PD9): 0 = ON, 1 = OFF */
-#define LED1(x)   do{ (x) ? \
-                      HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET) : \
-                      HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET); \
-                  }while(0)
+/* LED1 (PD9, 5V-tolerant open-drain): 0 = ON (sink LOW), 1 = OFF (Hi-Z) */
+static inline void c3m1_led1_set(uint8_t off)
+{
+    HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, off ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
 
-#define LED1_TOGGLE()   do{ HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin); }while(0)
+static inline void c3m1_led1_toggle(void)
+{
+    HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
+}
 
-#endif /* LED_H_ */
+#define LED1(x)         c3m1_led1_set((uint8_t)((x) != 0))
+#define LED1_TOGGLE()   c3m1_led1_toggle()
+
+#endif /* C3M1_LED_H_ */

@@ -1,24 +1,14 @@
 /**
- ****************************************************************************************************
  * @file        stmflash.c
- * @brief       STM32F103 internal Flash read helpers & wear-leveled shutter counter page driver.
- ****************************************************************************************************
+ * @brief       STM32F103 internal Flash read helper & wear-leveled shutter counter page driver.
+ *
  */
 
 #include "stmflash.h"
 
 uint16_t stmflash_read_halfword(uint32_t faddr)
 {
-    return *(volatile uint16_t *)faddr;
-}
-
-void stmflash_read(uint32_t raddr, uint16_t *pbuf, uint16_t length)
-{
-    for (uint16_t i = 0U; i < length; i++)
-    {
-        pbuf[i] = stmflash_read_halfword(raddr);
-        raddr += 2UL;
-    }
+    return *(const volatile uint16_t *)faddr;
 }
 
 static uint8_t flash_page_valid(uint32_t page_addr)

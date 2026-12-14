@@ -82,11 +82,7 @@ void HAL_TIM_Base_MspDeInit(TIM_HandleTypeDef* tim_baseHandle)
 }
 
 /* USER CODE BEGIN 1 */
-/**
- * @brief       定时器更新中断回调函数
- * @param       htim:定时器句柄
- * @retval      无
- */
+/* TIM6 1 Hz wakeup callback used by low-power sleep loops */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM6)

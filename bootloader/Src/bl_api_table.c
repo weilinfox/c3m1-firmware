@@ -47,12 +47,12 @@ static void bl_sdio_dma_irq(void)
 
 static uint8_t bl_sd_get_status(void)
 {
-    return g_sd_sta;
+    return sd_get_status();
 }
 
 static uint32_t bl_sd_get_total_mb(void)
 {
-    return (uint32_t)SD_TOTAL_SIZE_MB(&hsd);
+    return sd_get_total_mb();
 }
 
 static void bl_lcd_show_char_bg(uint16_t x, uint16_t y, char chr, uint8_t size,

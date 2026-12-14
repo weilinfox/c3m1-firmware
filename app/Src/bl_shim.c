@@ -17,8 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* App-local LCD color state passed to Bootloader's text renderers */
-uint16_t g_point_color = WHITE;
+/* App-local LCD background color passed to Bootloader's text renderers */
 uint16_t g_back_color  = BLACK;
 
 static uint32_t app_fattime_trampoline(void)

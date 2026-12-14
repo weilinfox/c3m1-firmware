@@ -4,6 +4,15 @@
   * @file    sdio.c
   * @brief   SDIO 4-bit + DMA2_Channel4 driver (HWFC disabled per STM32F103 ES0340).
   ******************************************************************************
+  * @attention
+  *
+  * Copyright (c) 2023 STMicroelectronics.
+  * All rights reserved.
+  *
+  * This software is licensed under terms that can be found in the LICENSE file
+  * in the root directory of this software component.
+  * If no LICENSE file comes with this software, it is provided AS-IS.
+  ******************************************************************************
   */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
@@ -13,7 +22,7 @@
 #include <string.h>
 
 /* USER CODE BEGIN 0 */
-uint8_t g_sd_sta = 0;
+uint8_t g_sd_status = 0U;
 
 /* Target & fallback dividers (SDIOCLK = 72 MHz, SDIO_CK = 72 / (ClockDiv + 2)) */
 #define C3M1_SDIO_CLKDIV_24M       0x01U /* 24.0 MHz (4-bit DMA2, <= 25 MHz SD Default Speed) */
@@ -347,12 +356,12 @@ uint8_t sdio_init_with_div(uint32_t clk_div)
     {
       HAL_SD_DeInit(&hsd);
     }
-    g_sd_sta = 1;
+    g_sd_status = 1U;
     return 1U;
   }
 
   uint8_t rc = sdio_try_init_div(clk_div, 0U);
-  g_sd_sta = rc;
+  g_sd_status = rc;
   return rc;
 }
 
@@ -367,7 +376,7 @@ void MX_SDIO_SD_DeInit(void)
     }
     HAL_SD_DeInit(&hsd);
   }
-  g_sd_sta = 1;
+  g_sd_status = 1U;
 }
 
 void sdio_irq_handler(void)
@@ -406,8 +415,8 @@ uint8_t MX_SDIO_SD_Init(void)
     {
       HAL_SD_DeInit(&hsd);
     }
-    g_sd_sta = 1;
-    return 1; /* 无卡，不进入死循环 */
+    g_sd_status = 1U;
+    return 1U; /* No card present */
   }
 
   /* Auto-probe 4-bit DMA2 speed ladder: 24 MHz -> 18 MHz -> 12 MHz -> 9 MHz conservative floor */
@@ -424,15 +433,15 @@ uint8_t MX_SDIO_SD_Init(void)
     if (rc == 0U)
     {
       C3M1_LOG("SDIO: 4-bit DMA2 div=%lu OK\r\n", (unsigned long)div);
-      g_sd_sta = 0;
-      return 0;
+      g_sd_status = 0U;
+      return 0U;
     }
     C3M1_LOG("SDIO: div=%lu probe err=%u code=0x%08lX\r\n",
              (unsigned long)div, (unsigned int)rc, (unsigned long)s_sd_last_err);
   }
 
   uint8_t rc = sdio_try_init_div(C3M1_SDIO_CLKDIV_FALLBACK, 0U);
-  g_sd_sta = rc;
+  g_sd_status = rc;
   return rc;
 }
 
@@ -591,40 +600,13 @@ uint8_t BSP_SD_WriteBlocks(uint32_t *pData, uint32_t WriteAddr, uint32_t NumOfBl
 
 uint8_t sd_get_status(void)
 {
-  return g_sd_sta;
+  return g_sd_status;
 }
 
 uint32_t sd_get_total_mb(void)
 {
-  return (uint32_t)SD_TOTAL_SIZE_MB(&hsd);
-}
-
-uint8_t get_sd_card_info(HAL_SD_CardInfoTypeDef *cardinfo)
-{
-  return (uint8_t)HAL_SD_GetCardInfo(&hsd, cardinfo);
-}
-
-uint8_t get_sd_card_state(void)
-{
-  return ((HAL_SD_GetCardState(&hsd) == HAL_SD_CARD_TRANSFER) ? SD_TRANSFER_OK : SD_TRANSFER_BUSY);
-}
-
-uint8_t sd_read_disk(uint8_t *pbuf, uint32_t saddr, uint32_t cnt)
-{
-  if (sdio_dma_read_sync(pbuf, saddr, cnt, SD_TIMEOUT) != HAL_OK)
-  {
-    return HAL_ERROR;
-  }
-  return (sdio_wait_card_transfer(SD_TIMEOUT) == HAL_OK) ? HAL_OK : SD_TRANSFER_BUSY;
-}
-
-uint8_t sd_write_disk(uint8_t *pbuf, uint32_t saddr, uint32_t cnt)
-{
-  if (sdio_dma_write_sync(pbuf, saddr, cnt, SD_TIMEOUT) != HAL_OK)
-  {
-    return HAL_ERROR;
-  }
-  return (sdio_wait_card_transfer(SD_TIMEOUT) == HAL_OK) ? HAL_OK : SD_TRANSFER_BUSY;
+  uint64_t bytes = (uint64_t)hsd.SdCard.LogBlockNbr * (uint64_t)hsd.SdCard.LogBlockSize;
+  return (uint32_t)(bytes >> 20);
 }
 
 /* USER CODE END 1 */

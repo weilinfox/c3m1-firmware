@@ -1,3 +1,19 @@
+/**
+  ******************************************************************************
+  * @file    ffconf.h
+  * @brief   FatFs R0.15a configuration for C3M1 (FAT12/16/32 + exFAT + LFN).
+  ******************************************************************************
+  * @attention
+  *
+  * Copyright (c) 2023 STMicroelectronics.
+  * All rights reserved.
+  *
+  * This software is licensed under terms that can be found in the LICENSE file
+  * in the root directory of this software component.
+  * If no LICENSE file comes with this software, it is provided AS-IS.
+  ******************************************************************************
+  */
+
 /*---------------------------------------------------------------------------/
 /  Configurations of FatFs Module  R0.15a  (C3M1 Firmware: FAT12/16/32 + exFAT)
 /---------------------------------------------------------------------------*/
