@@ -137,6 +137,7 @@ void c3m1_cfg_set_defaults(c3m1_cfg_t *cfg)
     cfg->language        = C3M1_LANG_EN;            /* Default English UI */
     cfg->lut_strength    = C3M1_LUT_STRENGTH_100;   /* Default 100% SD LUT strength */
     cfg->lut_vf_mode     = C3M1_LUT_VF_ON;          /* Default live viewfinder 3D LUT monitoring ON */
+    cfg->focus_aid       = C3M1_FOCUS_AID_PEAKING;  /* Default full-frame 1px focus peaking */
     cfg->lut_file[0]     = '\0';                    /* Default SD LUT OFF */
     cfg_stamp_header_and_crc(cfg);
 }
@@ -198,6 +199,7 @@ static uint8_t cfg_sanitize_fields(c3m1_cfg_t *cfg)
     if (cfg->language        >= C3M1_LANG_COUNT)         { cfg->language        = C3M1_LANG_EN;              fixed = 1U; }
     if (cfg->lut_strength    >= C3M1_LUT_STRENGTH_COUNT) { cfg->lut_strength    = C3M1_LUT_STRENGTH_100;     fixed = 1U; }
     if (cfg->lut_vf_mode     >= C3M1_LUT_VF_COUNT)       { cfg->lut_vf_mode     = C3M1_LUT_VF_ON;            fixed = 1U; }
+    if (cfg->focus_aid       >= C3M1_FOCUS_AID_COUNT)    { cfg->focus_aid       = C3M1_FOCUS_AID_PEAKING;    fixed = 1U; }
     if (cfg->lut_file[C3M1_LUT_FILE_MAX - 1U] != '\0')
     {
         cfg->lut_file[C3M1_LUT_FILE_MAX - 1U] = '\0';
@@ -509,7 +511,7 @@ c3m1_cfg_status_t c3m1_cfg_load(c3m1_cfg_t *cfg)
     {
         tmp.lut_strength = C3M1_LUT_STRENGTH_100;
         tmp.lut_vf_mode  = C3M1_LUT_VF_ON;
-        tmp.reserved_v24 = 0U;
+        tmp.focus_aid    = C3M1_FOCUS_AID_PEAKING;
         memset(tmp.lut_file, 0, sizeof(tmp.lut_file));
     }
     if (migrated_old)

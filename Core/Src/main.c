@@ -3636,6 +3636,277 @@ static void __attribute__((optimize("O2"))) vf_overlay_center_h(uint8_t *line, u
     }
 }
 
+/* ======================== SLR 1:1 Simulated Microprism Focusing Screen ======================== */
+/* Centered at (159.5, 119.0) — exact pixel-symmetric center of 320x240 and 3x3 grid (106/213, 79/159) */
+#define MP_CX_L       159U
+#define MP_CX_R       160U
+#define MP_CY         119U
+#define MP_S_R_IN     22U
+#define MP_S_R_OUT    23U
+#define MP_L_R_IN     37U
+#define MP_L_R_OUT    38U
+#define MP_L_STRIP_W  ((MP_L_R_OUT + 1U) * 2U) /* 78 px max strip width (121..198) */
+#define MP_HIST_X0    120U                     /* Covers x=120..199 (80 px) for both S and L */
+#define MP_HIST_W     80U
+
+static const uint8_t s_mp_s_in_rx[] = {
+    22U, 21U, 21U, 21U, 21U, 21U, 21U, 20U,
+    20U, 20U, 19U, 19U, 18U, 17U, 17U, 16U,
+    15U, 14U, 13U, 11U,  9U,  7U,  4U,
+};
+
+static const uint8_t s_mp_s_out_rx[] = {
+    23U, 22U, 22U, 22U, 22U, 22U, 22U, 21U,
+    21U, 21U, 20U, 20U, 19U, 19U, 18U, 17U,
+    16U, 15U, 14U, 13U, 11U, 10U,  7U,  4U,
+};
+
+static const uint8_t s_mp_l_in_rx[] = {
+    37U, 36U, 36U, 36U, 36U, 36U, 36U, 36U,
+    36U, 35U, 35U, 35U, 35U, 34U, 34U, 33U,
+    33U, 32U, 32U, 31U, 31U, 30U, 29U, 29U,
+    28U, 27U, 26U, 25U, 24U, 23U, 22U, 20U,
+    19U, 17U, 15U, 12U, 10U,  5U,
+};
+
+static const uint8_t s_mp_l_out_rx[] = {
+    38U, 37U, 37U, 37U, 37U, 37U, 37U, 37U,
+    37U, 36U, 36U, 36U, 36U, 35U, 35U, 34U,
+    34U, 34U, 33U, 32U, 32U, 31U, 31U, 30U,
+    29U, 28U, 27U, 26U, 25U, 24U, 23U, 22U,
+    20U, 19U, 17U, 15U, 13U, 10U,  5U,
+};
+
+_Static_assert(sizeof(s_mp_s_in_rx)  == (MP_S_R_IN  + 1U), "s_mp_s_in_rx size mismatch");
+_Static_assert(sizeof(s_mp_s_out_rx) == (MP_S_R_OUT + 1U), "s_mp_s_out_rx size mismatch");
+_Static_assert(sizeof(s_mp_l_in_rx)  == (MP_L_R_IN  + 1U), "s_mp_l_in_rx size mismatch");
+_Static_assert(sizeof(s_mp_l_out_rx) == (MP_L_R_OUT + 1U), "s_mp_l_out_rx size mismatch");
+
+typedef struct
+{
+    const uint8_t *in_rx;
+    const uint8_t *out_rx;
+    uint16_t       y0;
+    uint16_t       y1;
+    uint16_t       x0;
+    uint16_t       strip_w;
+    uint16_t       yp_min;
+    uint16_t       yp_max;
+    uint8_t        r_in;
+    uint8_t        r_out;
+} vf_mp_geom_t;
+
+static inline void vf_mp_get_geom(uint8_t focus_aid, vf_mp_geom_t *g)
+{
+    if (focus_aid == C3M1_FOCUS_AID_PRISM_L)
+    {
+        g->in_rx   = s_mp_l_in_rx;
+        g->out_rx  = s_mp_l_out_rx;
+        g->r_in    = MP_L_R_IN;
+        g->r_out   = MP_L_R_OUT;
+        g->y0      = (uint16_t)(MP_CY - MP_L_R_OUT);   /* 81 (1px clear of y=79 grid) */
+        g->y1      = (uint16_t)(MP_CY + MP_L_R_OUT);   /* 157 (1px clear of y=159 grid) */
+        g->x0      = (uint16_t)(MP_CX_L - MP_L_R_OUT); /* 121 (14px clear of x=106 grid) */
+        g->strip_w = (uint16_t)((MP_L_R_OUT + 1U) * 2U); /* 78 (121..198, 14px clear of x=213) */
+        g->yp_min  = 41U; /* y0 = 82 */
+        g->yp_max  = 78U; /* y0 = 156 */
+    }
+    else
+    {
+        g->in_rx   = s_mp_s_in_rx;
+        g->out_rx  = s_mp_s_out_rx;
+        g->r_in    = MP_S_R_IN;
+        g->r_out   = MP_S_R_OUT;
+        g->y0      = (uint16_t)(MP_CY - MP_S_R_OUT);   /* 96 (16px clear of y=79 grid) */
+        g->y1      = (uint16_t)(MP_CY + MP_S_R_OUT);   /* 142 (16px clear of y=159 grid) */
+        g->x0      = (uint16_t)(MP_CX_L - MP_S_R_OUT); /* 136 (29px clear of x=106 grid) */
+        g->strip_w = (uint16_t)((MP_S_R_OUT + 1U) * 2U); /* 48 (136..183, 29px clear of x=213) */
+        g->yp_min  = 49U; /* y0 = 98 (dy <= 21) */
+        g->yp_max  = 70U; /* y0 = 140 (dy <= 21) */
+    }
+}
+
+typedef struct
+{
+    uint32_t peak_tick;
+    uint32_t last_tick;
+    uint16_t s_smooth;
+    uint16_t s_peak;
+    uint8_t  quad_luma[4];
+    uint8_t  quad_valid;
+    uint8_t  defocus_lvl; /* 0 (crystal-clear lock / flat) .. 16 (strong microprism fracture) */
+    uint8_t  locked;      /* 1 = focus confirmed on textured subject */
+    uint8_t  lock_pulse;  /* 6..0 frame countdown for brief mirrorless lock gleam */
+    uint8_t  frame_phase; /* 0/1 alternating frame phase for optical shimmer */
+    uint8_t  last_aid;    /* Last active focus_aid to auto-reset on S<->L switch */
+} vf_microprism_state_t;
+
+static vf_microprism_state_t s_mp_state;
+
+static void vf_microprism_reset(void)
+{
+    memset(&s_mp_state, 0, sizeof(s_mp_state));
+}
+
+static void vf_microprism_pre_frame(uint8_t focus_aid, uint32_t now_tick)
+{
+    if ((s_mp_state.last_tick != 0UL && (now_tick - s_mp_state.last_tick) > 400UL) ||
+        (s_mp_state.last_aid != 0U && s_mp_state.last_aid != focus_aid))
+    {
+        vf_microprism_reset();
+    }
+}
+
+static inline uint16_t vf_mp_blend_rgb565_25(uint16_t bg, uint16_t fg)
+{
+    uint32_t r = ((((uint32_t)(bg >> 11) & 0x1FUL) * 3UL + ((uint32_t)(fg >> 11) & 0x1FUL) + 2UL) >> 2);
+    uint32_t g = ((((uint32_t)(bg >> 5)  & 0x3FUL) * 3UL + ((uint32_t)(fg >> 5)  & 0x3FUL) + 2UL) >> 2);
+    uint32_t b = ((((uint32_t)bg         & 0x1FUL) * 3UL + ((uint32_t)fg         & 0x1FUL) + 2UL) >> 2);
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+static inline uint16_t vf_mp_blend_rgb565_50(uint16_t bg, uint16_t fg)
+{
+    return (uint16_t)(((bg & 0xF7DEU) >> 1) + ((fg & 0xF7DEU) >> 1) + (bg & fg & 0x0821U));
+}
+
+static inline uint16_t vf_mp_blend_rgb565_75(uint16_t bg, uint16_t fg)
+{
+    uint32_t r = ((((uint32_t)(bg >> 11) & 0x1FUL) + ((uint32_t)(fg >> 11) & 0x1FUL) * 3UL + 2UL) >> 2);
+    uint32_t g = ((((uint32_t)(bg >> 5)  & 0x3FUL) + ((uint32_t)(fg >> 5)  & 0x3FUL) * 3UL + 2UL) >> 2);
+    uint32_t b = ((((uint32_t)bg         & 0x1FUL) + ((uint32_t)fg         & 0x1FUL) * 3UL + 2UL) >> 2);
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+static inline uint16_t vf_mp_nudge_rgb565(uint16_t c, int32_t delta)
+{
+    int32_t r = (int32_t)((c >> 11) & 0x1FU) + delta;
+    int32_t g = (int32_t)((c >> 5)  & 0x3FU) + (delta * 2);
+    int32_t b = (int32_t)( c        & 0x1FU) + delta;
+    if (r < 0) r = 0; else if (r > 31) r = 31;
+    if (g < 0) g = 0; else if (g > 63) g = 63;
+    if (b < 0) b = 0; else if (b > 31) b = 31;
+    return (uint16_t)(((uint32_t)r << 11) | ((uint32_t)g << 5) | (uint32_t)b);
+}
+
+static void __attribute__((optimize("O3"))) vf_overlay_microprism_row(uint8_t *line_be,
+                                                                      uint16_t y,
+                                                                      const uint8_t *g_row,
+                                                                      const vf_mp_geom_t *geom)
+{
+    uint16_t dy = (y >= MP_CY) ? (uint16_t)(y - MP_CY) : (uint16_t)(MP_CY - y);
+    if (dy > geom->r_out)
+    {
+        return;
+    }
+
+    const uint8_t defocus    = s_mp_state.defocus_lvl;
+    const uint8_t locked     = s_mp_state.locked;
+    const uint8_t lock_pulse = s_mp_state.lock_pulse;
+    const uint8_t phase      = s_mp_state.frame_phase;
+
+    /* 1. Inner microprism optical field (only active when defocused; 0 overhead when sharp) */
+    if (dy <= geom->r_in && defocus > 0U && g_row != NULL)
+    {
+        uint16_t rx = geom->in_rx[dy];
+        uint16_t x0 = (uint16_t)(MP_CX_L - rx);
+        uint16_t x1 = (uint16_t)(MP_CX_R + rx);
+        uint16_t w  = (uint16_t)(x1 - x0 + 1U);
+
+        /* Snapshot scanline slice (+1 px guard on each side) for refractive facet offset */
+        uint16_t src[MP_L_STRIP_W + 2U];
+        const uint8_t *sp = &line_be[(x0 - 1U) * 2U];
+        for (uint16_t i = 0U; i < (uint16_t)(w + 2U); i++)
+        {
+            src[i] = (uint16_t)(((uint16_t)sp[0] << 8) | sp[1]);
+            sp += 2;
+        }
+
+        uint8_t *dp = &line_be[x0 * 2U];
+        for (uint16_t i = 0U; i < w; i++)
+        {
+            uint16_t x    = (uint16_t)(x0 + i);
+            int32_t  edge = vf_iabs32((int32_t)g_row[x + 1U] - (int32_t)g_row[x - 1U]);
+            uint16_t px;
+
+            if (defocus >= 10U)
+            {
+                /* Strong defocus: 2x2 diamond micro-facet +/-1 px refractive shift */
+                uint8_t facet = (uint8_t)((((x >> 1) ^ (y >> 1)) ^ phase) & 1U);
+                px = facet ? src[i + 2U] : src[i];
+            }
+            else if (defocus >= 5U && edge >= 3)
+            {
+                /* Moderate defocus: refractive fracture concentrated on object edges */
+                uint8_t facet = (uint8_t)((x ^ y ^ phase) & 1U);
+                px = facet ? src[i + 2U] : src[i];
+            }
+            else
+            {
+                px = src[i + 1U];
+            }
+
+            if (edge > 14) edge = 14;
+            int32_t mag = (int32_t)(((uint32_t)defocus * (uint32_t)(2 + edge) + 16UL) >> 5);
+            if (mag > 0)
+            {
+                int32_t delta = (((x ^ y ^ phase) & 1U) != 0U) ? mag : -mag;
+                px = vf_mp_nudge_rgb565(px, delta);
+            }
+            dp[0] = (uint8_t)(px >> 8);
+            dp[1] = (uint8_t)px;
+            dp += 2;
+        }
+    }
+
+    /* 2. Brief inner-edge gleam on the exact lock snap (first 3 frames of lock_pulse) */
+    if (locked && lock_pulse >= 4U && dy <= geom->r_in)
+    {
+        const uint16_t gleam_col = 0x9FFAU; /* Luminous pale emerald-white */
+        uint16_t rx = geom->in_rx[dy];
+        uint16_t xl = (uint16_t)(MP_CX_L - rx);
+        uint16_t xr = (uint16_t)(MP_CX_R + rx);
+        uint8_t *pl = &line_be[xl * 2U];
+        uint16_t cl = vf_mp_blend_rgb565_25((uint16_t)(((uint16_t)pl[0] << 8) | pl[1]), gleam_col);
+        pl[0] = (uint8_t)(cl >> 8);
+        pl[1] = (uint8_t)cl;
+        uint8_t *pr = &line_be[xr * 2U];
+        uint16_t cr = vf_mp_blend_rgb565_25((uint16_t)(((uint16_t)pr[0] << 8) | pr[1]), gleam_col);
+        pr[0] = (uint8_t)(cr >> 8);
+        pr[1] = (uint8_t)cr;
+    }
+
+    /* 3. Watertight 1px outer optical boundary ring symmetric around (159.5, 119.0) */
+    uint16_t out_rx  = geom->out_rx[dy];
+    uint16_t r_start = (dy == geom->r_out) ? 0U : (uint16_t)(geom->in_rx[dy] + 1U);
+    for (uint16_t dx = r_start; dx <= out_rx; dx++)
+    {
+        uint16_t xs[2] = { (uint16_t)(MP_CX_L - dx), (uint16_t)(MP_CX_R + dx) };
+        for (uint8_t k = 0U; k < 2U; k++)
+        {
+            uint8_t *p = &line_be[xs[k] * 2U];
+            uint16_t c = (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+            if (locked)
+            {
+                if (lock_pulse > 0U)
+                {
+                    c = vf_mp_blend_rgb565_75(c, 0x9FFAU); /* Brief bright focus-lock gleam */
+                }
+                else
+                {
+                    c = vf_mp_blend_rgb565_75(c, 0x37E6U); /* Calm mirrorless emerald lock ring */
+                }
+            }
+            else
+            {
+                c = vf_mp_blend_rgb565_50(c, 0xB596U);     /* Subtle SLR etched-glass neutral ring */
+            }
+            p[0] = (uint8_t)(c >> 8);
+            p[1] = (uint8_t)c;
+        }
+    }
+}
+
 static void __attribute__((optimize("O2"))) vf_overlay_hist_row(uint8_t *line, uint16_t y)
 {
     uint8_t *p = &line[HIST_X0 * 2U];
@@ -4353,13 +4624,253 @@ typedef struct
     uint32_t ae_sum_g, ae_cnt, hi_cnt, lin_total;
     uint16_t lin_bins[16];
     uint32_t hist_clip, hist_samples;
+    uint32_t mp_e_high, mp_e_low;
+    uint32_t mp_q_sum[4];
+    uint16_t mp_q_cnt[4];
+    uint8_t  mp_hist_g[2][MP_HIST_W]; /* Rolling yp-2 center strip (x=120..199) for vertical macro span */
+    uint8_t  mp_hist_cnt;
+    uint8_t  mp_max_grad;             /* Peak single-pixel noise-gated gradient inside microprism spot */
     uint16_t peak_col;
+    uint8_t  focus_aid;
     uint8_t  keep_wind_box;
     uint8_t  hist_en;
     uint8_t  grid_en;
     uint8_t  dbg_en;
     uint8_t  center_weight;
 } vf_frame_ctx_t;
+
+/* Multi-scale contrast accumulator inside center microprism spot (S or L, 0 soft-float) */
+static void __attribute__((optimize("O3"))) vf_microprism_accum_pair(vf_frame_ctx_t *ctx,
+                                                                     uint16_t yp,
+                                                                     const uint8_t *cur_g,
+                                                                     const uint8_t *prev_g,
+                                                                     const vf_mp_geom_t *geom)
+{
+    if (yp < geom->yp_min || yp > geom->yp_max)
+    {
+        return;
+    }
+
+    uint16_t y0 = (uint16_t)(yp * 2U);
+    uint16_t dy = (y0 >= MP_CY) ? (uint16_t)(y0 - MP_CY) : (uint16_t)(MP_CY - y0);
+    if (dy > geom->r_in)
+    {
+        return;
+    }
+
+    uint16_t rx = geom->in_rx[dy];
+    if (rx < 2U)
+    {
+        memcpy(ctx->mp_hist_g[yp & 1U], &cur_g[MP_HIST_X0], MP_HIST_W);
+        if (ctx->mp_hist_cnt < 2U) ctx->mp_hist_cnt++;
+        return;
+    }
+
+    /* ISO-adaptive G6 (0..63) noise deadzone to reject high-ISO grain */
+    int32_t dz = 1;
+    if (g_lut_last_gain_x >= 16U)      dz = 4;
+    else if (g_lut_last_gain_x >= 7U)  dz = 3;
+    else if (g_lut_last_gain_x >= 3U)  dz = 2;
+
+    const uint8_t  has_prev2 = (ctx->mp_hist_cnt >= 2U) ? 1U : 0U;
+    const uint8_t *prev2_g   = ctx->mp_hist_g[yp & 1U];
+    const uint8_t  q_row_bit = (y0 >= MP_CY) ? 2U : 0U;
+    const uint16_t x_start   = (uint16_t)(MP_CX_L - rx);
+    const uint16_t x_end     = (uint16_t)(MP_CX_R + rx);
+
+    uint32_t eh = 0UL;
+    uint32_t el = 0UL;
+    uint8_t  mg = ctx->mp_max_grad;
+    for (uint16_t x = x_start; x <= x_end; x++)
+    {
+        int32_t g0 = (int32_t)cur_g[x];
+        uint8_t qi = (uint8_t)(q_row_bit | ((x >= MP_CX_R) ? 1U : 0U));
+        ctx->mp_q_sum[qi] += (uint32_t)g0;
+        ctx->mp_q_cnt[qi]++;
+
+        int32_t dh = vf_iabs32((int32_t)cur_g[x + 1U] - g0) - dz;
+        if (dh > 0)
+        {
+            eh += (uint32_t)(dh * dh);
+            if ((uint32_t)dh > (uint32_t)mg) mg = (uint8_t)dh;
+        }
+
+        if (yp > geom->yp_min)
+        {
+            int32_t dv = vf_iabs32(g0 - (int32_t)prev_g[x]) - dz;
+            if (dv > 0)
+            {
+                eh += (uint32_t)(dv * dv);
+                if ((uint32_t)dv > (uint32_t)mg) mg = (uint8_t)dv;
+            }
+        }
+
+        int32_t dlh = vf_iabs32((int32_t)cur_g[x + 4U] - (int32_t)cur_g[x - 4U]) - dz;
+        if (dlh > 0) el += (uint32_t)(dlh * dlh);
+
+        if (has_prev2)
+        {
+            int32_t dlv = vf_iabs32(g0 - (int32_t)prev2_g[x - MP_HIST_X0]) - dz;
+            if (dlv > 0) el += (uint32_t)(dlv * dlv);
+        }
+    }
+
+    ctx->mp_e_high  += eh;
+    ctx->mp_e_low   += el;
+    ctx->mp_max_grad = mg;
+
+    memcpy(ctx->mp_hist_g[yp & 1U], &cur_g[MP_HIST_X0], MP_HIST_W);
+    if (ctx->mp_hist_cnt < 2U) ctx->mp_hist_cnt++;
+}
+
+static void vf_microprism_commit_frame(const vf_frame_ctx_t *ctx, uint32_t now_tick)
+{
+    if ((s_mp_state.last_tick != 0UL && (now_tick - s_mp_state.last_tick) > 400UL) ||
+        s_mp_state.last_aid != ctx->focus_aid)
+    {
+        vf_microprism_reset();
+    }
+    s_mp_state.last_tick   = now_tick;
+    s_mp_state.last_aid    = ctx->focus_aid;
+    s_mp_state.frame_phase ^= 1U;
+
+    /* 4-quadrant mean G6 scene-change / recomposition detector + sampled area count */
+    uint8_t  q_new[4] = { 0U, 0U, 0U, 0U };
+    uint32_t q_diff   = 0UL;
+    uint32_t pix_cnt  = 0UL;
+    for (uint8_t i = 0U; i < 4U; i++)
+    {
+        pix_cnt += (uint32_t)ctx->mp_q_cnt[i];
+        if (ctx->mp_q_cnt[i] > 0U)
+        {
+            q_new[i] = (uint8_t)((ctx->mp_q_sum[i] + (uint32_t)(ctx->mp_q_cnt[i] >> 1)) / ctx->mp_q_cnt[i]);
+        }
+        if (s_mp_state.quad_valid)
+        {
+            q_diff += (uint32_t)vf_iabs32((int32_t)q_new[i] - (int32_t)s_mp_state.quad_luma[i]);
+        }
+    }
+
+    /* Area-normalized flat / untextured target guard (identical feel for PRISM S and PRISM L) */
+    if (pix_cnt == 0UL || ctx->mp_e_low < pix_cnt)
+    {
+        for (uint8_t i = 0U; i < 4U; i++) s_mp_state.quad_luma[i] = q_new[i];
+        s_mp_state.quad_valid  = 1U;
+        s_mp_state.s_smooth    = 0U;
+        s_mp_state.s_peak      = 0U;
+        s_mp_state.defocus_lvl = 0U;
+        s_mp_state.locked      = 0U;
+        s_mp_state.lock_pulse  = 0U;
+        return;
+    }
+
+    /* Area-, contrast- & exposure-invariant sharpness ratio S = (E_high * 1024) / (E_low + pix_cnt/2) */
+    uint32_t eh   = ctx->mp_e_high;
+    uint32_t el   = ctx->mp_e_low;
+    uint32_t damp = (pix_cnt >> 1);
+    if (damp < 128UL) damp = 128UL;
+    while (eh > 0x003FFFFFUL)
+    {
+        eh   >>= 1;
+        el   >>= 1;
+        damp >>= 1;
+    }
+    uint32_t s_cur32 = (eh * 1024UL) / (el + damp);
+    if (s_cur32 > 1024UL) s_cur32 = 1024UL;
+    uint16_t s_cur = (uint16_t)s_cur32;
+
+    const uint8_t was_locked = s_mp_state.locked;
+    uint8_t       reanchored = 0U;
+
+    if (!s_mp_state.quad_valid || q_diff >= 18UL || s_mp_state.s_peak == 0U)
+    {
+        /* Recomposition or first textured frame: re-anchor tracker (never trigger lock snap gleam) */
+        reanchored = 1U;
+        for (uint8_t i = 0U; i < 4U; i++) s_mp_state.quad_luma[i] = q_new[i];
+        s_mp_state.quad_valid = 1U;
+        s_mp_state.s_smooth   = s_cur;
+        s_mp_state.s_peak     = s_cur;
+        s_mp_state.peak_tick  = now_tick;
+    }
+    else
+    {
+        for (uint8_t i = 0U; i < 4U; i++)
+        {
+            s_mp_state.quad_luma[i] = (uint8_t)(((uint16_t)s_mp_state.quad_luma[i] * 3U + q_new[i] + 2U) >> 2);
+        }
+        s_mp_state.s_smooth = (uint16_t)((s_mp_state.s_smooth + s_cur + 1U) >> 1);
+        if (s_mp_state.s_smooth >= s_mp_state.s_peak)
+        {
+            s_mp_state.s_peak    = s_mp_state.s_smooth;
+            s_mp_state.peak_tick = now_tick;
+        }
+        else if ((now_tick - s_mp_state.peak_tick) > 2500UL)
+        {
+            /* Gentle peak decay after 2.5s idle off-peak to avoid stale peak lock-out */
+            uint16_t step = (uint16_t)((s_mp_state.s_peak - s_mp_state.s_smooth + 15U) >> 4);
+            if (step < 1U) step = 1U;
+            s_mp_state.s_peak = (uint16_t)(s_mp_state.s_peak - step);
+        }
+    }
+
+    /* Anchor 1: relative ratio vs tracked focus peak (Q8: 0..256) */
+    uint32_t rel_q8  = (s_mp_state.s_peak > 0U)
+                     ? (((uint32_t)s_mp_state.s_smooth * 256UL) / (uint32_t)s_mp_state.s_peak)
+                     : 256UL;
+    uint8_t  def_rel = 0U;
+    if (rel_q8 <= 128UL)      def_rel = 16U;
+    else if (rel_q8 < 230UL)  def_rel = (uint8_t)(((230UL - rel_q8) * 16UL + 51UL) / 102UL);
+
+    /* Anchor 2: cold-start absolute blur floor (sharpness ratio + peak 1px gradient guard) */
+    uint8_t def_abs = 0U;
+    if (s_mp_state.s_smooth <= 14U)      def_abs = 14U;
+    else if (s_mp_state.s_smooth < 44U)  def_abs = (uint8_t)(((44U - s_mp_state.s_smooth) * 14U + 15U) / 30U);
+
+    uint8_t def_grad = 0U;
+    if (ctx->mp_max_grad <= 2U)          def_grad = 12U;
+    else if (ctx->mp_max_grad < 8U)      def_grad = (uint8_t)(((8U - ctx->mp_max_grad) * 12U + 3U) / 6U);
+    if (def_grad > def_abs)              def_abs = def_grad;
+
+    uint8_t defocus = (def_rel > def_abs) ? def_rel : def_abs;
+
+    /* Hysteresis around focus-lock transition; lock_pulse fires only on steady-scene convergence */
+    if (reanchored)
+    {
+        s_mp_state.lock_pulse  = 0U;
+        s_mp_state.locked      = (defocus == 0U) ? 1U : 0U;
+        s_mp_state.defocus_lvl = defocus;
+    }
+    else if (!was_locked)
+    {
+        if (defocus == 0U)
+        {
+            s_mp_state.locked      = 1U;
+            s_mp_state.lock_pulse  = 6U; /* ~0.4 s luminous outer-ring snap cue */
+            s_mp_state.defocus_lvl = 0U;
+        }
+        else
+        {
+            s_mp_state.defocus_lvl = defocus;
+        }
+    }
+    else
+    {
+        if (defocus >= 3U)
+        {
+            s_mp_state.locked      = 0U;
+            s_mp_state.lock_pulse  = 0U;
+            s_mp_state.defocus_lvl = defocus;
+        }
+        else
+        {
+            s_mp_state.defocus_lvl = 0U;
+            if (s_mp_state.lock_pulse > 0U)
+            {
+                s_mp_state.lock_pulse--;
+            }
+        }
+    }
+}
 
 static inline uint8_t vf_poll_shutter_abort(uint8_t keep_wind_box)
 {
@@ -4393,6 +4904,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
     const uint8_t  dbg_en        = ctx->dbg_en;
     const uint8_t  center_weight = ctx->center_weight;
     const uint16_t peak_col      = ctx->peak_col;
+    const uint8_t  focus_aid     = ctx->focus_aid;
+    const uint8_t  prism_en      = (!keep_wind_box && C3M1_FOCUS_AID_IS_PRISM(focus_aid)) ? 1U : 0U;
+    vf_mp_geom_t   mp_geom;
+    if (prism_en) vf_mp_get_geom(focus_aid, &mp_geom);
     const uint8_t  is_warped     = (vf_ring != NULL) ? 1U : 0U;
 
     uint8_t *aa_clean[2] = { scratch + (16UL * 640UL), scratch + (17UL * 640UL) };
@@ -4494,9 +5009,20 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
         /* Overlay y0 IN-PLACE on cur_clean (ZERO memcpy!) and launch y0 DMA directly from cur_clean */
         if (y0 < OSD_BAR_Y)
         {
-            const uint8_t *ng = ((yp + 1U) < pair_cnt) ? peak_g[g_next] : NULL;
-            vf_apply_focus_peaking(cur_clean, line1, peak_g[g_cur], peak_g[g_prev], ng,
-                                   (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            if (focus_aid == C3M1_FOCUS_AID_PEAKING)
+            {
+                const uint8_t *ng = ((yp + 1U) < pair_cnt) ? peak_g[g_next] : NULL;
+                vf_apply_focus_peaking(cur_clean, line1, peak_g[g_cur], peak_g[g_prev], ng,
+                                       (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            }
+            else if (prism_en)
+            {
+                vf_microprism_accum_pair(ctx, yp, peak_g[g_cur], peak_g[g_prev], &mp_geom);
+                if (y0 >= mp_geom.y0 && y0 <= mp_geom.y1)
+                {
+                    vf_overlay_microprism_row(cur_clean, y0, peak_g[g_cur], &mp_geom);
+                }
+            }
             if (grid_en)       vf_overlay_grid_v(cur_clean);
             if (center_weight) vf_overlay_center_v(cur_clean, y0);
             if (in_top_hud)    vf_overlay_top_hud_row(cur_clean, y0);
@@ -4529,6 +5055,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_aa(
         /* Step B (runs IN PARALLEL with y0 DMA in cur_clean): y1 overlays + FIFO prefetch for yp+2 */
         if (y0 < OSD_BAR_Y)
         {
+            if (prism_en && y1 >= mp_geom.y0 && y1 <= mp_geom.y1)
+            {
+                vf_overlay_microprism_row(line1, y1, peak_g[g_cur], &mp_geom);
+            }
             if (grid_en)       vf_overlay_grid_v(line1);
             if (need_hgrid)    vf_overlay_grid_h(line1);
             if (center_weight) vf_overlay_center_v(line1, y1);
@@ -4610,6 +5140,10 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
     const uint8_t  dbg_en        = ctx->dbg_en;
     const uint8_t  center_weight = ctx->center_weight;
     const uint16_t peak_col      = ctx->peak_col;
+    const uint8_t  focus_aid     = ctx->focus_aid;
+    const uint8_t  prism_en      = (!keep_wind_box && C3M1_FOCUS_AID_IS_PRISM(focus_aid)) ? 1U : 0U;
+    vf_mp_geom_t   mp_geom;
+    if (prism_en) vf_mp_get_geom(focus_aid, &mp_geom);
     const uint8_t  is_warped     = (vf_ring != NULL) ? 1U : 0U;
     uint8_t        buf_idx       = 0U;
 
@@ -4660,10 +5194,17 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
 
         if (y0 < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, NULL,
-                                   (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            if (focus_aid == C3M1_FOCUS_AID_PEAKING)
+            {
+                vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, NULL,
+                                       (yp > 0U) ? 1U : 0U, 0U, is_warped, peak_col);
+            }
+            else if (prism_en)
+            {
+                vf_microprism_accum_pair(ctx, yp, cur_g, prev_g, &mp_geom);
+            }
             if (grid_en)       vf_overlay_grid_v(cur_line);
-            if (center_weight) vf_overlay_center_v(cur_line, y0);
+            if (center_weight && !prism_en) vf_overlay_center_v(cur_line, y0);
         }
 
         if (y0 >= OSD_BAR_Y)
@@ -4699,15 +5240,28 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
             uint8_t in_top_hud = (y0 >= TOP_HUD_Y0 && y1 <= TOP_HUD_Y1) ? 1U : 0U;
             uint8_t in_hist    = (hist_en && y0 >= HIST_Y0 && y1 <= HIST_Y1) ? 1U : 0U;
             uint8_t in_dbg     = (dbg_en  && y0 >= DBG_Y0  && y1 <= DBG_Y1)  ? 1U : 0U;
+            uint8_t in_mp      = (prism_en && y1 >= mp_geom.y0 && y0 <= mp_geom.y1) ? 1U : 0U;
             uint8_t need_hgrid = (grid_en && (y1 == 79U || y1 == 159U)) ? 1U : 0U;
             uint8_t need_ch    = (center_weight && (y1 == 61U || y1 == 119U || y1 == 179U)) ? 1U : 0U;
-            uint8_t top_save[TOP_HUD_W * 2U];
+            union {
+                uint8_t top[TOP_HUD_W * 2U];
+                uint8_t mp[MP_L_STRIP_W * 2U];
+            } strip_save;
 
             if (in_top_hud)
             {
-                memcpy(top_save, &cur_line[TOP_HUD_X0 * 2U], sizeof(top_save));
+                memcpy(strip_save.top, &cur_line[TOP_HUD_X0 * 2U], sizeof(strip_save.top));
                 vf_overlay_top_hud_row(cur_line, y0);
             }
+            if (in_mp)
+            {
+                memcpy(strip_save.mp, &cur_line[mp_geom.x0 * 2U], (size_t)mp_geom.strip_w * 2U);
+                if (y0 >= mp_geom.y0 && y0 <= mp_geom.y1)
+                {
+                    vf_overlay_microprism_row(cur_line, y0, cur_g, &mp_geom);
+                }
+            }
+            if (center_weight && prism_en) vf_overlay_center_v(cur_line, y0);
             if (in_hist) vf_overlay_hist_row(cur_line, y0);
             if (in_dbg)  vf_overlay_dbg_row(cur_line, y0);
 
@@ -4729,13 +5283,22 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_1x_raw(
                     fifo_skip_4();
                 }
             }
-            if (in_top_hud || need_hgrid || need_ch || in_hist || in_dbg)
+            if (in_top_hud || in_mp || need_hgrid || need_ch || in_hist || in_dbg)
             {
                 lcd_dma_wait();
                 if (in_top_hud)
                 {
-                    memcpy(&cur_line[TOP_HUD_X0 * 2U], top_save, sizeof(top_save));
+                    memcpy(&cur_line[TOP_HUD_X0 * 2U], strip_save.top, sizeof(strip_save.top));
                     vf_overlay_top_hud_row(cur_line, y1);
+                }
+                if (in_mp)
+                {
+                    memcpy(&cur_line[mp_geom.x0 * 2U], strip_save.mp, (size_t)mp_geom.strip_w * 2U);
+                    if (y1 >= mp_geom.y0 && y1 <= mp_geom.y1)
+                    {
+                        vf_overlay_microprism_row(cur_line, y1, cur_g, &mp_geom);
+                    }
+                    if (center_weight) vf_overlay_center_v(cur_line, y1);
                 }
                 if (need_hgrid) vf_overlay_grid_h(cur_line);
                 if (need_ch)    vf_overlay_center_h(cur_line, y1);
@@ -4908,8 +5471,11 @@ static uint8_t __attribute__((noinline, optimize("O2"))) vf_render_4x(vf_frame_c
         }
         if (y < OSD_BAR_Y)
         {
-            vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, NULL,
-                                   (y > 0U) ? 1U : 0U, 1U, 0U, peak_col);
+            if (ctx->focus_aid == C3M1_FOCUS_AID_PEAKING)
+            {
+                vf_apply_focus_peaking(cur_line, NULL, cur_g, prev_g, NULL,
+                                       (y > 0U) ? 1U : 0U, 1U, 0U, peak_col);
+            }
             if (center_weight)
             {
                 vf_overlay_center_v(cur_line, y);
@@ -4999,6 +5565,11 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
     ctx.dbg_en        = g_cfg.debug_info;
     ctx.center_weight = (g_cfg.meter_mode == C3M1_METER_CENTER) ? 1U : 0U;
     ctx.peak_col      = c3m1_cfg_peak_rgb565(&g_cfg);
+    ctx.focus_aid     = g_cfg.focus_aid;
+    if (!g_zoom_4x && !ctx.keep_wind_box && C3M1_FOCUS_AID_IS_PRISM(ctx.focus_aid))
+    {
+        vf_microprism_pre_frame(ctx.focus_aid, t_paint_start);
+    }
 
     if (ctx.hist_en)
     {
@@ -5098,6 +5669,10 @@ static void __attribute__((optimize("O2"))) ov7725_camera_refresh(void)
 
     vsync_reset_idle();
     uint32_t now_tick = HAL_GetTick();
+    if (!g_zoom_4x && !ctx.keep_wind_box && C3M1_FOCUS_AID_IS_PRISM(ctx.focus_aid))
+    {
+        vf_microprism_commit_frame(&ctx, now_tick);
+    }
     g_vf_last_paint_ms = (uint16_t)(now_tick - t_paint_start);
 
     if (g_exposure_dirty_frames > 0U)
@@ -8231,6 +8806,7 @@ static void camera_open_menu(void)
     };
     uint8_t prev_dc_valid = g_darkcal_valid;
     c3m1_menu_run(&mctx);
+    vf_microprism_reset();
 
     if (mctx.sd_removed_in_menu)
     {
@@ -12961,6 +13537,7 @@ int main(void)
         {
             /* Instant 1:1 center 320x220 crop toggle: zero SCCB writes, zero dropped frames */
             g_zoom_4x = g_zoom_4x ? 0U : 1U;
+            vf_microprism_reset();
             g_osd_dirty = 1;
         }
 

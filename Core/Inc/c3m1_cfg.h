@@ -76,6 +76,12 @@
 #define C3M1_FILM_LEVER_COUNT   2U  /* 0:OFF, 1:ON */
 #define C3M1_HIST_COUNT         2U  /* 0:OFF, 1:ON */
 #define C3M1_PEAK_COLOR_COUNT   4U  /* 0:RED, 1:YELLOW, 2:WHITE, 3:BLUE */
+#define C3M1_FOCUS_AID_PEAKING    0U /* Full-frame 1px focus peaking (default) */
+#define C3M1_FOCUS_AID_PRISM_S    1U /* Classic SLR center microprism (48x47 px, R=22.5/23.5) */
+#define C3M1_FOCUS_AID_PRISM_L    2U /* Large SLR center microprism   (78x77 px, R=37.5/38.5) */
+#define C3M1_FOCUS_AID_OFF        3U /* Unobstructed viewfinder */
+#define C3M1_FOCUS_AID_COUNT      4U
+#define C3M1_FOCUS_AID_IS_PRISM(m) ((m) == C3M1_FOCUS_AID_PRISM_S || (m) == C3M1_FOCUS_AID_PRISM_L)
 #define C3M1_GRID_COUNT         2U  /* 0:OFF, 1:ON */
 #define C3M1_SAVE_MODE_COUNT    3U  /* 0:DNG, 1:DNG+JPG, 2:JPG */
 #define C3M1_WB_MODE_COUNT      4U  /* 0:AUTO, 1:3200K, 2:5500K, 3:6500K */
@@ -183,7 +189,7 @@ typedef struct
     uint8_t  language;          /* 0:EN (def), 1:ZH_CN, 2:ZH_HK, 3:JA */
     uint8_t  lut_strength;      /* 0:100% (def), 1:75%, 2:50%, 3:25% */
     uint8_t  lut_vf_mode;       /* 0:ON (def, 16x32x16 3D live monitor), 1:OFF (clean VF preview) */
-    uint8_t  reserved_v24;      /* Zero-initialized padding */
+    uint8_t  focus_aid;         /* 0:PEAKING (def), 1:PRISM S, 2:PRISM L, 3:OFF (reuses reserved_v24, 0-compat) */
     char     lut_file[C3M1_LUT_FILE_MAX]; /* Active SD LUT filename in 0:/LUTS/ ("" = OFF) */
 
     uint32_t crc32;             /* IEEE 802.3 CRC-32 of preceding 76 bytes */

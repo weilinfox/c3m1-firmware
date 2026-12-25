@@ -61,6 +61,7 @@ enum
     MITEM_ANTI_ALIAS,
     MITEM_FLICKER,
     MITEM_DARK_CAL,
+    MITEM_FOCUS_AID,
     MITEM_PEAK_COLOR,
     MITEM_HISTOGRAM,
     MITEM_GRID,
@@ -119,6 +120,7 @@ static const uint8_t s_item_str_ids[MITEM_COUNT] = {
     STR_ITEM_ANTI_ALIAS,
     STR_ITEM_FLICKER,
     STR_ITEM_DARK_CAL,
+    STR_ITEM_FOCUS_AID,
     STR_ITEM_PEAK_COLOR,
     STR_ITEM_HISTOGRAM,
     STR_ITEM_GRID,
@@ -216,6 +218,7 @@ static const uint8_t s_page_lens_items[] = {
 };
 
 static const uint8_t s_page_assist_items[] = {
+    MITEM_FOCUS_AID,
     MITEM_PEAK_COLOR,
     MITEM_HISTOGRAM,
     MITEM_GRID,
@@ -291,6 +294,7 @@ static const uint8_t s_color_mode_order[C3M1_COLOR_MODE_COUNT]      = { C3M1_COL
 static const uint8_t s_drive_mode_ids[C3M1_DRIVE_MODE_COUNT]        = { STR_VAL_SINGLE, STR_VAL_BURST, STR_VAL_AEB_3F };
 static const uint8_t s_dial_mode_ids[C3M1_DIAL_MODE_COUNT]          = { STR_VAL_DIAL_MARKED, STR_VAL_DIAL_RELATIVE };
 static const uint8_t s_meter_mode_ids[C3M1_METER_MODE_COUNT]        = { STR_VAL_METER_STD, STR_VAL_METER_CENTER, STR_VAL_METER_HIGHLIGHT };
+static const uint8_t s_focus_aid_ids[C3M1_FOCUS_AID_COUNT]            = { STR_VAL_FOCUS_PEAKING, STR_VAL_FOCUS_PRISM_S, STR_VAL_FOCUS_PRISM_L, STR_VAL_OFF };
 static const uint8_t s_peak_col_ids[C3M1_PEAK_COLOR_COUNT]          = { STR_VAL_PEAK_RED, STR_VAL_PEAK_YELLOW, STR_VAL_PEAK_WHITE, STR_VAL_PEAK_BLUE };
 static const uint8_t s_on_off_ids[2]                                = { STR_VAL_OFF, STR_VAL_ON };
 static const uint8_t s_bat_disp_ids[C3M1_BAT_DISP_COUNT]            = { STR_VAL_BAT_VOLTAGE, STR_VAL_BAT_PERCENT };
@@ -483,6 +487,8 @@ static const char *menu_item_value(const c3m1_menu_ctx_t *ctx, const menu_lut_ca
             uint8_t fl = c->flicker_mode % C3M1_FLICKER_COUNT;
             return (fl == 2U) ? c3m1_tr(lang, STR_VAL_OFF) : s_flicker_vals[fl];
         }
+        case MITEM_FOCUS_AID:
+            return c3m1_tr(lang, (c3m1_str_id_t)s_focus_aid_ids[c->focus_aid % C3M1_FOCUS_AID_COUNT]);
         case MITEM_PEAK_COLOR:
             return c3m1_tr(lang, (c3m1_str_id_t)s_peak_col_ids[c->peak_color % C3M1_PEAK_COLOR_COUNT]);
         case MITEM_HISTOGRAM:
@@ -1935,6 +1941,11 @@ void c3m1_menu_run(c3m1_menu_ctx_t *ctx)
 
                 case MITEM_FLICKER:
                     ctx->cfg->flicker_mode = (uint8_t)((ctx->cfg->flicker_mode + 1U) % C3M1_FLICKER_COUNT);
+                    setting_changed = 1U;
+                    break;
+
+                case MITEM_FOCUS_AID:
+                    ctx->cfg->focus_aid = (uint8_t)((ctx->cfg->focus_aid + 1U) % C3M1_FOCUS_AID_COUNT);
                     setting_changed = 1U;
                     break;
 
