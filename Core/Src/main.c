@@ -5905,14 +5905,36 @@ static void __attribute__((optimize("O2"))) thumb_warp_row_rgb888(uint8_t *dst_r
     }
 }
 
+typedef struct
+{
+    const uint16_t *lin;
+    const uint8_t  *bw_tone;
+    uint16_t        bl_r;
+    uint16_t        bl_g_avg;
+    uint16_t        bl_b;
+    uint32_t        norm_r_q8;
+    uint32_t        norm_g_q8;
+    uint32_t        norm_b_q8;
+    uint16_t        wbr_n;
+    uint16_t        wbg_n;
+    uint16_t        wbb_n;
+    c3m1_ccm_q8_t   ccm;
+    uint16_t        bw_wr;
+    uint16_t        bw_wg;
+    uint16_t        bw_wb;
+    int16_t         vig_cx;
+    int16_t         vig_cy;
+    uint32_t        vig_scale;
+    uint8_t         lut_active;
+} dng_thumb_ctx_t;
+
 static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *dst_rgb480, uint16_t src_ty,
                                                                      uint8_t *even_row0, uint8_t *odd_row0,
                                                                      uint8_t *even_row1, uint8_t *odd_row1,
-                                                                     const uint16_t *lin,
-                                                                     const uint16_t bl4[4],
-                                                                     int16_t vig_cx, int16_t vig_cy, uint32_t vig_scale)
+                                                                     const dng_thumb_ctx_t *ctx)
 {
-    const uint8_t use_box4 = (even_row1 != NULL && odd_row1 != NULL) ? 1U : 0U;
+    const uint8_t         use_box4 = (even_row1 != NULL && odd_row1 != NULL) ? 1U : 0U;
+    const uint16_t *const lin      = ctx->lin;
     fifo_read_bytes(even_row0, 644U);
     fifo_read_bytes(odd_row0,  644U);
     if (use_box4)
@@ -5925,25 +5947,17 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
         fifo_skip_bytes(2UL * 644UL);
     }
 
-    uint16_t py = (uint16_t)(src_ty * 4U + (use_box4 ? 2U : 0U));
-    uint16_t bw_wr = 64U, bw_wg = 174U, bw_wb = 18U;
-    const uint8_t *bw_tone = c3m1_color_bw_tone_lut(g_cfg.color_mode);
-    if (bw_tone != NULL)
-    {
-        c3m1_color_bw_weights(g_cfg.color_mode, &bw_wr, &bw_wg, &bw_wb);
-    }
-    else if (c3m1_lut_is_mono_dedic())
-    {
-        (void)c3m1_lut_get_mono_params(g_cfg.lut_strength, &bw_wr, &bw_wg, &bw_wb, &bw_tone);
-    }
-
-    const uint16_t bl_g_avg = (uint16_t)(((uint32_t)bl4[0] + bl4[3] + 1UL) >> 1);
-    const uint32_t span_r   = (bl4[1]   < 3584U) ? (4064UL - (uint32_t)bl4[1])   : 480UL;
-    const uint32_t span_g   = (bl_g_avg < 3584U) ? (4064UL - (uint32_t)bl_g_avg) : 480UL;
-    const uint32_t span_b   = (bl4[2]   < 3584U) ? (4064UL - (uint32_t)bl4[2])   : 480UL;
-    const uint32_t norm_r_q8 = (4064UL * 256UL + (span_r >> 1)) / span_r;
-    const uint32_t norm_g_q8 = (4064UL * 256UL + (span_g >> 1)) / span_g;
-    const uint32_t norm_b_q8 = (4064UL * 256UL + (span_b >> 1)) / span_b;
+    const uint16_t       py        = (uint16_t)(src_ty * 4U + (use_box4 ? 2U : 0U));
+    const uint8_t *const bw_tone   = ctx->bw_tone;
+    const uint16_t       bl_r      = ctx->bl_r;
+    const uint16_t       bl_g_avg  = ctx->bl_g_avg;
+    const uint16_t       bl_b      = ctx->bl_b;
+    const uint32_t       norm_r_q8 = ctx->norm_r_q8;
+    const uint32_t       norm_g_q8 = ctx->norm_g_q8;
+    const uint32_t       norm_b_q8 = ctx->norm_b_q8;
+    const int16_t        vig_cx    = ctx->vig_cx;
+    const int16_t        vig_cy    = ctx->vig_cy;
+    const uint32_t       vig_scale = ctx->vig_scale;
 
     for (uint16_t tx = 0U; tx < C3M1_DNG_THUMB_W; tx++)
     {
@@ -5977,9 +5991,9 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
             b12 = lin[odd_row0[x]];
         }
 
-        uint16_t rl = (r12 > bl4[1])   ? (uint16_t)((((uint32_t)(r12 - bl4[1])   * norm_r_q8) + 128UL) >> 8) : 0U;
+        uint16_t rl = (r12 > bl_r)     ? (uint16_t)((((uint32_t)(r12 - bl_r)     * norm_r_q8) + 128UL) >> 8) : 0U;
         uint16_t gl = (g12 > bl_g_avg) ? (uint16_t)((((uint32_t)(g12 - bl_g_avg) * norm_g_q8) + 128UL) >> 8) : 0U;
-        uint16_t bl = (b12 > bl4[2])   ? (uint16_t)((((uint32_t)(b12 - bl4[2])   * norm_b_q8) + 128UL) >> 8) : 0U;
+        uint16_t bl = (b12 > bl_b)     ? (uint16_t)((((uint32_t)(b12 - bl_b)     * norm_b_q8) + 128UL) >> 8) : 0U;
         if (vig_scale != 0UL)
         {
             uint32_t gq8 = c3m1_lens_vig_gain_q8_ex((uint16_t)(x + (use_box4 ? 2U : 0U)), py, vig_cx, vig_cy, vig_scale);
@@ -5994,15 +6008,17 @@ static void __attribute__((optimize("O2"))) dng_decode_thumb_src_row(uint8_t *ds
         uint8_t sr, sg, sb;
         if (bw_tone != NULL)
         {
-            uint8_t y8 = c3m1_color_bw_cam12_to_y8_w(rl, gl, bl, g_wb_r_q8, g_wb_b_q8, bw_wr, bw_wg, bw_wb, s_srgb_lut);
+            uint8_t y8 = c3m1_color_bw_cam12_to_y8_w(rl, gl, bl, g_wb_r_q8, g_wb_b_q8,
+                                                     ctx->bw_wr, ctx->bw_wg, ctx->bw_wb, s_srgb_lut);
             sr = bw_tone[y8];
             sg = sr;
             sb = sr;
         }
         else
         {
-            c3m1_color_cam12_to_srgb8(rl, gl, bl, g_wb_r_q8, g_wb_b_q8, s_srgb_lut, &sr, &sg, &sb);
-            if (c3m1_lut_is_active())
+            c3m1_color_cam12_to_srgb8_norm(rl, gl, bl, ctx->wbr_n, ctx->wbg_n, ctx->wbb_n,
+                                           &ctx->ccm, s_srgb_lut, &sr, &sg, &sb);
+            if (ctx->lut_active)
             {
                 c3m1_lut_apply_rgb8(&sr, &sg, &sb, g_cfg.lut_strength);
             }
@@ -6136,6 +6152,57 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
         c3m1_lens_warp_init(&thumb_warp, distort, cx_off, cy_off);
     }
 
+    dng_thumb_ctx_t tctx;
+    tctx.lin        = thumb_lin;
+    tctx.bl_r       = bl4[1];
+    tctx.bl_g_avg   = (uint16_t)(((uint32_t)bl4[0] + bl4[3] + 1UL) >> 1);
+    tctx.bl_b       = bl4[2];
+    {
+        uint32_t span_r = (tctx.bl_r     < 3584U) ? (4064UL - (uint32_t)tctx.bl_r)     : 480UL;
+        uint32_t span_g = (tctx.bl_g_avg < 3584U) ? (4064UL - (uint32_t)tctx.bl_g_avg) : 480UL;
+        uint32_t span_b = (tctx.bl_b     < 3584U) ? (4064UL - (uint32_t)tctx.bl_b)     : 480UL;
+        tctx.norm_r_q8  = (4064UL * 256UL + (span_r >> 1)) / span_r;
+        tctx.norm_g_q8  = (4064UL * 256UL + (span_g >> 1)) / span_g;
+        tctx.norm_b_q8  = (4064UL * 256UL + (span_b >> 1)) / span_b;
+    }
+    {
+        uint32_t min_wb = 256UL;
+        if ((uint32_t)g_wb_r_q8 < min_wb) min_wb = (uint32_t)g_wb_r_q8;
+        if ((uint32_t)g_wb_b_q8 < min_wb) min_wb = (uint32_t)g_wb_b_q8;
+        if (min_wb < 256UL && min_wb > 0UL)
+        {
+            tctx.wbr_n = (uint16_t)(((uint32_t)g_wb_r_q8 * 256UL + (min_wb >> 1)) / min_wb);
+            tctx.wbg_n = (uint16_t)((65536UL + (min_wb >> 1)) / min_wb);
+            tctx.wbb_n = (uint16_t)(((uint32_t)g_wb_b_q8 * 256UL + (min_wb >> 1)) / min_wb);
+        }
+        else
+        {
+            tctx.wbr_n = g_wb_r_q8;
+            tctx.wbg_n = 256U;
+            tctx.wbb_n = g_wb_b_q8;
+        }
+    }
+    {
+        uint16_t thumb_iso = (exif != NULL && exif->iso > 0U) ? exif->iso : 100U;
+        c3m1_ccm_from_wb_iso(g_wb_r_q8, g_wb_b_q8, thumb_iso, &tctx.ccm);
+    }
+    tctx.bw_wr   = 64U;
+    tctx.bw_wg   = 174U;
+    tctx.bw_wb   = 18U;
+    tctx.bw_tone = c3m1_color_bw_tone_lut(g_cfg.color_mode);
+    if (tctx.bw_tone != NULL)
+    {
+        c3m1_color_bw_weights(g_cfg.color_mode, &tctx.bw_wr, &tctx.bw_wg, &tctx.bw_wb);
+    }
+    else if (c3m1_lut_is_mono_dedic())
+    {
+        (void)c3m1_lut_get_mono_params(g_cfg.lut_strength, &tctx.bw_wr, &tctx.bw_wg, &tctx.bw_wb, &tctx.bw_tone);
+    }
+    tctx.vig_cx     = vig_cx;
+    tctx.vig_cy     = vig_cy;
+    tctx.vig_scale  = vig_scale;
+    tctx.lut_active = (tctx.bw_tone == NULL && c3m1_lut_is_active()) ? 1U : 0U;
+
     for (uint16_t ty = 0; ty < C3M1_DNG_THUMB_H; ty++)
     {
         uint8_t thumb_row[C3M1_DNG_THUMB_W * 3U];
@@ -6149,7 +6216,7 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
             {
                 dng_decode_thumb_src_row(ring16 + (uint32_t)(next_src_ty & 15U) * (C3M1_DNG_THUMB_W * 3U),
                                          next_src_ty, even_row0, odd_row0, even_row1, odd_row1,
-                                         thumb_lin, bl4, vig_cx, vig_cy, vig_scale);
+                                         &tctx);
                 next_src_ty++;
             }
             thumb_warp_row_rgb888(row_dst, ring16, ty, &thumb_warp);
@@ -6157,7 +6224,7 @@ static uint8_t save_dng_from_fifo(FIL *fp, const uint16_t bl4[4],
         else
         {
             dng_decode_thumb_src_row(row_dst, ty, even_row0, odd_row0, even_row1, odd_row1,
-                                     thumb_lin, bl4, vig_cx, vig_cy, vig_scale);
+                                     &tctx);
         }
 
         if (row_dst == &buf[buf_idx])
