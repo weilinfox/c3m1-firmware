@@ -366,7 +366,7 @@ static uint32_t alloc_data(uint32_t *data_pos, uint32_t len)
 static const char *dng_color_mode_desc(uint8_t color_mode, uint32_t *out_len)
 {
     if (color_mode == 1U) { *out_len = 9UL;  return "C3M1 B&W"; }
-    if (color_mode == 2U) { *out_len = 12UL; return "C3M1 B&W HI"; }
+    if (color_mode == 2U) { *out_len = 12UL; return "C3M1 B&W HC"; }
     if (color_mode == 3U) { *out_len = 13UL; return "C3M1 B&W RED"; }
     if (color_mode == 4U) { *out_len = 11UL; return "C3M1 CANDY"; }
     if (color_mode == 5U) { *out_len = 13UL; return "C3M1 CANDY 2"; }
