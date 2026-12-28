@@ -1189,10 +1189,10 @@ static uint8_t dng_parse_header(FIL *fp, uint8_t *hdr_buf, uint16_t hdr_buf_sz,
 {
     memset(info, 0, sizeof(*info));
     info->white_level = 4095U;
-    info->bl4[0]      = 24U;
-    info->bl4[1]      = 24U;
-    info->bl4[2]      = 24U;
-    info->bl4[3]      = 24U;
+    info->bl4[0]      = 16U;
+    info->bl4[1]      = 16U;
+    info->bl4[2]      = 16U;
+    info->bl4[3]      = 16U;
     info->wb_r_q8     = 290U;
     info->wb_b_q8     = 444U; /* Default OV7725 5500K daylight */
     info->vig_cx      = 320;
